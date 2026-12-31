@@ -244,6 +244,22 @@ impl Choice for Action {
     }
 }
 
+impl From<cellix_components::page_menu::Pick> for Action {
+    fn from(pick: cellix_components::page_menu::Pick) -> Self {
+        use cellix_components::page_menu::Pick;
+        match pick {
+            Pick::Run(cmd) => Self::Run(cmd),
+            Pick::ImageWidth(width) => Self::ImageWidth(width),
+            Pick::ReplaceImage => Self::ReplaceImage,
+            Pick::RemoveImage => Self::RemoveImage,
+            Pick::AddCodeCell => Self::AddCodeCell,
+            Pick::Table(edit) => Self::Table(edit),
+            Pick::Cells(edit) => Self::Cells(edit),
+            Pick::Tool(tool) => Self::Tool(tool),
+        }
+    }
+}
+
 impl From<Command> for Action {
     fn from(command: Command) -> Self {
         Action::Run(command)

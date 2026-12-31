@@ -302,6 +302,10 @@ impl App {
                 })
             }),
             programs: self.state_programs(),
+            layouts: Box::new(cellix_wire::layouts::List {
+                saved: self.state_layouts(),
+                opened: u16::try_from(self.dock.splits.layout).unwrap_or(0),
+            }),
             // The view's, which Desktop's keyboard replaces (`use_keyboard`), in an order that
             // encodes the same each time.
             keybindings: (self.settings.keybindings.iter())
@@ -700,6 +704,88 @@ impl App {
         self.in_front(Some(index), |app| {
             app.as_let_through(|app| app.window_cells(press))
         })
+    }
+
+    /// Read the target from this revision on the host. A source change while
+    /// the request was travelling cannot turn the press into another open.
+    pub(crate) fn state_page_link(
+        &mut self,
+        id: ObjectId,
+        revision: u64,
+        at: u64,
+        copy: bool,
+    ) -> Result<Option<cellix_wire::state::Change>, String> {
+        use cellix_wire::state::Change;
+        let index = self.state_index(id).ok_or("That file was closed")?;
+        self.state_in_view(index)?;
+        let editor = &self.editors[index];
+        let rope = editor.buffer.rope();
+        if !editor.rendered
+            || editor.buffer.revision() != revision
+            || at >= rope.len_bytes() as u64
+            || rope.char_to_byte(rope.byte_to_char(at as usize)) != at as usize
+        {
+            return Err("The page changed. Press the link again".into());
+        }
+        let link = editor
+            .page_link(rope.byte_to_char(at as usize))
+            .ok_or("There's no link here")?;
+        match self.resolve_page_link(editor, link)? {
+            links::Linked::Web(address) => {
+                if copy {
+                    self.say("Copied the link");
+                    return Ok(Some(Change::Copy { id, text: address }));
+                }
+                if !cellix_components::links::web_address(&address) {
+                    return Err("This window only opens http and https links".into());
+                }
+                self.open_page(address);
+                Ok(None)
+            }
+            links::Linked::File(path, line) => {
+                if !path.is_file() {
+                    return Err(format!("No file called {} here", self.relative(&path)));
+                }
+                if copy {
+                    self.say("Copied the path");
+                    return Ok(Some(Change::Copy {
+                        id,
+                        text: path.display().to_string(),
+                    }));
+                }
+                self.open(&path)
+                    .map_err(|e| format!("Could not open {}: {e}", self.relative(&path)))?;
+                let opened = self.state_id_of(&path).ok_or("That file was closed")?;
+                Ok(Some(Change::Opened {
+                    id: opened,
+                    line: line.map(|n| n.min(u32::MAX as usize) as u32),
+                }))
+            }
+            _ => Err("There's no link here".into()),
+        }
+    }
+
+    pub(crate) fn state_mention(
+        &mut self,
+        id: ObjectId,
+        revision: u64,
+        from: u64,
+        to: u64,
+    ) -> Result<(), String> {
+        let index = self.state_index(id).ok_or("That file was closed")?;
+        self.state_in_view(index)?;
+        let buffer = &self.editors[index].buffer;
+        let rope = buffer.rope();
+        let boundary = |at: u64| {
+            at <= rope.len_bytes() as u64
+                && rope.char_to_byte(rope.byte_to_char(at as usize)) == at as usize
+        };
+        if buffer.revision() != revision || from >= to || !boundary(from) || !boundary(to) {
+            return Err("The selection changed. Select the words again".into());
+        }
+        let line = |at| rope.byte_to_line(at as usize);
+        self.mention_lines(index, line(from), line(to))?;
+        Ok(())
     }
 
     pub(crate) fn state_buffer(&self, id: ObjectId) -> Option<&Buffer> {

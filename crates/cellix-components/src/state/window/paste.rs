@@ -59,6 +59,7 @@ fn joined(paths: &[String]) -> String {
 impl Window {
     fn paste_target(&self, replica: &Replica) -> Option<Target> {
         if question::asked(replica).is_some()
+            || self.page.confirm.is_some()
             || self.comments.todo.is_some()
             || self.project.focused()
             || self.palette.is_open()
@@ -317,6 +318,7 @@ impl Window {
     // The project walk needs no open comment. A task uses only the chosen
     // path, while a comment will ask the server to attach the picture.
     pub(super) fn browse_project_pictures(&mut self, revision: u64) -> Vec<Out> {
+        self.page.replacing = None;
         self.picture_for = None;
         self.serial += 1;
         self.palette.browse_pictures(self.serial);

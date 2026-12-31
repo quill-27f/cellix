@@ -3292,7 +3292,7 @@ fn a_state_file_keeps_its_indentation_and_shows_its_levels() {
     assert_eq!(f.window.panes[0].view().caret, (2, 1), "in the second tab");
 }
 
-/// Comments and the terminal are in reach at the window's top right, over the files' tabs or
+/// Comments, the terminal and the layouts are in reach at the window's top right, over the files' tabs or
 /// on the side pane's row before its own button, and neither row's tabs run under them.
 #[test]
 fn a_state_windows_top_right_opens_its_comments_and_terminal() {
@@ -3324,13 +3324,13 @@ fn a_state_windows_top_right_opens_its_comments_and_terminal() {
     f.replica.minor = cellix_wire::comments::SINCE;
     f.draw();
     let side = f.window.layout().side.expect("the side pane");
-    assert!(at(&f, 0).x > side.tabs.x && at(&f, 1).right() < side.tabs.right());
+    assert!(at(&f, 0).x > side.tabs.x && at(&f, 2).right() < side.tabs.right());
     clear(&f);
-    // The terminal's, with the pane put away: they stand at the end of the files' tabs.
+    // With the pane put away they stand at the end of the files' tabs.
     f.window.side.put_away();
     f.draw();
     assert!(f.window.layout().side.is_none());
-    assert_eq!(at(&f, 1).right(), 119, "{}", f.grid.text());
+    assert_eq!(at(&f, 2).right(), 119, "{}", f.grid.text());
     clear(&f);
     f.sent.clear();
     let cell = at(&f, 1);

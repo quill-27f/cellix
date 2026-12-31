@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use cellix_components::margin::{self, Edited};
+pub use cellix_core::cells::{CellBlock, CellForm};
 use cellix_core::{Buffer, Motion, Selection, Selections};
 use cellix_doc::cells::{Area, CellEdit, Package};
 use cellix_doc::changes::{self, Change, Kind, Syntax};
@@ -162,27 +163,6 @@ struct PageCache {
 
 /// The table or block of code each row is part of, as the source line it starts on, how far
 /// right it reaches, and whether the row moves sideways with it. None for the rest.
-/// What a table is written as, for merging and colouring its cells.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum CellForm {
-    Tex,
-    Html,
-    /// A Markdown table, which can't merge or colour cells until it's an HTML table.
-    Markdown,
-}
-
-/// The cells a selection takes in a table, from one place to another, each a row and a column.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct CellBlock {
-    pub form: CellForm,
-    pub from: (usize, usize),
-    pub to: (usize, usize),
-    /// How many cells it takes.
-    pub cells: usize,
-    /// Whether any of them is merged.
-    pub merged: bool,
-}
-
 fn blocks_of(rows: &[Row]) -> Vec<Option<(usize, f32, bool)>> {
     let mut blocks = vec![None; rows.len()];
     let mut index = 0;
@@ -2270,21 +2250,27 @@ impl Editor {
         }
     }
 
-    /// Toggles a task checkbox at a click. Returns true if there was one.
-    pub fn click_checkbox(&mut self, area: Rect, x: f32, y: u16) -> bool {
+    /// The source character behind the box under the pointer.
+    pub fn checkbox_at(&self, area: Rect, x: f32, y: u16) -> Option<usize> {
         if !self.rendered {
-            return false;
+            return None;
         }
         let area = self.text_area(area);
         let rows = self.page(area);
         let row = self.top + y.saturating_sub(area.y) as usize;
         let column = x - (area.x + self.page_margin(area)) as f32;
-        let Some((at, mark)) = rows.get(row).and_then(|r| r.checkbox) else {
+        let (at, mark) = rows.get(row)?.checkbox?;
+        if column < at || column >= at + rendered::MARKER {
+            return None;
+        }
+        Some(mark)
+    }
+
+    /// Toggles a task checkbox at a click. Returns true if there was one.
+    pub fn click_checkbox(&mut self, area: Rect, x: f32, y: u16) -> bool {
+        let Some(mark) = self.checkbox_at(area, x, y) else {
             return false;
         };
-        if column < at || column >= at + rendered::MARKER {
-            return false;
-        }
         let checked = self.buffer.rope().char(mark) != ' ';
         let text = if checked { " " } else { "x" };
         self.buffer
@@ -5276,6 +5262,34 @@ impl Editor {
         let first = (0..=line).rev().find(opens)?;
         let last = (line..rope.len_lines()).find(closes)?;
         (first..=last).find(names)
+    }
+
+    /// The text under a press, without opening anything on the machine that draws it.
+    pub fn page_link(&self, at: usize) -> Option<cellix_components::links::PageLink> {
+        use cellix_components::links::PageLink;
+        let rope = self.buffer.rope();
+        let at = at.min(rope.len_chars());
+        let line = rope.char_to_line(at);
+        let text = rope.line(line).to_string();
+        let column = at - rope.line_to_char(line);
+        if let Some(address) = crate::rendered::link_at(text.trim_end(), column) {
+            return Some(PageLink::from_address(address));
+        }
+        let (file, line) = cellix_components::links::place_in(text.trim_end(), column)?;
+        Some(PageLink::Path(file, line))
+    }
+
+    pub fn menu_about(&self, notebook: bool) -> cellix_components::page_menu::About {
+        cellix_components::page_menu::About {
+            selected: self.selected_text().is_some(),
+            change: self.change_at_caret().is_some(),
+            image: self.image_at_caret(),
+            notebook,
+            table: self.table_at_caret().is_some(),
+            block: self.cell_block(),
+            data: !self.dialect().is_writing(),
+            latex: self.dialect() == Dialect::Latex,
+        }
     }
 
     pub fn image_at_caret(&self) -> bool {

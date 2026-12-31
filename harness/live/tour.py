@@ -328,7 +328,7 @@ EXPECT = {
 # About how many scenes there are, to cut the tour into parts of a size. Count them with
 # TOUR_LIST=1 when scenes are added: too low a count puts every scene past it in the last part,
 # which then runs out of the guard's time (0.11.0's tour lost ten scenes that way).
-SCENES_IN_ALL = 1347 if CELLS else 1371
+SCENES_IN_ALL = 1352 if CELLS else 1376
 # Scenes come to, shot, and those that never reached their surface.
 SEEN, SHOT, FAILED = [0], [], []
 # The scene shot last, with its picture's digest and what it was taken from; and this one's.
@@ -1546,7 +1546,7 @@ pub struct Full;
     replying = [["click", *ON("Reply")], ["until", "Enter sends"],
                 ["keys", "At the bridge before eight"], ["until", "before eight"]]
     reply = [*cards, *replying]
-    delete_beside_reply = [*reply, ["click", *ON("Resolve", 22)], ["until", "Delete"],
+    delete_beside_reply = [*reply, ["click", *(ON("⋯", 0) if CELLS else ON("Resolve", 22))], ["until", "Delete"],
                            ["click", *ON("Delete")], ["until", "Delete comment #2?"]]
     undo_beside_reply = [*delete_beside_reply, ["wait", 0.45], ["keys", "y"],
                          ["until", "Comment deleted"], ["until", "before eight"]]
@@ -1559,7 +1559,7 @@ pub struct Full;
                 '<path d="M16 74 L88 24 164 72 220 20" fill="none" stroke="#925324" stroke-width="4"/>'
                 '</svg>')
     attach = [["paste", f"'{photo}'"], ["until", ".cellix/pasted"], ["wait", 1.2]]
-    picture_menu = [["click", *(ON("▣", 0) if CELLS else ON("👍", 8 * 3 + 5))],
+    picture_menu = [["click", *(ON(":) ▣", 3) if CELLS else ON("👍", 8 * 3 + 5))],
                     ["until", "From This Project"]]
     picker_steps = [*picture_menu, ["click", *ON("From This Project")], ["until", "rain map.svg"]]
     saved_picture = [*attach, ["keys", "\r"], ["gone", "Enter sends"],
@@ -1567,7 +1567,8 @@ pub struct Full;
     inspect_picture = [["click", *(ON(".cellix/pasted") if CELLS else ON("At the bridge", 7, 3))],
                        ["until", "bytes"]]
     # The overflow button is the small square at the end of the action row.
-    edit_menu = [*cards, ["click", *ON("Resolve", 22)], ["until", "Edit"]]
+    # The card's own menu, at its right: in cells its mark stands there by itself.
+    edit_menu = [*cards, ["click", *(ON("⋯", 0) if CELLS else ON("Resolve", 22))], ["until", "Edit"]]
     make_todo = [*cards, ["right", *ON("What time")], ["click", *ON("Make a To-do")], ["until", "New To-do"]]
     deleting = [*edit_menu, ["click", *ON("Delete")], ["until", "Delete comment #1?"]]
     deleted = [*deleting, ["wait", 0.45], ["keys", "y"], ["until", "Comment deleted"]]
@@ -6951,6 +6952,16 @@ with scene_home.tour_root(binary) as made:
     start_shell = [*command("New Terminal"), ["wait", 1.5]]
     shoot("58-welcome-with-shell", start_shell, **light)
     shoot("59-sample-top", [], WRITING, **light)
+    # Numbers keep their columns in the screen text even with proportional type.
+    tasks = os.path.join(samples, "benchmarks.md")
+    with open(tasks, "x", encoding="utf8") as f:
+        f.write("# Release checks\n\n- [ ] 5000 messages processed\n- [ ] No dropped messages\n\n"
+                "Compare with the [2026](https://example.org/report) benchmark report.\n")
+    shoot("59-page-link", [["until", "2026"], ["right", *ON("2026")],
+                           ["until", "Copy Link"]], tasks, expect="Open Link", **light)
+    shoot("60-page-task", [["until", "5000"], ["click", *ON("5000", -2 if CELLS else -1)], ["wait", 0.6]],
+          tasks, expect="☑ 5000" if CELLS else "☑5000", **light)
+    os.remove(tasks)
 
     def line_of(path, start, after=0):
         """The line of a file that starts with `start`, counting from one, and `after` more."""
@@ -7071,6 +7082,9 @@ with scene_home.tour_root(binary) as made:
     ]:
         shoot(name, source, WRITING, expect="Show Page", **extra)
     shoot("75-data", [], os.path.join(samples, "data.csv"), **light)
+    shoot("75-data-menu", [["until", "94.8"], ["right", *ON("94.8")],
+                           ["until", "Delete Row"]], os.path.join(samples, "data.csv"),
+          expect="Insert Row Below", **light)
     shoot("76-notebook", [], os.path.join(samples, "notebook.ipynb"), **light)
     narrow = {**light, "size": "80x40"}
     # Too narrow for the kernel's words beside the bar's buttons: the menu at its end says them,
@@ -7194,7 +7208,7 @@ with scene_home.tour_root(binary) as made:
             env=in_shell(cache)
             if state:
                 env["CELLIX_STATE"] = "on"
-            if name in ("247-layout-menu","252-layout-settings"):
+            if name in ("247-layout-menu","247-state-layout-menu","252-layout-settings"):
                 env["HOME"]=cache
                 steps=[*command("Save Current Layout"), ["until","Save layout"],
                        ["keys","Review day\r"], ["gone","Save layout"], *steps]
@@ -7203,13 +7217,17 @@ with scene_home.tour_root(binary) as made:
     layout_scene("245-layout-drop", [*two_shells, ["press", ["Terminal"]], ["hold", 130, 35], ["until","Split Down"], ["wait", 0.4]], size="160x44")
     pair = [*two_shells, *command("Layout: Code and agents"), ["wait", 0.4]]
     layout_scene("246-layout-code", pair, size="180x48")
-    layout_scene("247-layout-menu", [*pair, ["click", ["AI L", 3] if CELLS else ["▥", 0]], ["until","LAYOUTS"]], size="160x44")
+    layout_scene("247-layout-menu", [*pair, ["click", ["W A L", 4] if CELLS else ["▥", 0]], ["until","LAYOUTS"]], size="160x44")
     layout_scene("248-layout-light", pair, size="180x48",background="eff1f5")
     layout_scene("249-layout-narrow", pair, size="88x34")
     # The same panes in a window drawn from data.
     layout_scene("246-state-layout-code", pair, size="180x48", state=True)
     layout_scene("248-state-layout-light", pair, size="180x48", background="eff1f5", state=True)
     layout_scene("249-state-layout-narrow", pair, size="88x34", state=True)
+    layout_scene("247-state-layout-menu", [*pair, ["click", ["View", 1] if CELLS else ["▥", 0]],
+                                           ["until", "LAYOUTS"]], size="160x44", state=True)
+    layout_scene("251-state-layout-save", [*pair, *command("Save Current Layout"), ["keys", "Review day"],
+                                           ["until", "Start the same agents"]], size="180x48", state=True)
     with tempfile.TemporaryDirectory(prefix="cx") as cache:
         shoot("250-layout-header", [*two_shells, *command("Layout: Agents"),
                                     ["until", "WORKSPACES"], ["until", "Changes"],

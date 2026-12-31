@@ -1,6 +1,8 @@
 //! Side pane partitions. Each cut divides an existing rectangle and appends its new half. Both
 //! routes' panes are cut by these: tabs go by a name of their owner's, a key.
+use crate::menu::{Choice, Item};
 use crate::settings_page::Miniature;
+use cellix_input::Command;
 use cellix_render::Rect;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -243,6 +245,71 @@ pub fn builtin_cuts(i: usize) -> Vec<Cut> {
 }
 
 pub const BUILTINS: [&str; 3] = ["Code and agent", "Code and agents", "Agents"];
+
+/// Whether `cuts` can be cut: each divides a group there is by then, and there are no more than
+/// a pane takes. A file on disk, or another program's words, may say anything.
+pub fn sound(cuts: &[Cut]) -> bool {
+    cuts.len() <= MOST && cuts.iter().enumerate().all(|(i, c)| c.parent <= i)
+}
+
+/// A layout as its menu lists it.
+#[derive(Clone, Debug)]
+pub struct Listed {
+    /// Its number: `BUILTINS` first, then the person's own.
+    pub index: usize,
+    pub name: String,
+    pub cuts: Vec<Cut>,
+    /// The agents' own page.
+    pub agents: bool,
+    pub detail: Option<String>,
+}
+
+pub fn builtins() -> impl Iterator<Item = Listed> {
+    BUILTINS.iter().enumerate().map(|(index, name)| Listed {
+        index,
+        name: (*name).to_string(),
+        cuts: builtin_cuts(index),
+        agents: index == 2,
+        detail: match index {
+            1 => Some("2 splits".to_owned()),
+            2 => Some("the grid, as herdr".to_owned()),
+            _ => None,
+        },
+    })
+}
+
+/// What the menu says of a layout that starts `n` sessions.
+pub fn sessions(n: usize) -> Option<String> {
+    match n {
+        0 => None,
+        1 => Some("1 session".to_owned()),
+        n => Some(format!("{n} sessions")),
+    }
+}
+
+/// The layout button's menu: each layout drawn small, the `current` one marked, then what saves
+/// and manages them.
+pub fn menu<A: Choice>(
+    layouts: impl Iterator<Item = Listed>,
+    current: usize,
+    run: impl Fn(Command) -> A,
+) -> Vec<Item<A>> {
+    let mut items = vec![Item::heading("LAYOUTS")];
+    let mut own = false;
+    for layout in layouts {
+        if layout.index >= BUILTINS.len() && !std::mem::replace(&mut own, true) {
+            items.push(Item::heading("YOURS").after_rule());
+        }
+        let mut item = Item::new(layout.name, run(Command::Layout(layout.index)));
+        let preview = miniature(layout.cuts, layout.agents);
+        item.layout_preview = Some((preview, current == layout.index));
+        item.detail = layout.detail.map(Into::into);
+        items.push(item);
+    }
+    items.push(Item::new("Save Current Layout…", run(Command::SaveLayout)).after_rule());
+    items.push(Item::new("Manage Layouts…", run(Command::ManageLayouts)));
+    items
+}
 
 #[cfg(test)]
 mod tests {

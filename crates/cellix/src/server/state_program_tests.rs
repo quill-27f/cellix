@@ -2251,3 +2251,137 @@ fn a_state_window_shows_programs_side_by_side_and_types_in_the_one_pressed() {
     // A chosen layout keeps the group it left, and offers to start something in it.
     assert!(text.contains("Start session"), "{text}");
 }
+
+/// Runs `command` in the window, as its key or its row in the palette does.
+fn run(client: &mut StateClient, command: Command) {
+    let window = &mut client.state.window;
+    let out = window.command(&mut client.state.replica, command, &*client.measure);
+    client.out(out.unwrap());
+}
+
+/// The layout button's menu, saving the layout in use, and choosing it in another window, which
+/// starts what it starts only in the groups that window has empty.
+#[test]
+fn a_state_window_saves_a_layout_and_another_opens_it_with_its_sessions() {
+    let (_dir, mut core) = two_files();
+    for name in ["left", "right"] {
+        (core.app_mut()).start_stand_in("Terminal", &format!("echo {name} ready; cat"));
+    }
+    let mut first = StateClient::attach(&mut core, (170, 44));
+    let mut second = StateClient::attach(&mut core, (170, 44));
+    settle(&mut core, &mut [&mut first, &mut second]);
+
+    // From the button at the top right.
+    let button = cellix_components::state::window::Hit::Corner(2);
+    let x = (0..170u16)
+        .find(|x| first.state.window.hit(*x, 0) == Some(button))
+        .expect("the layout button");
+    for kind in [MouseKind::Left, MouseKind::Up] {
+        first.input(Input::Mouse {
+            kind,
+            x: f32::from(x) + 0.5,
+            y: 0.5,
+            steps: 1,
+            mods: Default::default(),
+        });
+    }
+    settle_until(&mut core, &mut [&mut first], |c| {
+        c[0].grid.text().contains("LAYOUTS")
+    });
+    let text = first.grid.text();
+    assert!(
+        text.contains("2 splits") && !text.contains("YOURS"),
+        "{text}"
+    );
+    press_word(&mut first, "Code and agents");
+    settle_until(&mut core, &mut [&mut first], |c| {
+        let text = c[0].grid.text();
+        text.contains("left ready") && text.contains("right ready")
+    });
+
+    // Saved under a name, it's the one in use, and every window lists it.
+    run(&mut first, Command::SaveLayout);
+    settle(&mut core, &mut [&mut first]);
+    let text = first.grid.text();
+    assert!(
+        text.contains("Start the same agents in it") && text.contains("Terminal, Terminal"),
+        "{text}"
+    );
+    // On cells the button is its fill, or its dark word is lost on the form.
+    let theme = first.state.window.theme;
+    let (y, x) = (0..first.grid.height())
+        .find_map(|y| {
+            let row = first.grid.row_text(y);
+            let (before, _) = row
+                .split_once(" Save  ")
+                .filter(|(b, _)| b.contains("Cancel"))?;
+            Some((y, before.chars().count() as u16 + 1))
+        })
+        .expect("the Save button");
+    assert_eq!(first.grid.cell(x, y).style.bg, theme.accent);
+    first.typed("Review day");
+    first.key(Key::Enter, false);
+    settle_until(&mut core, &mut [&mut first, &mut second], |c| {
+        c.iter()
+            .all(|c| c.state.replica.shell.layouts.saved.len() == 1)
+    });
+    run(&mut first, Command::LayoutMenu);
+    settle_until(&mut core, &mut [&mut first], |c| {
+        let text = c[0].grid.text();
+        text.contains("YOURS") && text.contains("Review day") && text.contains("2 sessions")
+    });
+    first.key(Key::Esc, false);
+
+    // A name that's taken says so, and saves nothing.
+    run(&mut first, Command::SaveLayout);
+    first.typed("review DAY");
+    first.key(Key::Enter, false);
+    settle_until(&mut core, &mut [&mut first], |c| {
+        c[0].grid.text().contains("Choose a new layout name")
+    });
+    assert_eq!(core.app().state_layouts().len(), 1);
+
+    // One program is left: the layout starts one more, beside it.
+    core.app_mut().close_stand_in(1);
+    settle_until(&mut core, &mut [&mut first, &mut second], |c| {
+        c.iter().all(|c| c.state.replica.shell.programs.len() == 1)
+    });
+    run(&mut second, Command::CommandPalette);
+    second.typed("Review day");
+    settle_until(&mut core, &mut [&mut second], |c| {
+        c[0].grid.text().contains("Layout: Review day")
+    });
+    second.key(Key::Enter, false);
+    settle_until(&mut core, &mut [&mut first, &mut second], |c| {
+        c[1].state.replica.shell.programs.len() == 2
+    });
+    settle(&mut core, &mut [&mut first, &mut second]);
+    let text = second.grid.text();
+    assert!(!text.contains("Start session"), "{text}");
+    // Chosen again with nothing empty, it starts nothing.
+    run(&mut second, Command::Layout(3));
+    settle(&mut core, &mut [&mut first, &mut second]);
+    assert_eq!(core.app().state_shell().programs.len(), 2);
+}
+
+/// Manage Layouts opens Settings with the layouts alone, and an older window is sent none.
+#[test]
+fn a_state_window_manages_its_layouts_and_an_older_one_gets_none() {
+    let (_dir, mut core) = two_files();
+    core.app_mut().save_layout("Review day", false, true);
+    let mut client = StateClient::attach(&mut core, (170, 50));
+    let mut older = StateClient::attach_at(&mut core, (170, 50), 106);
+    settle(&mut core, &mut [&mut client, &mut older]);
+    assert_eq!(client.state.replica.shell.layouts.saved.len(), 1);
+    assert!(older.state.replica.shell.layouts.is_empty());
+    run(&mut client, Command::ManageLayouts);
+    settle_until(&mut core, &mut [&mut client], |c| {
+        c[0].state.window.settings_area().is_some() && c[0].grid.text().contains("Review day")
+    });
+    // A window whose server is older says why it can't, and asks it for nothing.
+    older.state.replica.minor = 106;
+    run(&mut older, Command::SaveLayout);
+    settle(&mut core, &mut [&mut older]);
+    let text = older.grid.text();
+    assert!(text.contains("Update the server to save layouts"), "{text}");
+}

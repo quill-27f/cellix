@@ -10,6 +10,35 @@ fn plain(text: &str) -> String {
     words.trim().to_string()
 }
 
+/// One-based line for a Markdown fragment, numbering repeated titles from -1.
+pub(crate) fn anchor(text: &str, fragment: &str) -> Option<usize> {
+    let slug = |words: &str| {
+        words
+            .trim()
+            .trim_end_matches('#')
+            .trim_end()
+            .to_lowercase()
+            .chars()
+            .filter(|c| c.is_alphanumeric() || matches!(c, '-' | '_' | ' '))
+            .map(|c| if c == ' ' { '-' } else { c })
+            .collect::<String>()
+    };
+    let want = slug(&fragment.replace("%20", " "));
+    if want.is_empty() {
+        return None;
+    }
+    let mut counts = std::collections::HashMap::<String, usize>::new();
+    for heading in markdown(text) {
+        let key = slug(&heading.title);
+        let count = counts.entry(key.clone()).or_default();
+        if (*count == 0 && key == want) || (*count != 0 && format!("{key}-{count}") == want) {
+            return Some(heading.line + 1);
+        }
+        *count += 1;
+    }
+    None
+}
+
 fn markdown(text: &str) -> Vec<Heading> {
     let mut fenced = false;
     let mut found = Vec::new();

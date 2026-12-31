@@ -35,9 +35,20 @@ const HISTORY: usize = 4 << 20;
 pub struct HeldPages;
 
 impl Documents for HeldPages {
+    fn clipboard(&self) -> Option<String> {
+        crate::app::system_clipboard()
+    }
+
     fn opens(&self, name: &str) -> bool {
-        // A paper and a sheet need what only the server has.
-        Dialect::of(Path::new(name)) == Some(Dialect::Markdown)
+        // Papers still need the host's typesetting and project.
+        matches!(
+            Dialect::of(Path::new(name)),
+            Some(Dialect::Markdown | Dialect::Data(_))
+        )
+    }
+
+    fn writing(&self, name: &str) -> bool {
+        Dialect::of(Path::new(name)).is_some_and(Dialect::is_writing)
     }
 
     fn open(&self, name: &str, measure: Rc<dyn Measure>) -> Option<Box<dyn Document>> {
@@ -307,6 +318,33 @@ impl Document for HeldPage {
         self.editor.caret_cell(area)
     }
 
+    fn file_link(&self, byte: u64) -> Option<bool> {
+        self.editor.page_link(self.char(byte))?.file()
+    }
+
+    fn checkbox(&self, area: Rect, x: f32, y: u16) -> Option<u64> {
+        self.editor
+            .checkbox_at(area, x, y)
+            .map(|mark| self.byte(mark))
+    }
+
+    fn tick(&mut self, area: Rect, x: f32, y: u16, mark: u64) -> Option<Edit> {
+        if self.checkbox(area, x, y) != Some(mark) {
+            return None;
+        }
+        self.made(|editor| {
+            editor.click_checkbox(area, x, y);
+        })
+    }
+
+    fn menu_about(&self) -> cellix_components::page_menu::About {
+        self.editor.menu_about(self.notebook.is_some())
+    }
+
+    fn holds(&self, byte: u64) -> bool {
+        self.editor.holds(self.char(byte))
+    }
+
     fn run(&mut self, command: Command, area: Rect) -> Option<Edit> {
         self.made(|editor| match command {
             Command::Format(format) => _ = editor.format(format, area),
@@ -325,6 +363,13 @@ impl Document for HeldPage {
                     }
                 }
                 Insert::Image(path) => editor.insert_image(&path),
+                Insert::ReplaceImage(path) => editor.replace_image(&path),
+                Insert::TableEdit(edit) => editor.edit_table(edit),
+                Insert::Cells(edit) => {
+                    editor.edit_cells(edit);
+                }
+                Insert::ImageWidth(width) => editor.set_image_width(width),
+                Insert::RemoveImage => editor.remove_image(),
                 Insert::Cell { code } => editor.insert_cell(code),
                 Insert::Diagram(index) => {
                     if let Some((_, language, source)) = TEMPLATES.get(index) {
@@ -478,7 +523,7 @@ mod tests {
     }
 
     #[test]
-    fn only_markdown_and_notebooks_are_held_pages() {
+    fn markdown_notebooks_and_delimited_data_are_held_pages() {
         let measure = measures()[0].clone();
         for (name, page) in [
             ("README.md", true),
@@ -486,7 +531,8 @@ mod tests {
             ("main.rs", false),
             ("paper.tex", false),
             ("run.ipynb", true),
-            ("data.csv", false),
+            ("data.csv", true),
+            ("data.tsv", true),
         ] {
             assert_eq!(
                 HeldPages.open(name, measure.clone()).is_some(),

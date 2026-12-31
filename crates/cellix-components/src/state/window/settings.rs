@@ -74,6 +74,9 @@ impl Window {
             disabled: Vec::new(),
         });
         part.page.take(shown);
+        if std::mem::take(&mut self.side.layouts.manage) {
+            part.page.filter = crate::field::TextBox::new("layout");
+        }
         if part.opened != Some(shown.opened) {
             part.opened = Some(shown.opened);
             if let Some(section) = shown.section {

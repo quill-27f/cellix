@@ -546,3 +546,384 @@ fn a_state_windows_menu_leaves_no_word_as_a_shard_beside_it() {
         a.key(cellix_wire::Key::Esc, false);
     }
 }
+
+fn page_mouse(a: &mut StateClient, word: &str, kind: MouseKind, mods: Mods) {
+    let area = a.state.window.layout().panes[0];
+    let (x, y) = (area.y..area.bottom())
+        .find_map(|y| {
+            let row = a.grid.row_text(y);
+            row.find(word).map(|i| (row[..i].chars().count(), y))
+        })
+        .unwrap_or_else(|| panic!("missing {word} in {}", a.grid.text()));
+    a.input(Input::Mouse {
+        kind,
+        // The left edge is the insertion point before this letter, as in App::mouse.
+        x: x as f32,
+        y: y as f32 + 0.5,
+        steps: 1,
+        mods,
+    });
+}
+
+#[test]
+fn a_state_pages_menu_keeps_the_selection_and_folds_its_tools_when_docked() {
+    for size in [(70, 32), (120, 45)] {
+        let (_dir, mut core, mut a) = opened(README, size);
+        press_word(&mut a, "words");
+        for _ in 0..5 {
+            a.input(Input::Key {
+                key: Key::Right,
+                mods: Mods {
+                    shift: true,
+                    ..Default::default()
+                },
+                repeat: false,
+            });
+        }
+        page_mouse(&mut a, "ords", MouseKind::Right, Default::default());
+        let shown = a.grid.text();
+        for label in [
+            "Cut",
+            "Copy",
+            "Paste",
+            "Show Source",
+            "Add Comment",
+            "Send Selection to Agent",
+        ] {
+            assert!(shown.contains(label), "{label} missing in {shown}");
+        }
+        if size.0 < 80 {
+            assert!(
+                shown.contains("Format") && shown.contains("Insert") && !shown.contains("Bold"),
+                "{shown}"
+            );
+            press_word(&mut a, "Format");
+            assert!(a.grid.text().contains("Code Block"), "{}", a.grid.text());
+        } else {
+            assert!(shown.contains("Insert Table"), "{shown}");
+        }
+        press_word(&mut a, "Bold");
+        settle(&mut core, &mut [&mut a]);
+        assert_eq!(
+            buffer_text(&core, "README.md"),
+            README.replace("words", "**words**")
+        );
+    }
+}
+
+#[test]
+fn a_state_pages_menu_never_edits_a_replacement() {
+    let (_dir, mut core, mut a) = opened(README, (120, 45));
+    let mut b = StateClient::attach(&mut core, (120, 45));
+    settle(&mut core, &mut [&mut a, &mut b]);
+    page_mouse(&mut a, "words", MouseKind::Right, Default::default());
+    b.typed("Replaced ");
+    settle(&mut core, &mut [&mut a, &mut b]);
+    press_word(&mut a, "Bold");
+    settle(&mut core, &mut [&mut a, &mut b]);
+    assert_eq!(
+        buffer_text(&core, "README.md"),
+        format!("Replaced {README}")
+    );
+    assert!(a.grid.text().contains("page changed"), "{}", a.grid.text());
+}
+
+#[test]
+fn a_state_pages_table_conversion_waits_for_its_own_answer() {
+    let table = "| Alpha | Beta |\n|---|---|\n| one | two |\n";
+    let (_dir, mut core, mut a) = opened(table, (150, 44));
+    let mut b = StateClient::attach(&mut core, (150, 44));
+    settle(&mut core, &mut [&mut a, &mut b]);
+    for key in [Key::Esc, Key::Enter] {
+        page_mouse(&mut a, "two", MouseKind::Right, Default::default());
+        press_word(&mut a, "Cell Colour");
+        press_word(&mut a, "Green");
+        settle(&mut core, &mut [&mut a, &mut b]);
+        assert!(a.grid.text().contains("Write as HTML"), "{}", a.grid.text());
+        assert!(!b.grid.text().contains("Write as HTML"));
+        assert_eq!(buffer_text(&core, "README.md"), table);
+        a.key(key, false);
+        settle(&mut core, &mut [&mut a, &mut b]);
+    }
+    let text = buffer_text(&core, "README.md");
+    assert!(
+        text.contains("<td style=\"background:#ccffcc\">two</td>"),
+        "{text}"
+    );
+    a.key(Key::Char('z'), true);
+    settle(&mut core, &mut [&mut a]);
+    assert_eq!(buffer_text(&core, "README.md"), table);
+}
+
+#[test]
+fn a_state_page_does_not_offer_an_unseen_rows_menu() {
+    let (_dir, mut core, mut a) = opened(README, (120, 45));
+    let mut b = StateClient::attach(&mut core, (120, 45));
+    settle(&mut core, &mut [&mut a, &mut b]);
+    a.hold_picture = true;
+    b.typed("Replaced ");
+    settle(&mut core, &mut [&mut a, &mut b]);
+    page_mouse(&mut a, "words", MouseKind::Right, Default::default());
+    assert!(!a.grid.text().contains("Insert Table"), "{}", a.grid.text());
+}
+
+#[test]
+fn the_page_menu_cuts_copies_and_pastes_the_same_words() {
+    let source = "alpha beta gamma\n";
+    let (_dir, mut core, mut a) = opened(source, (120, 44));
+    press_word(&mut a, "beta");
+    // Take the trailing space too so the paste target has one unambiguous boundary.
+    for _ in 0..5 {
+        a.input(Input::Key {
+            key: Key::Right,
+            mods: Mods {
+                shift: true,
+                ..Default::default()
+            },
+            repeat: false,
+        });
+    }
+    for (i, pick) in ["Send Selection to Agent", "Copy", "Cut"]
+        .iter()
+        .enumerate()
+    {
+        page_mouse(&mut a, "eta", MouseKind::Right, Default::default());
+        press_word(&mut a, pick);
+        settle(&mut core, &mut [&mut a]);
+        if i == 0 {
+            assert!(
+                a.grid.text().contains("Claude Code isn't connected"),
+                "{}",
+                a.grid.text()
+            );
+        } else {
+            assert_eq!(a.copied.last().map(String::as_str), Some("beta "));
+        }
+    }
+    assert_eq!(buffer_text(&core, "README.md"), "alpha gamma\n");
+    page_mouse(&mut a, "gamma", MouseKind::Right, Default::default());
+    press_word(&mut a, "Paste");
+    settle(&mut core, &mut [&mut a]);
+    assert_eq!(buffer_text(&core, "README.md"), source);
+}
+
+#[test]
+fn a_page_link_opens_from_the_documents_folder_in_only_the_asking_window() {
+    let source = "Read [these notes](notes.md#L3) or see the file notes.md:3.\n";
+    for (word, menu) in [("these", true), ("these", false), ("notes.md", false)] {
+        let (dir, mut core, mut a) = opened(source, (120, 44));
+        let notes = dir.path().join("notes.md");
+        std::fs::write(&notes, "# Notes\n\nMore here.\n").unwrap();
+        let mut b = StateClient::attach(&mut core, (120, 44));
+        settle(&mut core, &mut [&mut a, &mut b]);
+        if menu {
+            page_mouse(&mut a, word, MouseKind::Right, Default::default());
+            press_word(&mut a, "Copy Path");
+            settle(&mut core, &mut [&mut a, &mut b]);
+            let copied = a.copied.last().expect("the file's name");
+            assert_eq!(
+                dunce::canonicalize(copied).unwrap(),
+                dunce::canonicalize(&notes).unwrap()
+            );
+            assert!(b.copied.is_empty());
+            page_mouse(&mut a, word, MouseKind::Right, Default::default());
+            press_word(&mut a, "Open File");
+        } else {
+            page_mouse(
+                &mut a,
+                word,
+                MouseKind::Left,
+                Mods {
+                    ctrl: true,
+                    ..Default::default()
+                },
+            );
+        }
+        settle(&mut core, &mut [&mut a, &mut b]);
+        assert!(a.grid.text().contains("More here"), "{}", a.grid.text());
+        assert_eq!(caret(&a), (2, 0));
+        assert!(b.grid.text().contains("these notes"), "{}", b.grid.text());
+    }
+}
+
+#[test]
+fn a_state_page_link_may_open_a_regular_file_outside_the_workspace_but_never_a_custom_scheme() {
+    let outside = tempfile::tempdir().unwrap();
+    let path = outside.path().join("manual.txt");
+    std::fs::write(&path, "Other project guide\n").unwrap();
+    let text = format!(
+        "[application](custom://one) or [manual]({})\n",
+        path.display()
+    );
+    let (_dir, mut core, mut a) = opened(&text, (120, 44));
+    let ctrl = Mods {
+        ctrl: true,
+        ..Default::default()
+    };
+    page_mouse(&mut a, "application", MouseKind::Left, ctrl);
+    settle(&mut core, &mut [&mut a]);
+    assert!(
+        a.grid.text().contains("only opens http and https"),
+        "{}",
+        a.grid.text()
+    );
+    page_mouse(&mut a, "manual", MouseKind::Left, ctrl);
+    settle(&mut core, &mut [&mut a]);
+    assert!(
+        a.grid.text().contains("Other project guide"),
+        "{}",
+        a.grid.text()
+    );
+}
+
+#[test]
+fn a_page_link_is_resolved_against_the_pressed_revision_on_the_host() {
+    let source = "See [these notes](notes.txt)\n";
+    let (dir, mut core, mut a) = opened(source, (120, 44));
+    std::fs::write(dir.path().join("notes.txt"), "Unseen target\n").unwrap();
+    let id = a.state.window.active().unwrap();
+    let revision = a.state.replica.doc(id).unwrap().head.revision;
+    core.app_mut().state_edit(id, 0, 0, " ").unwrap();
+    assert!(
+        core.app_mut()
+            .state_page_link(id, revision, 7, false)
+            .unwrap_err()
+            .contains("changed")
+    );
+    settle(&mut core, &mut [&mut a]);
+    assert!(!a.grid.text().contains("Unseen target"));
+}
+
+#[test]
+fn the_web_address_on_a_state_pages_menu_is_the_link_behind_the_words() {
+    let source = "Read [the notes](https://example.org/notes) first.\n";
+    let (_dir, mut core, mut a) = opened(source, (130, 44));
+    page_mouse(&mut a, "notes", MouseKind::Right, Default::default());
+    let row = |word: &str| {
+        (0..a.grid.height())
+            .find(|&y| a.grid.row_text(y).contains(word))
+            .unwrap()
+    };
+    assert!(row("Open Link") < row("Copy Link") && row("Copy Link") < row("Show Source"));
+    press_word(&mut a, "Copy Link");
+    settle(&mut core, &mut [&mut a]);
+    assert_eq!(
+        a.copied.last().map(String::as_str),
+        Some("https://example.org/notes")
+    );
+}
+
+#[test]
+fn a_state_page_checkbox_is_one_undoable_edit_of_the_displayed_task() {
+    let source = "Start\n\n- [ ] first\n- [ ] next\n\nEnd\n";
+    let (_dir, mut core, mut a) = opened(source, (120, 44));
+    let mut b = StateClient::attach(&mut core, (120, 44));
+    settle(&mut core, &mut [&mut a, &mut b]);
+    page_mouse(&mut a, "☐ next", MouseKind::Left, Default::default());
+    assert!(a.grid.text().contains("☑ next"), "{}", a.grid.text());
+    assert_eq!(buffer_text(&core, "README.md"), source);
+    settle(&mut core, &mut [&mut a, &mut b]);
+    assert!(b.grid.text().contains("☑ next"), "{}", b.grid.text());
+    assert_eq!(
+        buffer_text(&core, "README.md"),
+        source.replace("[ ] next", "[x] next")
+    );
+    a.key(Key::Char('z'), true);
+    settle(&mut core, &mut [&mut a, &mut b]);
+    assert_eq!(buffer_text(&core, "README.md"), source);
+    a.hold_picture = true;
+    b.typed("- [ ] added\n");
+    settle(&mut core, &mut [&mut a, &mut b]);
+    page_mouse(&mut a, "☐ first", MouseKind::Left, Default::default());
+    settle(&mut core, &mut [&mut a, &mut b]);
+    assert_eq!(
+        buffer_text(&core, "README.md"),
+        format!("- [ ] added\n{source}")
+    );
+}
+
+#[test]
+fn a_state_sheet_and_its_source_share_the_text_and_one_undo_history() {
+    for (name, sep) in [("runs.csv", ","), ("runs.tsv", "\t")] {
+        let source = format!("model{sep}loss\nalpha{sep}1\n");
+        let (_dir, mut core) = core_with(&[(name, &source)]);
+        let mut a = StateClient::attach(&mut core, (150, 44));
+        settle(&mut core, &mut [&mut a]);
+        let area = a.state.window.layout().panes[0];
+        let mut frame = FrameClient::attach(&mut core, (150, 44));
+        frame.settle(&mut core);
+        assert_eq!(page_of(&a.grid, area), page_of(frame.mirror.grid(), area));
+        assert!(a.grid.text().contains("Show Source"), "{}", a.grid.text());
+        page_mouse(&mut a, "alpha", MouseKind::Right, Default::default());
+        assert!(!a.grid.text().contains("Bold"));
+        press_word(&mut a, "Insert Row Below");
+        settle(&mut core, &mut [&mut a]);
+        assert_eq!(buffer_text(&core, name), format!("{source}{sep}\n"));
+        press_word(&mut a, "Show Source");
+        settle(&mut core, &mut [&mut a]);
+        assert!(a.grid.text().contains("Show Page"), "{}", a.grid.text());
+        a.key(Key::Char('z'), true);
+        settle(&mut core, &mut [&mut a]);
+        assert_eq!(buffer_text(&core, name), source);
+        press_word(&mut a, "Show Page");
+        settle(&mut core, &mut [&mut a]);
+        assert_eq!(page_of(&a.grid, area), page_of(frame.mirror.grid(), area));
+    }
+}
+
+#[test]
+fn add_comment_on_a_state_sheet_quotes_the_selected_cell() {
+    for (name, sep) in [("runs.csv", ","), ("runs.tsv", "\t")] {
+        let source = format!("model{sep}loss\nalpha{sep}0.25\n");
+        let (_dir, mut core) = core_with(&[(name, &source)]);
+        let mut a = StateClient::attach(&mut core, (150, 44));
+        settle(&mut core, &mut [&mut a]);
+        for kind in [MouseKind::Left, MouseKind::Up] {
+            page_mouse(&mut a, "alpha", kind, Default::default());
+        }
+        for _ in 0..5 {
+            a.input(Input::Key {
+                key: Key::Right,
+                mods: Mods {
+                    shift: true,
+                    ..Default::default()
+                },
+                repeat: false,
+            });
+        }
+        command(&mut a, cellix_input::Command::AddComment);
+        settle(&mut core, &mut [&mut a]);
+        a.typed("Odd value");
+        a.key(Key::Enter, false);
+        settle(&mut core, &mut [&mut a]);
+        let threads = core.app_mut().threads_for_test();
+        assert_eq!(threads.len(), 1, "{}", a.grid.text());
+        assert_eq!(threads[0].quote, "alpha");
+        assert_eq!(threads[0].file, name);
+        assert_eq!(threads[0].line, 2);
+        assert_eq!(buffer_text(&core, name), source);
+    }
+}
+
+#[test]
+fn a_decimal_in_a_page_table_does_not_offer_to_open_a_file() {
+    for (name, source) in [
+        ("runs.csv", "model,accuracy\nAlpha,92.0\n"),
+        ("runs.tsv", "model\taccuracy\nAlpha\t92.0\n"),
+        (
+            "README.md",
+            "| model | accuracy |\n|---|---|\n| Alpha | 92.0 |\n",
+        ),
+    ] {
+        let (_dir, mut core) = core_with(&[(name, source)]);
+        let mut a = StateClient::attach(&mut core, (150, 44));
+        settle(&mut core, &mut [&mut a]);
+        page_mouse(&mut a, "92.0", MouseKind::Right, Default::default());
+        let shown = a.grid.text();
+        assert!(shown.contains("Insert Row Below"), "{shown}");
+        assert!(
+            !shown.contains("Open File") && !shown.contains("Copy Path"),
+            "{shown}"
+        );
+    }
+}

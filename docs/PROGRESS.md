@@ -11946,3 +11946,55 @@ right. The fifth is the narrow menu edge at (1524,352)–(1529,362),
 0 px, identical to the accepted frame crop. The three earlier marks
 on “Loss by step” are gone. All four frame and five state cell scenes passed
 air with no new marks. No baseline changes. Full verify is for the merge.
+
+## 2026-12-31 · The layout button, its menu and the person's own layouts in a window drawn from data (#134)
+
+- The button stands at the top right after Terminal, with the menu frames show: the built-in layouts, the
+  person's own under YOURS, Save Current Layout… and Manage Layouts…. The menu, the save form and what a
+  layout may hold are one piece of code for both routes (`splits::menu`, `layout_form`, `splits::sound`).
+- Wire 1.107: the shell lists the layouts saved on the workspace's machine and the one it opened in, and a
+  window sends `Action::Layouts` to save its splits or start a layout's sessions. The server checks both
+  as it checks its own: a name that's taken, cuts that can't be cut and a program not known here are refused.
+- Choosing a layout starts its sessions only in the groups that window has empty.
+- Found in the pictures: on cells the save form's buttons had no fill, so "Save" was dark on dark. Frames draw
+  the whole screen with `Grid::with_cells`; a state window did so for Review and Source Control alone, and
+  now does for all of it.
+  A name's "·" is a "·" there now too, as on frames, where a state window drew "." in its place:
+  `the_state_plan_menu_sends_the_reviewed_text_and_opens_the_remote_terminal` waited for the "." and now
+  waits for the name as it's written.
+- `a_state_windows_top_right_opens_its_comments_and_terminal` expected Terminal's icon last at the right.
+  Layouts' is now, so it asks that of Layouts'.
+- The cell scene `247-layout-menu` pressed the button by letters that no longer stand together; it presses W A L.
+- Left: the Agents layout isn't in the menu or the palette here yet, nor dragging a tab between groups. A
+  layout whose agent was since removed can put the next session it starts in the wrong group.
+## 2026-12-31 · A page’s menu in a state window (#486)
+
+Both routes build the page menu in cellix-components. Cell colours and the selection types moved to core so the menu and the editor share them. The menu names the pane, displayed text and selection. The same guard protects the HTML conversion question and replacing an image. Send Selection to Agent names a checked byte range in unshipped 1.107. The clipboard stays in the client.
+
+35 focused checks, four shared App checks on state and all 15 wire goldens passed. The older a_right_click_anywhere_in_the_cells_taken_keeps_them_and_merges stays unchanged. Its paper.tex case still shows source on state and it reads the frame overlay. The Markdown counterpart above checks the selection and presses Merge Cells. Spelling suggestions and tracked changes still depend on a page having those facts. Tour and whole crate suites follow with the other page actions.
+
+## 2026-12-31 · Follow a link on the page (#486)
+
+Ctrl+press and the two menu rows name a byte in the displayed revision on unshipped 1.107. The host resolves the link from that text and folder. A pressed regular file may be outside the project, as on frames. Automatic figure loads keep the project boundary. State deliberately opens only HTTP and HTTPS in a browser and explains why it refuses other schemes. Frames keep their existing browser behaviour. Both routes now follow #heading through the live Markdown outline and recognise numbered lines in file links.
+
+All 15 wire goldens passed, along with 40 focused checks and three App tests forced to state. The new shared test waits for the long page to arrive and presses “the chart” to distinguish the link from chart.txt in the tree. Tour and Clippy follow.
+
+## 2026-12-31 · Task boxes on a state page (#486)
+
+The window asks the frame editor which mark the displayed box covers and rechecks its place before predicting the edit. The ordinary document edit sends it to the other window. One Undo restores the original task. A replacement page the window has yet to present takes no press.
+
+All 27 focused checks passed. clicking_a_checkbox_toggles_the_source passed again on state. Pictures, whole suites and Clippy follow the data sheets.
+
+## 2026-12-31 · CSV and TSV sheets in a state window (#486)
+
+Sheets use the same document, table layout, edits and undo history as their source. They have the source switch without the writing toolbar. Comparing menus caught a decimal treated as a path. A bare 92.0 no longer offers Open File in a sheet or Markdown table.
+
+The CSV=false case of only_markdown_and_notebooks_are_held_pages was superseded. The renamed markdown_notebooks_and_delimited_data_are_held_pages keeps the other cases and adds TSV. The unchanged data_takes_comments_the_same_way passes on frames and fails on state because the floating selection bar is still missing. The new StateClient test uses Add Comment on both kinds of sheet and checks the quote, file, line and unchanged text.
+
+The final focused run passed 40 tests with the existing timing measurement ignored. Of 15 shared App tests on state, 14 passed and the selection bar accounts for the one failure. Whole suites passed for cellix-components (479), cellix-doc (134) and cellix-wire (88), including all 15 goldens. Clippy passed for all targets in those three crates, cellix and cellix-core. Full verification belongs to the merge.
+
+Nine scenes per tier and route were reviewed, including a press that must show the checked task. Cell air found no new marks. Pixel air flags the same eight marks on both routes. The crops match pixel for pixel around all eight. Five are at the menu over the page in 49-table-menu, starting at (921,1609), (916,378), (917,664), (1340,664) and (1340,1048). One touches the menu at (1429,1756) in 225-table-cell-menu. In 59-page-link and 60-page-task the line at (1094,559) is the link underline, 1 px from its words. The baseline is unchanged.
+
+## 2026-12-31 · A stale Add Comment on a page (#486)
+
+After the target changed, the page menu refused Add Comment but said the page had changed. It now gives the file menu’s exact words about the selection. Other page actions keep their message. The unchanged the_state_file_menu_keeps_a_selection_and_rejects_a_changed_target and both focused page menu checks passed.

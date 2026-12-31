@@ -21,6 +21,7 @@ pub mod files;
 mod frames;
 pub mod grid;
 mod history;
+pub mod layouts;
 pub mod ledger;
 pub mod machine;
 mod msg;

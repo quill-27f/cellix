@@ -217,6 +217,8 @@ pub(super) struct Link {
     reviewers: Option<ReviewOffer>,
     tasks: Option<Box<crate::app::tasks::Picker>>,
     start_menu: bool,
+    /// It lists, saves and opens the person's layouts (1.107).
+    layouts: bool,
     starters: Option<crate::app::start::Offer>,
     remote_docs: bool,
     reading: Option<crate::app::RemoteRead>,
@@ -740,6 +742,7 @@ impl Link {
             new.tasks = Some(Box::default());
         }
         new.start_menu = minor >= cellix_wire::state::STARTERS_SINCE;
+        new.layouts = minor >= cellix_wire::layouts::SINCE;
         new.review_with = minor >= cellix_wire::state::REVIEW_WITH_SINCE;
         new.agent_form = minor >= cellix_wire::settings::AGENT_FORM_SINCE;
         new.add_comments = minor >= cellix_wire::comments::ADD_SINCE;
@@ -834,6 +837,7 @@ impl Link {
             reviewers: None,
             tasks: None,
             start_menu: false,
+            layouts: false,
             starters: None,
             remote_docs: false,
             reading: None,
@@ -936,6 +940,9 @@ impl Link {
         }
         if self.source.is_none() {
             shell.changed_files = 0;
+        }
+        if !self.layouts {
+            shell.layouts = Default::default();
         }
         if self.start_menu {
             shell.disabled_starters = app.disabled_starters();
@@ -2113,6 +2120,13 @@ impl Link {
                     ))
                 }
             }
+            Action::Mention { from, to } if self.wrap => app
+                .state_mention(id, act.revision, from, to)
+                .map_err(|why| (Outcome::Rejected, why)),
+            Action::PageLink { at, copy } if self.wrap => app
+                .state_page_link(id, act.revision, at, copy)
+                .map(|change| self.programs.pending.extend(change))
+                .map_err(|why| (Outcome::Rejected, why)),
             Action::Cells(press) if self.notebooks => app
                 .state_cells(id, press)
                 .map_err(|why| (Outcome::Rejected, why)),
@@ -2297,6 +2311,9 @@ impl Link {
                         .map_err(|why| (Outcome::Rejected, why)),
                 }
             }
+            Action::Layouts(press) if self.layouts && id == SHELL => app
+                .state_layouts_press(press)
+                .map_err(|why| (Outcome::Rejected, why)),
             Action::ReviewWith(press) if self.review_with && id == SHELL => self
                 .review_with_agent(app, act.serial, press)
                 .map_err(|why| (Outcome::Rejected, why)),
@@ -2807,10 +2824,13 @@ impl Link {
             | Action::OpenRecent(_)
             | Action::ProjectTask(..)
             | Action::StartProgram(_)
+            | Action::Layouts(_)
             | Action::ReviewWith(_)
             | Action::Review(_)
             | Action::Replace { .. }
             | Action::Cells(_)
+            | Action::PageLink { .. }
+            | Action::Mention { .. }
             | Action::Unknown(_) => {
                 Err((Outcome::Rejected, "Not something this server does".into()))
             }

@@ -724,6 +724,9 @@ pub struct Shell {
     /// This window's preview in the side pane (1.107).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub preview: Option<Box<crate::preview::Side>>,
+    /// The person's own layouts of the side pane (1.107).
+    #[serde(default, skip_serializing_if = "crate::layouts::List::is_empty")]
+    pub layouts: Box<crate::layouts::List>,
 }
 
 /// First window that runs the built-in Vim keymap on the replica.
@@ -1294,6 +1297,8 @@ pub enum Action {
     /// an empty list selects nothing, and other selections are in document order.
     CountWords(Option<Vec<Match>>),
     StartProgram(StartPress),
+    /// On SHELL: the person's layouts (1.107).
+    Layouts(crate::layouts::Press),
     /// The pane size at launch, before even a short command can print.
     ProjectTask(TaskPress, (u16, u16)),
     OpenRecent(RecentPress),
@@ -1390,6 +1395,16 @@ pub enum Action {
     },
     /// On a notebook's document (1.107).
     Cells(crate::notebook::Press),
+    /// Follow the source under this byte, never a path sent by the client (1.107).
+    PageLink {
+        at: u64,
+        copy: bool,
+    },
+    /// Mention exactly these bytes of the target document at this revision (1.107).
+    Mention {
+        from: u64,
+        to: u64,
+    },
     #[serde(untagged)]
     Unknown(rmpv::Value),
 }

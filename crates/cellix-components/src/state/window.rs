@@ -805,6 +805,9 @@ impl Window {
     }
 
     fn take_applied(&mut self, replica: &mut Replica, applied: &Applied) -> Vec<Out> {
+        if question::asked(replica).is_some() {
+            self.page.confirm = None;
+        }
         self.take_figures(applied);
         if applied.snapshot {
             self.readers.reset();
@@ -856,7 +859,9 @@ impl Window {
                     && replica.minor >= cellix_wire::state::ACP_CONVERSATION_SINCE
                     && replica.shell.tabs.is_empty(),
             );
+            self.take_layouts(replica);
             self.side.regroup(&replica.shell.programs);
+            self.side.layouts.answered(replica.through);
             self.take_image(replica);
             let programs = &replica.shell.programs;
             self.programs
@@ -1212,6 +1217,7 @@ impl Window {
         self.comment_reply(reply);
         self.compass.reply(reply);
         self.launch_reply(reply);
+        self.layout_reply(reply);
         if self
             .definition
             .as_ref()
@@ -1328,7 +1334,22 @@ impl Window {
         measure: &dyn Measure,
         now: std::time::Instant,
     ) {
+        *grid = Grid::new(self.size.0, self.size.1, self.theme.text);
+        // Where only cells show, what's painted for pixels is in them too: a button's fill.
+        grid.with_cells(measure.in_cells(), |grid| {
+            self.draw_whole(replica, grid, measure, now);
+        });
+    }
+
+    fn draw_whole(
+        &mut self,
+        replica: &Replica,
+        grid: &mut Grid,
+        measure: &dyn Measure,
+        now: std::time::Instant,
+    ) {
         self.page.drawn.clear();
+        self.page.painting.clear();
         if self.drawn_cell != measure.cell_pixels() {
             self.drawn_cell = measure.cell_pixels();
             self.cancel_file_drag();
@@ -1344,7 +1365,6 @@ impl Window {
             measure,
         };
         let (w, h) = self.size;
-        *grid = Grid::new(w, h, theme.text);
         // Rows of Cellix's own, taller than the terminal's line, as the frame route's grid
         // says: a field or a button then stands in the middle of its row.
         grid.roomy = crate::measures::roomy(measure);
@@ -1745,8 +1765,13 @@ impl Window {
         }
         if inspecting {
             let pointer = self.hover.map(|_| self.pointer);
-            self.asking
-                .draw(look, replica, Rect::new(0, 0, w, h), pointer, grid);
+            self.asking.draw(
+                look,
+                question::asked(replica),
+                Rect::new(0, 0, w, h),
+                pointer,
+                grid,
+            );
             return;
         }
         // Over the file, as the frame route's, and pressed before what's under it.
@@ -1797,6 +1822,7 @@ impl Window {
         self.machine_menu(measure, !floats);
         self.reviewer_menu(measure, !floats);
         self.starter_menu(measure, !floats);
+        self.layout_menu(replica, measure, !floats);
         self.comment_agent_menu(measure);
         self.remote_menu(measure);
         self.todos.deletion_drawn = self.deleting_todo();
@@ -1829,7 +1855,7 @@ impl Window {
             popup_theme.pick = crate::theme::mix(popup_theme.popup, popup_theme.accent, 0.18);
         }
         (self.palette).draw(grid, screen, hover, (measure, &popup_theme));
-        self.draw_prompt(grid, screen, measure);
+        self.draw_prompt(replica, grid, screen, measure);
         self.draw_discard(grid, measure, question::asked(replica).is_none());
         self.draw_plan_feedback(grid, measure, question::asked(replica).is_none());
         self.draw_runner(grid, measure);
@@ -1837,7 +1863,9 @@ impl Window {
         // The workspace's question, over all of it, as a frame window shows it.
         let pointer = self.hover.map(|_| self.pointer);
         let screen = self.question_screen(replica, Rect::new(0, 0, w, h));
-        (self.asking).draw(look, replica, screen, pointer, grid);
+        let question =
+            question::asked(replica).or_else(|| self.page.confirm.as_ref().map(|(q, _)| q));
+        (self.asking).draw(look, question, screen, pointer, grid);
         let covered = floats
             || self.plan.feedback.is_some()
             || self.menu.is_some()
@@ -1913,6 +1941,9 @@ impl Window {
         }
         let over = |r: Rect| r.contains(x, y);
         // With Ctrl or Cmd held, a hand over what a press there opens, as on frames.
+        if self.opens_links && self.link_at_page(self.pointer.0, y).is_some() {
+            return Pointer::Pointer;
+        }
         if self.opens_links
             && layout.side.is_some_and(|s| over(s.body))
             && (self.named_at(replica, self.pointer.0, self.pointer.1))
@@ -2013,6 +2044,8 @@ impl Window {
 
     /// What was last drawn went on the person's screen at `now` (`presented`).
     pub fn presented_at(&mut self, now: std::time::Instant) {
+        self.page.visible.clone_from(&self.page.painting);
+        self.page.menu_seen = self.menu.is_some();
         self.outline.visible = self.outline.drawn;
         self.source.present();
         self.compass.present();
@@ -2037,6 +2070,8 @@ impl Window {
     /// The screen shows none of this window now, behind another or covered: a question in
     /// it waits to be presented again.
     pub fn unseen(&mut self) {
+        self.page.visible.clear();
+        self.page.menu_seen = false;
         self.readers.unseen();
         self.outline.visible = None;
         self.compass.unseen();
@@ -2075,7 +2110,10 @@ impl Window {
     /// A one-line box takes the first line as one edit. Replaying a paste as
     /// keys could run a command on Enter or press a Settings control on Space.
     pub fn paste(&mut self, replica: &mut Replica, text: &str, measure: &dyn Measure) -> Vec<Out> {
-        if self.comments.inspecting.is_some() || question::asked(replica).is_some() {
+        if self.comments.inspecting.is_some()
+            || question::asked(replica).is_some()
+            || self.page.confirm.is_some()
+        {
             return Vec::new();
         }
         if self.worktree.is_some() {
@@ -2240,7 +2278,7 @@ impl Window {
         if let Input::Mouse { mods, .. } = input {
             self.opens_links = mods.ctrl || mods.cmd;
         }
-        if question::asked(replica).is_some() {
+        if question::asked(replica).is_some() || self.page.confirm.is_some() {
             return self.question_input(replica, input, measure);
         }
         if self.worktree.is_some() {
@@ -2522,12 +2560,40 @@ impl Window {
             return out;
         }
         if let Input::Mouse {
+            kind: MouseKind::Left,
+            x,
+            y,
+            mods,
+            ..
+        } = input
+            && !mods.shift
+            && let Some(mut out) = self.tick_page(replica, *x, *y as u16)
+        {
+            out.extend(self.watch(replica));
+            return out;
+        }
+        if let Input::Mouse {
+            kind: MouseKind::Left,
+            x,
+            y,
+            mods,
+            ..
+        } = input
+            && (mods.ctrl || mods.cmd)
+            && let Some(link) = self.link_at_page(*x, *y as u16)
+        {
+            let mut out = self.follow_page_link(replica, link, false);
+            out.extend(self.watch(replica));
+            return out;
+        }
+        if let Input::Mouse {
             kind: MouseKind::Right,
             x,
             y,
             ..
         } = input
-            && self.comment_menu(replica, (*x, *y), measure)
+            && (self.page_menu(replica, (*x, *y), measure)
+                || self.comment_menu(replica, (*x, *y), measure))
         {
             return self.watch(replica);
         }
@@ -2943,16 +3009,25 @@ impl Window {
         measure: &dyn Measure,
     ) -> Vec<Out> {
         let screen = self.question_screen(replica, Rect::new(0, 0, self.size.0, self.size.1));
+        let local = question::asked(replica).is_none();
+        let Some(question) =
+            question::asked(replica).or_else(|| self.page.confirm.as_ref().map(|(q, _)| q))
+        else {
+            return Vec::new();
+        };
+        let comment = !local && replica.questions.is_empty();
         let answer = match input {
             Input::Key {
                 key: Key::Char(_),
                 mods,
                 ..
             } if mods.ctrl || mods.alt || mods.cmd => None,
-            Input::Key { key, .. } => self.asking.key(measure, replica, screen, *key),
+            Input::Key { key, .. } => self.asking.key(measure, question, comment, screen, *key),
             // A letter typed is a key to the question.
             Input::Text(text) => match text.chars().collect::<Vec<_>>()[..] {
-                [c] => self.asking.key(measure, replica, screen, Key::Char(c)),
+                [c] => self
+                    .asking
+                    .key(measure, question, comment, screen, Key::Char(c)),
                 _ => None,
             },
             Input::Mouse { kind, x, y, .. } => match kind {
@@ -2961,11 +3036,20 @@ impl Window {
                     self.pointer = (*x, *y);
                     None
                 }
-                MouseKind::Left => self.asking.press(measure, replica, screen, (*x, *y)),
+                MouseKind::Left => self.asking.press(measure, question, screen, (*x, *y)),
                 _ => None,
             },
         };
         match answer {
+            Some((_, index)) if local => {
+                let (_, target) = self.page.confirm.take().expect("local question");
+                self.asking = Asking::default();
+                if index == 0 {
+                    self.pick_page(replica, target, measure, true)
+                } else {
+                    Vec::new()
+                }
+            }
             // Read now: how long the question had stood, for a server that times it (1.35).
             Some((id, index)) if replica.minor >= ANSWER_SEEN_MINOR => {
                 // One that can't be taken back, too soon: dimmed, and not sent.

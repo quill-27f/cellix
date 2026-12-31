@@ -14,6 +14,8 @@ use crate::state::replica::Replica;
 /// What a row of a link's menu does.
 #[derive(Clone, Debug, PartialEq)]
 pub enum LinkPick {
+    PageLink(super::page::menu::Follow, bool),
+    Page(super::page::menu::Target),
     Source(u64, cellix_input::Command),
     EndReview(cellix_wire::remote::Doc, u64),
     Remote(cellix_wire::remote::Press),
@@ -60,6 +62,8 @@ pub enum LinkPick {
     },
     /// A program whose tab its group's strip has no room for.
     ShowProgram(cellix_wire::state::ObjectId),
+    /// Runs one of the window's own commands.
+    Run(cellix_input::Command),
     NewWorktree,
     Reviewer(cellix_wire::state::ReviewWith),
     Machine {
@@ -88,6 +92,13 @@ pub enum LinkPick {
 }
 
 impl Choice for LinkPick {
+    fn keys(&self) -> Option<&'static str> {
+        match self {
+            Self::Page(target) => target.keys(),
+            _ => None,
+        }
+    }
+
     fn submenu() -> Self {
         LinkPick::Submenu
     }
@@ -267,6 +278,14 @@ impl Window {
         measure: &dyn Measure,
     ) -> Vec<Out> {
         match pick {
+            LinkPick::Page(target) if self.page.menu_seen => {
+                self.pick_page(replica, target, measure, false)
+            }
+            LinkPick::Page(_) => Vec::new(),
+            LinkPick::PageLink(link, copy) if self.page.menu_seen => {
+                self.follow_page_link(replica, link, copy)
+            }
+            LinkPick::PageLink(..) => Vec::new(),
             LinkPick::Source(rev, cmd) => self.source_menu_pick(rev, cmd),
             LinkPick::StartProgram {
                 serial,
@@ -340,6 +359,7 @@ impl Window {
                 self.picture_for = self.page_in_use(replica);
                 out
             }
+            LinkPick::Run(command) => self.pane_command(replica, command).unwrap_or_default(),
             LinkPick::ShowProgram(id) => {
                 self.show_program(replica, id);
                 Vec::new()

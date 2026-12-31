@@ -65,7 +65,7 @@ impl Both {
         };
         // Its row has what stands at the window's top right after the strip, as the frame's
         // row has, which `tab_row` leaves out.
-        const CORNER: u16 = 6;
+        const CORNER: u16 = 10;
         let width = (area.w..area.w + CORNER + 2 * WIDTH)
             .find(|w| w - tree(*w) == area.w + CORNER)
             .expect("a width for the strip");
