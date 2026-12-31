@@ -317,6 +317,7 @@ impl Window {
     // The project walk needs no open comment. A task uses only the chosen
     // path, while a comment will ask the server to attach the picture.
     pub(super) fn browse_project_pictures(&mut self, revision: u64) -> Vec<Out> {
+        self.picture_for = None;
         self.serial += 1;
         self.palette.browse_pictures(self.serial);
         vec![self.send(

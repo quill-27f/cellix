@@ -23,6 +23,7 @@ mod moves;
 mod outline;
 mod over;
 mod page;
+mod page_tools;
 mod palette;
 mod pane;
 mod panes;
@@ -268,6 +269,9 @@ pub struct Window {
     pub palette: Palette,
     /// The one-line question above the document and its local answer.
     prompt: Option<(go_to_line::Prompt, crate::field::TextBox)>,
+    page_picker: Option<page_tools::Picker>,
+    /// The page the list of the project's pictures was opened for, from its bar.
+    picture_for: Option<ObjectId>,
     remote: remote::Part,
     problem: Option<problems::Walk>,
     multiple: Option<carets::Multiple>,
@@ -425,6 +429,8 @@ impl Window {
             side: Side::default(),
             palette: Palette::default(),
             prompt: None,
+            page_picker: None,
+            picture_for: None,
             remote: Default::default(),
             problem: None,
             multiple: None,
@@ -1735,8 +1741,16 @@ impl Window {
         if measure.in_cells() {
             popup_theme.popup = theme.popup_ground(true);
         }
+        let picking = self.page_picker.is_some() && self.page_tools_row(replica).is_some();
+        // The keys are the menu's, so no caret shows through it, as on frames.
+        if self.menu.is_some() || picking {
+            (grid.caret, grid.cursor) = (None, None);
+        }
         if let Some(menu) = &self.menu {
             menu.draw(grid, menu.pointer, &popup_theme);
+        }
+        if picking {
+            self.draw_page_picker(grid, &popup_theme);
         }
         if let Some(picker) = &self.comments.emoji {
             picker.draw(grid, self.hover, measure, &theme);
@@ -2244,6 +2258,12 @@ impl Window {
             if self.menu.is_none() {
                 self.close_machines();
             }
+            return out;
+        }
+        if self.menu.is_none()
+            && let Some(mut out) = self.page_tools_input(replica, input, measure)
+        {
+            out.extend(self.watch(replica));
             return out;
         }
         if self.menu.is_none()
@@ -2953,6 +2973,7 @@ impl Window {
                 self.prompt = Some((go_to_line::Prompt::Line, Default::default()));
                 Vec::new()
             }
+            Command::Format(format) if let Some(out) = self.page_format(replica, format) => out,
             Command::Move(..) if let Some(out) = self.page_command(replica, command) => out,
             // By word and to the ends, as the frame editor's: the window holds the lines.
             Command::Move(

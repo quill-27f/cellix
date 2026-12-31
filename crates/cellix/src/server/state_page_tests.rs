@@ -2,6 +2,7 @@
 
 use super::state_harness::*;
 use super::*;
+use cellix_components::toolbar::Bar;
 
 const README: &str = "# Queue\n\nA **bounded** queue.\n\n- one\n- two\n\nLast words.\n";
 
@@ -296,11 +297,6 @@ fn a_comment_on_a_state_pages_words_quotes_them_as_they_read() {
             repeat: false,
         });
     }
-    let command = |a: &mut StateClient, named| {
-        let state = &mut a.state;
-        let out = (state.window).command(&mut state.replica, named, &cellix_render::CellMeasure);
-        a.out(out.expect("a command a state window has"));
-    };
     command(&mut a, cellix_input::Command::AddComment);
     settle(&mut core, &mut [&mut a]);
     a.typed("By what?");
@@ -347,4 +343,156 @@ fn a_window_from_before_pages_cant_switch_a_file_to_its_source() {
             assert_eq!(rejected, refused, "{command} at 1.{minor}");
         }
     }
+}
+
+/// Runs a command as the palette does.
+fn command(a: &mut StateClient, named: cellix_input::Command) {
+    let state = &mut a.state;
+    let out = (state.window).command(&mut state.replica, named, &cellix_render::CellMeasure);
+    a.out(out.expect("a command a state window has"));
+}
+
+/// Presses `name` on the bar over the page.
+fn press(a: &mut StateClient, name: &str) {
+    let tabs = a.state.window.layout().tabs;
+    let row = cellix_render::Rect::new(tabs.x, 1, tabs.w, 1);
+    let button = (cellix_components::toolbar::layout(row, Bar::Page).into_iter())
+        .find(|b| b.name == name)
+        .unwrap_or_else(|| panic!("no {name}"));
+    for kind in [cellix_wire::MouseKind::Left, cellix_wire::MouseKind::Up] {
+        a.input(Input::Mouse {
+            kind,
+            x: f32::from(button.x) + 1.0,
+            y: 1.5,
+            steps: 1,
+            mods: Default::default(),
+        });
+    }
+}
+
+/// The bar over a page is the one frames have, and what it does shows before the server
+/// answers.
+#[test]
+fn a_state_pages_toolbar_formats_and_puts_in_as_on_frames() {
+    let (_dir, mut core, mut a) = opened(README, (120, 40));
+    press_word(&mut a, "queue");
+    settle(&mut core, &mut [&mut a]);
+    let mut frame = FrameClient::attach(&mut core, (120, 40));
+    frame.settle(&mut core);
+    let tabs = a.state.window.layout().tabs;
+    let buttons = |grid: &Grid| -> String {
+        let end = tabs.right() - 1;
+        (tabs.x + 14..end)
+            .map(|x| grid.cell(x, 1).symbol.as_str().to_string())
+            .collect()
+    };
+    assert_eq!(buttons(&a.grid), buttons(frame.mirror.grid()));
+    // The word at the caret, bold at once.
+    press(&mut a, "Bold");
+    assert_eq!(buffer_text(&core, "README.md"), README, "not there yet");
+    assert!(!text_of(&a.grid).contains("**"), "{}", text_of(&a.grid));
+    settle(&mut core, &mut [&mut a]);
+    let bold = README.replace("queue.", "**queue**.");
+    assert_eq!(buffer_text(&core, "README.md"), bold);
+    // A heading, from the menu of styles.
+    press_word(&mut a, "Last");
+    press(&mut a, "Paragraph Style");
+    press_word(&mut a, "Heading 2");
+    settle(&mut core, &mut [&mut a]);
+    let headed = bold.replace("Last words", "## Last words");
+    assert_eq!(buffer_text(&core, "README.md"), headed);
+    // A link asks where to.
+    press(&mut a, "Link");
+    assert!(
+        text_of(&a.grid).contains("Link address"),
+        "{}",
+        text_of(&a.grid)
+    );
+    a.typed("https://example.com");
+    a.key(cellix_wire::Key::Enter, false);
+    settle(&mut core, &mut [&mut a]);
+    let text = buffer_text(&core, "README.md");
+    assert!(text.contains("](https://example.com)"), "{text}");
+    // A table of the size the arrows choose.
+    a.key(cellix_wire::Key::End, false);
+    press(&mut a, "Table");
+    a.key(cellix_wire::Key::Left, false);
+    a.key(cellix_wire::Key::Enter, false);
+    settle(&mut core, &mut [&mut a]);
+    let text = buffer_text(&core, "README.md");
+    let rows: Vec<_> = text.lines().filter(|l| l.starts_with('|')).collect();
+    assert_eq!(rows.len(), 4, "{text}");
+    assert!(rows.iter().all(|r| r.matches('|').count() == 3), "{text}");
+    assert_eq!(a.state.window.pending(), 0);
+    assert!(a.state.problems.is_empty());
+}
+
+/// A picture of the project goes in by its path from the page, and the server, which has the
+/// file, makes the Word document beside it, asking before it writes over one.
+#[test]
+fn a_state_pages_toolbar_puts_in_pictures_and_exports() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dunce::canonicalize(dir.path()).unwrap();
+    for (name, text) in [("docs/PLAN.md", README), ("art/one.png", "")] {
+        std::fs::create_dir(root.join(name).parent().unwrap()).unwrap();
+        std::fs::write(root.join(name), text).unwrap();
+    }
+    let mut app = App::new(root.clone(), (100, 30));
+    app.open(&root.join("docs/PLAN.md")).unwrap();
+    let mut core = Core::new(app, None);
+    let mut a = StateClient::attach(&mut core, (120, 40));
+    settle(&mut core, &mut [&mut a]);
+    press_word(&mut a, "Last");
+    press(&mut a, "Image");
+    // The page's caret doesn't show through what's over it.
+    assert_eq!((a.grid.caret, a.grid.cursor), (None, None));
+    press_word(&mut a, "From This Project");
+    settle_until(&mut core, &mut [&mut a], |c| {
+        text_of(&c[0].grid).contains("one.png")
+    });
+    a.key(cellix_wire::Key::Enter, false);
+    settle(&mut core, &mut [&mut a]);
+    let text = buffer_text(&core, "PLAN.md");
+    assert!(text.contains("\n![](../art/one.png)\n"), "{text}");
+    press(&mut a, "Image");
+    press_word(&mut a, "Type a Path");
+    assert!(text_of(&a.grid).contains("Image file"));
+    a.typed("two.png");
+    a.key(cellix_wire::Key::Enter, false);
+    settle(&mut core, &mut [&mut a]);
+    let text = buffer_text(&core, "PLAN.md");
+    assert!(text.contains("![](two.png)"), "{text}");
+    let word = root.join("docs/PLAN.docx");
+    press(&mut a, "Export");
+    press_word(&mut a, "Export to Word");
+    settle_until(&mut core, &mut [&mut a], |_| word.is_file());
+    press(&mut a, "Export");
+    press_word(&mut a, "Export to Word");
+    settle_until(&mut core, &mut [&mut a], |c| {
+        text_of(&c[0].grid).contains("Replace the Word document?")
+    });
+}
+
+/// The list of pictures is for the page it was opened over. Another window can show that file as
+/// its source meanwhile, and then the choice changes nothing.
+#[test]
+fn a_picture_chosen_after_its_page_went_is_not_put_in() {
+    let (dir, mut core) = core_with(&[("README.md", README)]);
+    std::fs::write(dir.path().join("one.png"), "").unwrap();
+    let mut a = StateClient::attach(&mut core, (120, 40));
+    let mut b = StateClient::attach(&mut core, (120, 40));
+    settle(&mut core, &mut [&mut a, &mut b]);
+    press_word(&mut a, "Last");
+    press(&mut a, "Image");
+    press_word(&mut a, "From This Project");
+    settle_until(&mut core, &mut [&mut a, &mut b], |c| {
+        text_of(&c[0].grid).contains("one.png")
+    });
+    command(&mut b, cellix_input::Command::MarkdownPreview);
+    settle(&mut core, &mut [&mut a, &mut b]);
+    a.key(cellix_wire::Key::Enter, false);
+    settle(&mut core, &mut [&mut a, &mut b]);
+    assert_eq!(buffer_text(&core, "README.md"), README);
+    let text = text_of(&a.grid);
+    assert!(text.contains("The page changed"), "{text}");
 }

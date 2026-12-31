@@ -6,11 +6,13 @@
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use cellix_components::document::{Document, Documents, Edit};
+use cellix_components::document::{Document, Documents, Edit, Insert};
 use cellix_components::margin::Edited;
+use cellix_components::panels::SYMBOLS;
 use cellix_components::theme::Theme;
+use cellix_core::diagram::TEMPLATES;
 use cellix_core::{Buffer, Rope, Selection};
-use cellix_input::Command;
+use cellix_input::{Command, Format};
 use cellix_lang::Registry;
 use cellix_render::{Grid, Measure, Rect};
 use cellix_review::LineChange;
@@ -99,6 +101,33 @@ impl HeldPage {
         editor.rendered = true;
         editor.minimap_on = false;
         editor
+    }
+
+    /// What `make` changes, for the window to send.
+    fn made(&mut self, make: impl FnOnce(&mut Editor)) -> Option<Edit> {
+        let before = self.editor.buffer.rope().clone();
+        let revision = self.editor.buffer.revision();
+        make(&mut self.editor);
+        if self.editor.buffer.revision() == revision {
+            return None;
+        }
+        // As it was made, where it was one change: beside text like it, a comparison can't say
+        // which side it's on, and someone else may be typing there.
+        let made = (self.editor.buffer.splices_since(revision)).and_then(|mut made| {
+            let one = made.next().filter(|_| made.next().is_none())?;
+            let at = one.at as u64;
+            Some((at, at + one.remove as u64, one.insert.clone()))
+        });
+        let ran = self.editor.buffer.rope().clone();
+        self.editor.renumber_lists();
+        let after = self.editor.buffer.rope();
+        if made.is_some() && *after == ran {
+            return made;
+        }
+        // Several, as with a list numbered again: the one that covers them.
+        let (start, end, to) = difference(&before, after)?;
+        let bytes = |at| before.char_to_byte(at) as u64;
+        Some((bytes(start), bytes(end), after.slice(start..to).to_string()))
     }
 
     fn byte(&self, at: usize) -> u64 {
@@ -190,29 +219,41 @@ impl Document for HeldPage {
     }
 
     fn run(&mut self, command: Command, area: Rect) -> Option<Edit> {
-        let before = self.editor.buffer.rope().clone();
-        let revision = self.editor.buffer.revision();
-        self.editor.run(command, area);
-        if self.editor.buffer.revision() == revision {
-            return None;
-        }
-        // As it was made, where it was one change: beside text like it, a comparison can't say
-        // which side it's on, and someone else may be typing there.
-        let made = (self.editor.buffer.splices_since(revision)).and_then(|mut made| {
-            let one = made.next().filter(|_| made.next().is_none())?;
-            let at = one.at as u64;
-            Some((at, at + one.remove as u64, one.insert.clone()))
-        });
-        let ran = self.editor.buffer.rope().clone();
-        self.editor.renumber_lists();
-        let after = self.editor.buffer.rope();
-        if made.is_some() && *after == ran {
-            return made;
-        }
-        // Several, as with a list numbered again: the one that covers them.
-        let (start, end, to) = difference(&before, after)?;
-        let bytes = |at| before.char_to_byte(at) as u64;
-        Some((bytes(start), bytes(end), after.slice(start..to).to_string()))
+        self.made(|editor| match command {
+            Command::Format(format) => _ = editor.format(format, area),
+            command => editor.run(command, area),
+        })
+    }
+
+    fn insert(&mut self, what: Insert, area: Rect) -> Option<Edit> {
+        self.made(|editor| {
+            editor.prepare_edit(area);
+            match what {
+                Insert::Table(rows, columns) => editor.insert_table(rows, columns),
+                Insert::Symbol(index) => {
+                    if let Some(symbol) = SYMBOLS.get(index) {
+                        editor.insert_math(symbol);
+                    }
+                }
+                Insert::Image(path) => editor.insert_image(&path),
+                Insert::Diagram(index) => {
+                    if let Some((_, language, source)) = TEMPLATES.get(index) {
+                        editor.insert_diagram(language, source);
+                    }
+                }
+            }
+        })
+    }
+
+    fn link(&mut self, address: &str, area: Rect) -> Option<Edit> {
+        self.made(|editor| {
+            editor.prepare_edit(area);
+            editor.make_link(address);
+        })
+    }
+
+    fn formats(&self) -> (&'static str, Vec<Format>) {
+        self.editor.caret_formats()
     }
 
     fn top(&self) -> usize {

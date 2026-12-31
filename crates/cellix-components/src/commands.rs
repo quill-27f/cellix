@@ -597,6 +597,8 @@ pub fn runs(command: Command) -> Runs {
         | DuplicateLine
         | ToggleWordWrap
         | MarkdownPreview
+        | ExportPdf
+        | ExportWord
         | MoveLineUp
         | FormatDocument
         | AcceptChange
@@ -645,8 +647,6 @@ pub fn runs(command: Command) -> Runs {
         | OpenInBrowser
         | FocusAgent
         | BuildPdf
-        | ExportPdf
-        | ExportWord
         | ComparePlanVersions
         | ShowInPdf
         | MaximizePane

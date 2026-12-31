@@ -1,0 +1,293 @@
+//! The bar over a page, where frames have it: on the row a file's path is on. The bar, its
+//! menus and its pickers are the frame route's own. What they choose is made on the page in
+//! this window, so it shows before the server answers (docs/plans/client-drawing.md, section
+//! 10).
+
+use cellix_input::{Command, Format};
+use cellix_render::{Bounds, Grid, Measure, Rect};
+use cellix_wire::{Input, Key, MouseKind};
+
+use super::go_to_line::Prompt;
+use super::{LinkPick, Out, Window};
+use crate::document::Insert;
+use crate::menu::{Item, Menu};
+use crate::panels::{MathPanel, TablePicker};
+use crate::state::replica::Replica;
+use crate::theme::Theme;
+use crate::toolbar::{self, Bar, Tool};
+
+/// A picker open under the bar.
+#[derive(Clone, Debug)]
+pub(super) enum Picker {
+    Table(TablePicker),
+    Symbols(MathPanel),
+}
+
+impl Picker {
+    /// What a press at `point` chooses, or Enter with none.
+    fn choice(&self, point: Option<(u16, f32)>) -> Option<Insert> {
+        match self {
+            Self::Table(panel) => {
+                let size = match point {
+                    Some((x, y)) => panel.size_at(x, y),
+                    None => Some(panel.size),
+                };
+                size.map(|(rows, columns)| Insert::Table(rows, columns))
+            }
+            Self::Symbols(panel) => {
+                let index = match point {
+                    Some((x, y)) => panel.symbol_at(x, y),
+                    None => Some(panel.selected),
+                };
+                index.map(Insert::Symbol)
+            }
+        }
+    }
+}
+
+/// The path to `file` from the folder `page` is in, both from the project's root.
+fn from_page(page: &str, file: &str) -> String {
+    let mut folder: Vec<&str> = page.split(['/', '\\']).collect();
+    folder.pop();
+    let file: Vec<&str> = file.split(['/', '\\']).collect();
+    let most = folder.len().min(file.len() - 1);
+    let same = (0..most).take_while(|i| folder[*i] == file[*i]).count();
+    let mut path = vec![".."; folder.len() - same];
+    path.extend(&file[same..]);
+    path.join("/")
+}
+
+impl Window {
+    /// The row the bar is on, over a page there's room for it on.
+    pub(super) fn page_tools_row(&self, replica: &Replica) -> Option<Rect> {
+        let tabs = self.layout().tabs;
+        let room = self.strip_row() != 0
+            && self.remote_tab().is_none()
+            && self.over().is_none()
+            && tabs.w >= toolbar::MIN_WIDTH;
+        let id = self.file().filter(|_| room)?;
+        self.as_page(replica, id)
+            .then(|| Rect::new(tabs.x, 1, tabs.w, 1))
+    }
+
+    pub(super) fn draw_page_tools(&self, replica: &Replica, grid: &mut Grid, row: Rect) {
+        let theme = &self.theme;
+        let Some(page) = self.page_shown() else {
+            return;
+        };
+        // Text scrolled under the bar needs a line to go under.
+        if page.top() > 0 {
+            let edge = f32::from(row.y) + 1.0;
+            let line = Bounds::cells(f32::from(row.x), edge, f32::from(row.w), 0.0);
+            grid.hairline(line, theme.popup_border);
+        }
+        let (paragraph, active) = page.formats();
+        let state = (paragraph, &active[..], self.tracking(replica));
+        toolbar::draw(grid, row, state, Bar::Page, self.hover, theme);
+    }
+
+    /// The picker open under the bar.
+    pub(super) fn draw_page_picker(&self, grid: &mut Grid, theme: &Theme) {
+        let point = self.hover.map(|(x, _)| (x, self.pointer.1));
+        match &self.page_picker {
+            Some(Picker::Table(panel)) => panel.draw(grid, point, theme),
+            Some(Picker::Symbols(panel)) => panel.draw(grid, point, theme),
+            None => {}
+        }
+    }
+
+    /// Input while a picker is open, which has every key and press as on frames, or a press on
+    /// the bar. None for what's neither.
+    pub(super) fn page_tools_input(
+        &mut self,
+        replica: &Replica,
+        input: &Input,
+        measure: &dyn Measure,
+    ) -> Option<Vec<Out>> {
+        if let Some(mut picker) = self.page_picker.take() {
+            // Its page went, or it's shown as its source now.
+            self.page_tools_row(replica)?;
+            let chosen = match input {
+                Input::Key { key: Key::Esc, .. } => None,
+                Input::Key {
+                    key: Key::Enter,
+                    repeat: false,
+                    ..
+                } => picker.choice(None),
+                Input::Mouse {
+                    kind: MouseKind::Left,
+                    x,
+                    y,
+                    ..
+                } => picker.choice(Some((x.max(0.0) as u16, *y))),
+                _ => {
+                    if let Input::Key { key, .. } = input {
+                        let key = cellix_wire::key_event(*key, Default::default()).key;
+                        match &mut picker {
+                            Picker::Table(panel) => panel.key(key),
+                            Picker::Symbols(panel) => panel.key(key),
+                        }
+                    }
+                    self.page_picker = Some(picker);
+                    None
+                }
+            };
+            return Some(chosen.map_or_else(Vec::new, |what| self.page_insert(replica, what)));
+        }
+        let Input::Mouse {
+            kind: MouseKind::Left,
+            x,
+            y,
+            ..
+        } = input
+        else {
+            return None;
+        };
+        let row = self.page_tools_row(replica)?;
+        let (x, y) = (x.max(0.0) as u16, y.max(0.0) as u16);
+        if !row.contains(x, y) {
+            return None;
+        }
+        self.side.focused = false;
+        let button = toolbar::hit(row, x, Bar::Page)?;
+        Some(self.page_tool(replica, button.tool, button.x, measure))
+    }
+
+    pub(super) fn page_insert(&mut self, replica: &Replica, what: Insert) -> Vec<Out> {
+        self.page_edit(replica, false, |page, area| page.insert(what, area))
+            .unwrap_or_default()
+    }
+
+    /// Puts in the project's picture `name`, a path from its root, by its path from the page.
+    pub(super) fn page_picture(&mut self, replica: &Replica, name: &str) -> Vec<Out> {
+        let page = (self.file())
+            .and_then(|id| replica.shell.tabs.iter().find(|t| t.id == id))
+            .map(|t| t.path.clone());
+        let path = from_page(&page.unwrap_or_default(), name);
+        self.page_insert(replica, Insert::Image(path))
+    }
+
+    /// Makes the words chosen, or the word at the caret, a link to `address`.
+    pub(super) fn page_link(&mut self, replica: &Replica, address: &str) -> Vec<Out> {
+        self.page_edit(replica, false, |page, area| page.link(address, area))
+            .unwrap_or_default()
+    }
+
+    /// Formats as a frame window does, where a page is in use.
+    pub(super) fn page_format(&mut self, replica: &Replica, format: Format) -> Option<Vec<Out>> {
+        if format == Format::Link {
+            self.page_in_use(replica)?;
+            self.prompt = Some((Prompt::Link, Default::default()));
+            return Some(Vec::new());
+        }
+        self.page_command(replica, Command::Format(format))
+    }
+
+    /// Does what the bar's `tool` does, its menu or picker under column `x`.
+    pub(super) fn page_tool(
+        &mut self,
+        replica: &Replica,
+        tool: Tool,
+        x: u16,
+        measure: &dyn Measure,
+    ) -> Vec<Out> {
+        let pick = |name: &'static str, tool| Item::new(name, LinkPick::PageTool(tool, x));
+        let (below, items) = match tool {
+            Tool::Format(format) => {
+                return self.page_format(replica, format).unwrap_or_default();
+            }
+            Tool::Comment => return self.add_comment(replica),
+            Tool::Track => {
+                let on = self.tracking(replica);
+                return super::carets::track_command(Command::ToggleTracking, on)
+                    .filter(|_| replica.minor >= cellix_wire::state::TRACKING_SINCE)
+                    .map_or_else(Vec::new, |step| self.caret_step(replica, step));
+            }
+            Tool::Table => {
+                let mut panel = TablePicker::new((x, 3), measure);
+                panel.fit(self.size);
+                self.page_picker = Some(Picker::Table(panel));
+                return Vec::new();
+            }
+            Tool::Math => {
+                let pages = self.comments.markdown.unwrap_or(&crate::markdown::Plain);
+                let mut panel = MathPanel::new((x, 3), measure, pages);
+                panel.fit(self.size);
+                self.page_picker = Some(Picker::Symbols(panel));
+                return Vec::new();
+            }
+            Tool::Styles => {
+                let level = |name, n| pick(name, Tool::Format(Format::Level(n)));
+                let items = vec![
+                    level("Text", 0),
+                    level("Heading 1", 1),
+                    level("Heading 2", 2),
+                    level("Heading 3", 3),
+                    pick("Code Block", Tool::Format(Format::CodeBlock)).after_rule(),
+                ];
+                (3, items)
+            }
+            Tool::Diagram => {
+                let templates = cellix_core::diagram::TEMPLATES.iter().enumerate();
+                let items = templates
+                    .map(|(index, (name, ..))| Item::new(*name, LinkPick::PageDiagram(index)))
+                    .collect();
+                (3, items)
+            }
+            Tool::More => {
+                let row = self.page_tools_row(replica).unwrap_or_default();
+                let left = toolbar::overflow(row, Bar::Page).into_iter();
+                (2, left.map(|(name, tool)| pick(name, tool)).collect())
+            }
+            Tool::Image => {
+                let items = vec![
+                    Item::new("From This Project…", LinkPick::PagePicture),
+                    Item::new("Type a Path…", LinkPick::PagePicturePath),
+                ];
+                (3, items)
+            }
+            // The server has the file, so it makes the export beside it, as for a frame window.
+            Tool::Export => {
+                let can = replica.minor >= cellix_wire::state::WRAP_SINCE;
+                let export = |name, command| Item::new(name, LinkPick::Export(command)).when(can);
+                let items = vec![
+                    export("Export to PDF", Command::ExportPdf),
+                    export("Export to Word", Command::ExportWord),
+                ];
+                (3, items)
+            }
+            _ => {
+                self.said = Some("That isn't in this window yet".into());
+                return Vec::new();
+            }
+        };
+        let screen = Rect::new(0, 0, self.size.0, self.size.1);
+        let mut menu = Menu::new((x, below), items, measure, screen);
+        // Its sides stand on neither of the sheet's lines, as on frames.
+        if !measure.in_cells() {
+            let sheet = self.layout().tabs;
+            let lines = [f32::from(sheet.x), f32::from(sheet.right())];
+            let by = crate::measures::clear_of_lines(&lines, menu.edges(), measure);
+            menu.move_along(by, measure, screen);
+        }
+        self.menu = Some(menu);
+        Vec::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::from_page;
+
+    #[test]
+    fn a_picture_is_named_by_its_path_from_the_page() {
+        for (page, file, path) in [
+            ("README.md", "docs/a.png", "docs/a.png"),
+            ("docs/PLAN.md", "docs/images/a.png", "images/a.png"),
+            ("docs/PLAN.md", "a.png", "../a.png"),
+            ("docs/one/PLAN.md", "docs/two/a.png", "../two/a.png"),
+        ] {
+            assert_eq!(from_page(page, file), path);
+        }
+    }
+}

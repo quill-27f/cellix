@@ -325,7 +325,7 @@ EXPECT = {
 # About how many scenes there are, to cut the tour into parts of a size. Count them with
 # TOUR_LIST=1 when scenes are added: too low a count puts every scene past it in the last part,
 # which then runs out of the guard's time (0.11.0's tour lost ten scenes that way).
-SCENES_IN_ALL = 1014 if CELLS else 1038
+SCENES_IN_ALL = 1336 if CELLS else 1360
 # Scenes come to, shot, and those that never reached their surface.
 SEEN, SHOT, FAILED = [0], [], []
 # The scene shot last, with its picture's digest and what it was taken from; and this one's.
@@ -1468,9 +1468,17 @@ pub struct Full;
     # A page's words are laid out by letter, so the steps wait for the status bar's.
     typing = [["keys", "\x1b[B"], ["keys", "Then measure. "], ["until", "84 words"]]
     find = [["keys", CTRL("f")], ["keys", "Cargo"], ["until", "1 of"]]
+    # What the bar over it opens (#490), each found by its columns from the formula's button.
+    tool = lambda right, words: [["click", *ON("Σ", right)], ["until", words]]
+    menus = [("-styles", [["click", *ON("Heading 1", 2)], ["until", "Heading 3"]], "120x40", DARK),
+             ("-symbols", tool(0, "Fraction"), "120x40", DARK),
+             ("-table", [["click", *ON("Σ", 3)], ["move", *ON("Σ", 12, 5)], ["until", "columns"]], "120x40", DARK),
+             ("-diagrams", tool(9, "Flowchart"), "120x40", DARK),
+             ("-image", tool(6, "From This Project"), "120x40", DARK),
+             ("-export", [["click", *ON("↓", 0)], ["until", "Export to Word"]], "120x40", DARK)]
     for shape, steps, size, ground in [("", [], "120x40", DARK), ("-light", [], "120x40", "eff1f5"),
                                        ("-narrow", [], "54x30", DARK), ("-typed", typing, "120x40", DARK),
-                                       ("-find", find, "120x40", DARK)]:
+                                       ("-find", find, "120x40", DARK), *menus]:
         for route in ["state", "frame"]:
             name = f"03-{route}-page{shape}"
             if os.environ.get("TOUR_ONLY") and name not in os.environ["TOUR_ONLY"].split(","):

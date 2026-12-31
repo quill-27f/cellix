@@ -12,7 +12,7 @@ use cellix_wire::Key;
 use cellix_wire::state::{Edited, Lines, ObjectId};
 
 use super::{Doc, Out, Place, Window};
-use crate::document::{Document, Documents};
+use crate::document::{Document, Documents, Edit};
 use crate::margin;
 use crate::state::replica::Replica;
 use crate::theme::Theme;
@@ -185,8 +185,14 @@ impl Window {
         true
     }
 
+    /// The page in the pane in use, as it was last laid out.
+    pub(super) fn page_shown(&self) -> Option<&dyn Document> {
+        let open = self.page.open.get(&(self.focus, self.file()?))?;
+        Some(&*open.page)
+    }
+
     /// The page the keyboard is on.
-    fn page_in_use(&self, replica: &Replica) -> Option<ObjectId> {
+    pub(super) fn page_in_use(&self, replica: &Replica) -> Option<ObjectId> {
         self.file().filter(|&id| self.as_page(replica, id))
     }
 
@@ -220,6 +226,17 @@ impl Window {
 
     /// Runs `command` on the page in use, shows what it did and sends it.
     pub(super) fn page_command(&mut self, replica: &Replica, command: Command) -> Option<Vec<Out>> {
+        let typed = matches!(command, Command::Type(_));
+        self.page_edit(replica, typed, |page, area| page.run(command, area))
+    }
+
+    /// Makes a change on the page in use, shows it and sends it.
+    pub(super) fn page_edit(
+        &mut self,
+        replica: &Replica,
+        typed: bool,
+        make: impl FnOnce(&mut dyn Document, Rect) -> Option<Edit>,
+    ) -> Option<Vec<Out>> {
         let id = self.page_in_use(replica)?;
         let i = self.focus;
         let Some(doc) = self.shown(replica, id) else {
@@ -233,12 +250,11 @@ impl Window {
         }
         let area = self.panes[i].area();
         let open = self.page.open.get_mut(&(i, id))?;
-        let edit = open.page.run(command, area);
+        let edit = make(&mut *open.page, area);
         let (anchor, head) = open.page.selection();
         let mut out = Vec::new();
         let mut shown = doc;
         if let Some((at, end, insert)) = edit {
-            let typed = matches!(command, Command::Type(_));
             out = self.edit_placing(replica, typed, |_, _, _| {
                 let caret = insert.len();
                 Some((at, end, insert, caret..caret))

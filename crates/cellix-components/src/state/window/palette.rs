@@ -921,6 +921,14 @@ impl Window {
                 };
                 let name = pictures.files[index].clone();
                 self.palette.close();
+                // The page's bar asked, whatever comment is being written beside it.
+                if let Some(page) = self.picture_for.take() {
+                    if self.page_in_use(replica) == Some(page) {
+                        return self.page_picture(replica, &name);
+                    }
+                    self.said = Some("The page changed. Picture not inserted".into());
+                    return Vec::new();
+                }
                 if self.comments.todo.is_some() {
                     self.todo_picture(&name, measure);
                     return Vec::new();
@@ -958,6 +966,12 @@ impl Window {
             return self.open_quick(replica, command);
         }
         if let Some(out) = self.uncover_sidebar(command) {
+            return Some(out);
+        }
+        if let Command::Format(format) = command
+            && self.over().is_none()
+            && let Some(out) = self.page_format(replica, format)
+        {
             return Some(out);
         }
         if on_panes(command) {
