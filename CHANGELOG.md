@@ -2,6 +2,11 @@
 
 All notable changes to Cellix. Versions follow semver; each one is on the [releases page](https://github.com/quill-27f/cellix/releases).
 
+## [Unreleased]
+
+### Fixed
+- In PDF tabs, Ctrl+L goes to a page and PageUp and PageDown scroll by one view with two rows of overlap. Ctrl+L still goes to a line in text files. (#495)
+
 ## [0.41.9] - 2026-12-30
 
 Save your notebooks and let running cells finish before restarting your workspace servers to use the update.

@@ -325,7 +325,7 @@ EXPECT = {
 # About how many scenes there are, to cut the tour into parts of a size. Count them with
 # TOUR_LIST=1 when scenes are added: too low a count puts every scene past it in the last part,
 # which then runs out of the guard's time (0.11.0's tour lost ten scenes that way).
-SCENES_IN_ALL = 1336 if CELLS else 1360
+SCENES_IN_ALL = 1337 if CELLS else 1361
 # Scenes come to, shot, and those that never reached their surface.
 SEEN, SHOT, FAILED = [0], [], []
 # The scene shot last, with its picture's digest and what it was taken from; and this one's.
@@ -6897,6 +6897,11 @@ with scene_home.tour_root(binary) as made:
     if CELLS:
         picked = select_words("The study sampled", "\x1b[B\x1b[1;2F")
         picked.extend([["until", "Selected: The study sampled 24"], ["until", "PDF   Page 1 of 2"]])
+    # The state reader selects and copies without the frame's comment card.
+    state_pick = select_words("The study sampled", "\x1b[B\x1b[1;2F") if CELLS else [
+        ["until", "Page 1 of 2"], ["wait", 1.0], ["drag", 38, 10, 83, 10], ["wait", 0.8]]
+    shoot("171-state-pdf-selection", state_pick, REVIEW_PDF, size="150x44", background="eff1f5",
+          env={"CELLIX_STATE": "on"}, expect="Selected: The study sampled" if CELLS else "Text selected.")
     shoot("171-pdf-picked", picked, REVIEW_PDF, size="150x44", background="eff1f5",
           expect="Alt+C comments" if CELLS else "Comment")
     # A drag from the middle of a paragraph's first line to the middle of its third selects

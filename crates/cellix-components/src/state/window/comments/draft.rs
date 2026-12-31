@@ -146,6 +146,9 @@ impl Window {
     /// the draft, even when the new text contains exactly the same quote.
     fn comment_on_file(&self, replica: &Replica) -> Result<Writing, &'static str> {
         let id = self.file().ok_or("Open a file to add a comment")?;
+        if self.preview_tab(id) {
+            return Err("Comments on a PDF aren't in this window yet");
+        }
         let file = path(self, replica).ok_or("Save the file before commenting")?;
         let wait = "Wait for the selected text before commenting";
         let doc = replica

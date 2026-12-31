@@ -95,7 +95,7 @@ impl Window {
         if self.active().is_none() && replica.shell.tabs.is_empty() {
             return Some(Target::Workspace);
         }
-        let id = self.active()?;
+        let id = self.active().filter(|id| !self.preview_tab(*id))?;
         let view = self.panes[self.focus].view();
         Some(Target::Document {
             id,

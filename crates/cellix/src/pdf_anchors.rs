@@ -11,39 +11,12 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use serde::{Deserialize, Serialize};
+pub use cellix_core::pdf::Anchor;
+#[cfg(test)]
+use cellix_core::pdf::placed;
 
 /// Where a workspace's anchors live, from its root.
 const FOLDER: &str = ".cellix/anchors";
-
-/// One anchor: a passage's words on a page, or a region of one.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct Anchor {
-    pub id: String,
-    /// Counting from one.
-    pub page: usize,
-    /// Left, top, right and bottom as fractions of the page, 0 to 1 from its top left.
-    pub bounds: [f32; 4],
-    /// The words it was made on: empty for a region marked on a page with no text layer.
-    #[serde(default)]
-    pub quote: String,
-    /// The comment written on it, as Markdown.
-    #[serde(default)]
-    pub comment: String,
-    #[serde(default)]
-    pub at: u64,
-    /// The comment this anchor was made with, where it has one: the comment card opens it
-    /// here.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub thread: Option<u32>,
-    /// Set by `placed`, never saved: the words were not found on their page as the PDF stands.
-    #[serde(default, skip_serializing_if = "is_false")]
-    pub uncertain: bool,
-}
-
-fn is_false(flag: &bool) -> bool {
-    !*flag
-}
 
 /// The document's path from the workspace, hashed into the file's name so two same-basename
 /// documents keep their own anchors and the file survives a restart.
@@ -111,31 +84,6 @@ pub fn add(root: &Path, document: &Path, anchor: &mut Anchor) -> io::Result<()> 
     }
     anchors.push(anchor.clone());
     save(root, document, &anchors)
-}
-
-/// The anchors as the document stands: a passage whose words are no longer on its page is
-/// marked uncertain and kept; one that is there, and every region, is placed. `pages` holds
-/// each page's text as far as it has been read — `Some` with the words, `Some` empty for a
-/// page with no text layer such as a scan, and `None` for a page whose text hasn't been read
-/// yet. A page not read yet can't make an anchor uncertain, and an empty one was never text
-/// to check.
-pub fn placed(anchors: &[Anchor], pages: &[Option<String>]) -> Vec<Anchor> {
-    anchors
-        .iter()
-        .map(|anchor| {
-            let mut anchor = anchor.clone();
-            if !anchor.quote.is_empty()
-                && let Some(Some(text)) = pages.get(anchor.page.saturating_sub(1))
-                && !text.is_empty()
-            {
-                // Compared without spaces or hyphens: a quote an earlier Cellix read with
-                // spaces between letters, or across a hyphenated line's end, is still there.
-                let quote = cellix_doc::pdf::squashed(&anchor.quote);
-                anchor.uncertain = !cellix_doc::pdf::squashed(text).contains(&quote);
-            }
-            anchor
-        })
-        .collect()
 }
 
 #[cfg(test)]

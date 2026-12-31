@@ -86,6 +86,24 @@ pub struct Frame {
     pub dialog: Option<u64>,
 }
 
+/// A remote writer may send one channel of an opaque neutral RGBA
+/// picture from 1.107. Only Grey appears on the wire. The local hint
+/// lets the writer, rather than the server loop, examine the pixels.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum BitmapEncoding {
+    #[default]
+    Original,
+    #[serde(skip)]
+    TryGrey,
+    Grey,
+}
+
+impl BitmapEncoding {
+    fn original(&self) -> bool {
+        *self != Self::Grey
+    }
+}
+
 /// A picture's header. Its bytes travel after it in a frame of their own (`frame::BYTES`),
 /// deflated if `deflated`; `bytes` holds them on either side and isn't part of the message.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -95,8 +113,52 @@ pub struct BitmapHead {
     pub height: u32,
     pub kind: Pixels,
     pub deflated: bool,
+    #[serde(default, skip_serializing_if = "BitmapEncoding::original")]
+    pub encoding: BitmapEncoding,
     #[serde(skip)]
     pub bytes: Arc<Vec<u8>>,
+}
+
+impl BitmapHead {
+    pub fn for_minor(&mut self, minor: u16) {
+        if minor >= 107 && self.kind == Pixels::Rgba && !self.deflated {
+            self.encoding = BitmapEncoding::TryGrey;
+        }
+    }
+
+    /// Check the expanded length as well as the single channel length.
+    pub(crate) fn grey_len(&self) -> Option<usize> {
+        let n = self.width.checked_mul(self.height)?;
+        (self.kind == Pixels::Rgba && n > 0 && n <= crate::MAX_FRAME / 4).then_some(n as usize)
+    }
+
+    pub(crate) fn packed(&self) -> Option<Self> {
+        if self.deflated {
+            return None;
+        }
+        let mut encoding = self.encoding;
+        let mut bytes = self.bytes.as_slice();
+        let grey;
+        if encoding == BitmapEncoding::TryGrey {
+            encoding = BitmapEncoding::Original;
+            let (rgba, _) = bytes.as_chunks::<4>();
+            if self.grey_len().is_some_and(|n| n * 4 == bytes.len())
+                && rgba
+                    .iter()
+                    .all(|p| p[3] == 255 && p[0] == p[1] && p[1] == p[2])
+            {
+                grey = rgba.iter().map(|p| p[0]).collect::<Vec<_>>();
+                bytes = &grey;
+                encoding = BitmapEncoding::Grey;
+            }
+        }
+        Some(Self {
+            deflated: true,
+            encoding,
+            bytes: Arc::new(crate::deflate(bytes).ok()?),
+            ..self.clone()
+        })
+    }
 }
 
 /// Future controls can carry new payloads. An older client can still paint

@@ -11640,3 +11640,183 @@ saying it pruned nothing. Cargo now keeps units in `build/<crate>/<hash>`, a fol
 the guard looked. `prune_deps.py --units` clears a unit nothing has read or written for 12 hours
 beside one that has been, the rule the Linux check's volume already had. 256 units over a day old
 were cleared by hand first: 25 GB free became 68.
+## 2026-12-31 · One viewer for PDF pages and images (#486)
+
+Moved Preview’s layout, drawing, zoom, panning, word selection and hit
+testing into cellix-components. The text layer and anchor placement live
+in cellix-core. Frames keep file access, SyncTeX, decoding and storage.
+Two component tests cover hitting the words while an older bitmap scales
+and telling a scan from text still on its way on the cell tier.
+
+The two new tests, nine PDF reader tests, 68 focused host tests and Clippy
+passed. Compared 77ea46c61 with 0a057dd8e in
+`target/tour-preview-{before,after}-{cells,pixels}`. All 12 cell and 14
+pixel scenes drew identical previews. Only the build timer in the status
+row of `54-paper-pdf` differed, 2.9 to 3.1 s on cells and 2.8 to 3.2 s
+in pixels.
+
+Air reports the same marks before and after, down to the coordinates.
+Cells passed with nine known marks. Pixels still fail with 62 known marks
+and the 38 older marks outside the baseline below. No baseline changes.
+
+| Frame scene | Pixel marks |
+| --- | ---: |
+| `54-paper-pdf` | 11 |
+| `90-preview-image` | 2 |
+| `91-preview-zoomed` | 8 |
+| `92-preview-panned` | 3 |
+| `93-pane-maximized` | 6 |
+| `94-pane-restore-hover` | 6 |
+| `98-pane-drag-under` | 2 |
+
+## 2026-12-31 · Preview protocol and replica on wire 1.107 (#486)
+
+A preview has an object id, a revision and a row per page. Sizes travel
+with the head. Watches name only visible pages, with physical width in
+pixels or zero on cells. Any reserve is for the server to choose on either
+side after serving those pages. Fills carry the text layer and a bitmap
+id. A resize keeps the words and the held picture until a bitmap-only
+update arrives. Stale generations, revisions and snapshot numbers cannot
+mix pages. An older window receives neither preview field.
+
+Limits are 4,096 sizes per file, eight watched views, 64 pages and 4 MiB
+of text per connection, with at most 8,192 words and 512 KiB per page.
+Page geometry must be finite. Details carry no folder path. Nine focused
+tests, all 15 golden tests and Clippy passed. The version test checks both
+a 1.106 link and a 1.107 one. Only the unshipped 1.107 fixture changed.
+
+Next come server decoding and delivery, PDF tabs and the image side pane.
+Go to Source and PDF anchors with their comments, including region
+comments, remain gaps before switching the default.
+
+## 2026-12-31 · Server delivery of PDF pages and pictures (#486)
+
+On 1.107 a preview watch resolves an id in the offered shell to an open
+file. A worker per watching connection reads regular files and checks
+for rewrites and removal. Explicit opens follow links and can name files
+outside the workspace, as on frames. A stand-in buffer needs only a stat.
+The file limit is 64 MiB, an image 32 million pixels and a PDF now
+16,384 pages. The server checks dimensions, words and error text before
+sending anything. Sizes go once per revision. Even a watch crossing a
+picture gets its bitmap name again. A new width keeps the text layer.
+
+Compass figures and previews share the existing quarter of the ledger,
+16 MiB over a remote link and 64 MiB locally. It charges RGBA before
+compression. Under contention each gets half, with unused figure space
+available to pages. The oldest unreferenced pictures go first. Only the
+visible pages are sent. Resolution allows for the sheets that can fit
+simultaneously so scrolling alone doesn't change it. Two one-page PDFs
+at 1,500 × 1,941 cost 11,646,000 bytes each before fitting. Beside a
+320 × 144 plot on Remote, each fits at 1,264 × 1,635 and 8,266,560 bytes.
+
+Ten sheets of text scrolled at one width sent ten pictures at 1,271 px,
+451,782–452,247 bytes each after compression and framing. The crossing
+test initially expected an uncapped 1,280 px. It now checks the exact
+two-sheet cap as well as the first 640 px picture. Focused tests passed
+(71 host, 8 component, 2 wire) and Clippy passed on five crates. Next
+are optimized transfer measurements, a first picture on slow links, PDF
+tabs and the image side pane. The lead runs full verification.
+
+## 2026-12-31 · Keep the PDF open when a sheet fails or the reader scrolls (#486)
+
+The preview worker now opens files up to 512 MiB and names that limit
+when refusing a larger one. It keeps the document and its text reader
+until a new file stamp or the end of the watch. Above 256 MiB of file
+bytes across watches, only the most recently requested file stays parsed.
+
+A failed picture can carry a note with the page's complete words. Other
+pages still render. The new test's first malformed sheet was drawable
+because the renderer rounds its width up to one point. A 1 × 10,000 pt
+sheet now exercises the failure, with the same checks on all three pages.
+The state reader still needs to draw that note above the words.
+
+Focused tests passed (53 host, 8 component, 2 wire) and Clippy passed
+on five crates. Next measure the optimized reader and lossless bitmap
+encodings before adding progressive delivery on remote links.
+
+## 2026-12-31 · Closing the last of three preview watches (#486)
+
+Remember the order of the open watches. When the third closes and the first two together exceed the file allowance, the larger second file can stay parsed even when the first has the smaller id. All 14 server preview tests passed. Next come words before pictures and a small first sheet on Remote.
+
+## 2026-12-31 · Send PDF words as soon as the text layer is read (#486)
+
+The preview worker offers the words before drawing. A picture failure adds a note while keeping the same words. A replacement watch supersedes queued work. The scroll, chart and bad-page tests now wait for the bitmap update separately from the words. The ten-page cache test checks both passes and still requires one open. Focused preview checks passed (29 host, 7 component, 2 wire). Next is the small first sheet on Remote.
+
+## 2026-12-31 · A small first sheet for a remote PDF (#486)
+
+Send a 320 px first picture for new remote sheets wider than 640 px, when there is room alongside all held pages. Skip it on zoom and on an idle link when the sharp picture is ready. Both use the same head, row and word boxes. The ten-page and chart tests count each pass separately, now requiring exactly one of each for every new large sheet with acknowledgements in flight. Two windows still check their final widths. Focused preview checks passed (31 host, 7 component, 2 wire). Optimized timings follow the wire-only grey change.
+
+## 2026-12-31 · Opaque grey pictures on wire 1.107 (#486)
+
+The remote writer checks RGBA pictures one at a time, stopping at the first colour or non-opaque pixel. The receiver checks the expanded size and exact single-channel length before restoring RGBA under the original id. Older peers keep the original encoding. Updated the wire and Desktop bitmap literals for the optional field and regenerated only wire-1.107.bin. The ten-page scroll also checks that every text sheet used grey for both sizes. All 74 wire unit, codec, writer and golden tests, 17 server preview checks and five-crate Clippy passed. Next are optimized arrival timings on this commit, then the PDF window.
+
+## 2026-12-31 · Read PDF tabs in the state window (#486)
+
+Each pane keeps a PDF's page and offset. A rebuild, a change in density or
+a spell behind another tab restores that place. The reader watches only
+visible pages, shows the paper at its final size, and scales the held
+picture while waiting. Cells get the words alone. A failed picture leaves
+a note above the words. Select with a drag or Enter and Shift+arrows.
+Copy checks the whole selection against the revision and the pages still
+held. A missing page leaves the clipboard alone and says why.
+
+Optimized 7f3461213 on an open document, ten page turns per link. The
+remote codec sent a median 36,770 bytes for the first grey picture and
+277,640 for the sharp one. Cumulative response bytes were 1,776, 38,621
+and 316,314. All ten turns on the near, thin link sent coarse first,
+including one whose words had already been acknowledged. Times are
+medians in ms to words / first picture / sharp picture. Measured uses
+the real codec and sleeps to simulate transport. Computed replaces the
+sleeps, which ran long under load, with RTT and each turn's transfer time.
+These exclude display paint. No live SSH connection was used.
+
+| RTT and rate | Measured | Computed |
+| --- | --- | --- |
+| No transport delay | 10 / 12 / 26 | — |
+| 10 ms, 5 Mbit/s | 61 / 183 / 699 | 22 / 86 / 568 |
+| 50 ms, 10 Mbit/s | 110 / 196 / 486 | 60 / 97 / 351 |
+| 50 ms, 50 Mbit/s | 121 / 157 / 287 | 59 / 77 / 150 |
+| 150 ms, 10 Mbit/s | 224 / 285 / 611 | 160 / 198 / 455 |
+| 150 ms, 50 Mbit/s | 232 / 252 / 348 | 161 / 178 / 250 |
+
+Next come images in the side pane, and Go to page and PageUp/PageDown
+on both routes (#495) after the shared prompt lands. Go to source and
+PDF comment anchors, including regions, are still outstanding.
+
+The 46 host, 10 component and 2 wire tests passed, including the shared
+App test, which also passed through test-state. Clippy passed on five
+crates. Desktop and the merged tree still need checks. Reviewed scenes
+170, 171-state-pdf-selection and 174 at 150×44 on both tiers. Cells air
+passed. Pixels air reports two marks in the new 171, the same as
+171-pdf-picked on frames and 170. The raster gets labelled “▸ target”,
+6 px at (1101,404) and 4 px at (799,418). No baseline change.
+
+A separate 104×36 comparison found just 2 px above the selected letters
+at (846,464)–(854,469). A 620×135 crop including the words and ring
+matched pixel for pixel on both routes. Filed #498 under #134.
+
+## 2026-12-31 · PDF messages and the folder above the reader (#486)
+
+On both routes Find now says “Find doesn't search PDFs yet” and leaves
+the keyboard with the reader. Frames used to search the empty stand-in
+and could report no results for a word on the page. Searching the text
+layer is #499. In state windows Enter stays quiet before the first head
+and repeats an opening error if there is one. Add Comment explains that
+PDF comments are still missing here. The path row shows the folder,
+since the reader names the file. The Find and path App tests passed on
+both routes, as did three component tests and both state client tests.
+Next are Go to page and the page keys (#495).
+
+## 2026-12-31 · Go to page and scroll a view at a time in PDF tabs (#495)
+
+Both routes use the existing Ctrl+L prompt. A PDF asks for a page,
+clamps page numbers to the first and last pages and ignores non-numbers.
+Text files keep Go to line. PageUp and PageDown move the paper or its
+cell text by a view with two rows of overlap. Fixed on frames too and
+recorded in CHANGELOG.
+
+On 4f068637a plus the preview series, 66 host, 14 component and 2 wire
+tests passed. The seven shared App checks passed on state too. Clippy
+passed on five crates. The three Desktop tests passed on the earlier
+9be58bcf2 tip and are queued again. Images in the side pane follow
+this PDF-only series.

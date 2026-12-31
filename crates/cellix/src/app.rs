@@ -3885,6 +3885,9 @@ impl App {
     /// Gives each PDF tab in view the pane's width, loading its pages when that changes; on
     /// cells it reads the page's words once instead.
     fn fit_pdf_tabs(&mut self) {
+        if self.view.draws_previews || self.view.behalf.is_some_and(|w| w.previews) {
+            return;
+        }
         if self.panes.is_empty() {
             return;
         }
@@ -13925,6 +13928,11 @@ impl App {
             self.show_search(Field::Query);
             return;
         }
+        // The stand-in buffer is empty even for a paper full of words.
+        if self.editors[self.active()].pdf.is_some() {
+            self.say("Find doesn't search PDFs yet");
+            return;
+        }
         let query = self
             .selected_text()
             .filter(|text| !text.contains('\n'))
@@ -14761,6 +14769,12 @@ impl App {
                 Ok(())
             }
             PromptAction::GoToLine => {
+                if !self.file_hidden()
+                    && let Some(view) = self.editor_mut().and_then(|editor| editor.pdf.as_mut())
+                {
+                    view.jump_to_page(name);
+                    return;
+                }
                 self.mark_jump();
                 let area = self.focused_area();
                 if let (Ok(line), Some(editor)) = (name.trim().parse(), self.editor_mut()) {
@@ -15416,7 +15430,17 @@ impl App {
                 self.poll();
                 self.refresh_suggestions();
             }
-            Command::GoToLine => self.ask("Go to line", PromptAction::GoToLine),
+            Command::GoToLine => {
+                let pdf = !self.file_hidden()
+                    && self
+                        .editors
+                        .get(self.active())
+                        .is_some_and(|editor| editor.pdf.is_some());
+                self.ask(
+                    if pdf { "Go to page" } else { "Go to line" },
+                    PromptAction::GoToLine,
+                );
+            }
             Command::RenameSymbol => self.ask("Rename to", PromptAction::RenameSymbol),
             Command::ShowContextMenu => {
                 let area = self.focused_area();
@@ -20521,6 +20545,17 @@ impl App {
                     "Marking a region on page {}: arrows move it, Shift+arrows resize, Enter marks it, Esc cancels",
                     page + 1
                 ));
+            }
+            return true;
+        }
+        if !dock
+            && !key.mods.ctrl
+            && !key.mods.alt
+            && matches!(key.key, Key::PageUp | Key::PageDown)
+        {
+            let area = self.focused_area();
+            if let Some(view) = self.pdf_view_at_mut(at) {
+                view.move_by_view(area, cells, key.key == Key::PageDown);
             }
             return true;
         }
@@ -66816,6 +66851,75 @@ def held():
         assert_eq!(shown_pdf(&app).lit, Some(anchors[0].id.clone()));
     }
 
+    #[test]
+    fn a_pdf_names_the_file_on_its_bar_and_only_the_folder_on_the_path_row() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("papers");
+        fs::create_dir(&folder).unwrap();
+        let path = folder.join("review.pdf");
+        fs::write(&path, synthetic_paper()).unwrap();
+        let mut app = App::new(dir.path().to_path_buf(), (130, 44));
+        app.set_measure(Rc::new(cellix_render::FontMeasure::new(10, 20)));
+        app.open(&path).unwrap();
+        shows(&mut app, "Page 1 of 3");
+        let grid = screen(&app);
+        let path = grid.row_text(1);
+        assert!(
+            path.contains("papers") && !path.contains("review.pdf"),
+            "{}",
+            grid.text()
+        );
+        assert!(
+            (2..grid.height()).any(|row| grid.row_text(row).contains("review.pdf")),
+            "{}",
+            grid.text()
+        );
+    }
+
+    #[test]
+    fn find_on_a_pdf_explains_why_it_cannot_look_through_the_page() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("paper.pdf");
+        fs::write(&path, synthetic_paper()).unwrap();
+        let mut app = App::new(dir.path().to_path_buf(), (130, 44));
+        app.open(&path).unwrap();
+        shows(&mut app, "A synthetic paper");
+        app.run(Command::FindInFile);
+        let text = screen(&app).text();
+        assert!(text.contains("Find doesn't search PDFs yet"), "{text}");
+        // No bar took the keys. The same arrow still turns the paper.
+        key(&mut app, Key::Right);
+        shows(&mut app, "The discussion follows the counts.");
+    }
+
+    #[test]
+    fn a_pdf_tab_turns_and_selects_words_on_cells_without_writing_the_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("paper.pdf");
+        let paper = synthetic_paper();
+        fs::write(&path, &paper).unwrap();
+        let mut app = App::new(dir.path().to_path_buf(), (130, 44));
+        app.open(&path).unwrap();
+        shows(&mut app, "A synthetic paper");
+        key(&mut app, Key::Right);
+        shows(&mut app, "The discussion follows the counts.");
+        key(&mut app, Key::Enter);
+        shows(&mut app, "Word caret on page 2");
+        app.handle(Event::Key(KeyEvent {
+            key: Key::End,
+            mods: Mods {
+                shift: true,
+                ..Mods::default()
+            },
+        }));
+        shows(&mut app, "Selected: The discussion follows the counts.");
+        key(&mut app, Key::Esc);
+        typed(&mut app, "Not an edit");
+        app.run(Command::Save);
+        shows(&mut app, "never written");
+        assert_eq!(fs::read(path).unwrap(), paper);
+    }
+
     /// The cell tier has the keyboard's word caret and selection too, with the words it
     /// selected said under the page and Alt+C opening the comment on them.
     #[test]
@@ -74714,6 +74818,80 @@ def held():
                 }
             }
         }
+    }
+
+    #[test]
+    fn go_to_line_keeps_its_label_and_destination_on_a_text_file() {
+        let (_dir, mut app) = code("one\ntwo\nthree\n");
+        app.run(Command::GoToLine);
+        assert!(screen(&app).text().contains("Go to line"));
+        typed(&mut app, "2");
+        enter(&mut app);
+        shows(&mut app, "Ln 2");
+    }
+
+    #[test]
+    fn go_to_page_on_a_pdf_clamps_numbers_and_ignores_other_answers() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("paper.pdf");
+        fs::write(&path, synthetic_paper()).unwrap();
+        let mut app = App::new(dir.path().to_path_buf(), (130, 44));
+        app.open(&path).unwrap();
+        shows(&mut app, "A synthetic paper");
+        for (answer, words) in [
+            ("2", "The discussion follows"),
+            ("two", "The discussion follows"),
+            ("99", "Table 1 reports 36 plots"),
+            ("0", "A synthetic paper"),
+        ] {
+            app.handle(Event::Key(KeyEvent {
+                key: Key::Char('l'),
+                mods: Mods {
+                    ctrl: true,
+                    ..Mods::default()
+                },
+            }));
+            let text = screen(&app).text();
+            assert!(text.contains("Go to page"), "{text}");
+            typed(&mut app, answer);
+            enter(&mut app);
+            shows(&mut app, words);
+        }
+    }
+
+    #[test]
+    fn the_pdf_page_keys_keep_two_rows_in_sight() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("list.pdf");
+        let labels: Vec<_> = (1..=48).map(|i| format!("Entry {i:02}")).collect();
+        let lines = labels
+            .iter()
+            .enumerate()
+            .map(|(i, text)| (40., 30. + 15. * i as f32, 10., text.as_str()))
+            .collect();
+        fs::write(&path, cellix_doc::pdf::text_pages(&[lines])).unwrap();
+        let mut app = App::new(dir.path().to_path_buf(), (110, 20));
+        app.open(&path).unwrap();
+        shows(&mut app, "Entry 01");
+        let visible = |app: &App| {
+            let text = screen(app).text();
+            labels
+                .iter()
+                .filter(|label| text.contains(label.as_str()))
+                .cloned()
+                .collect::<Vec<_>>()
+        };
+        let first = visible(&app);
+        assert!(first.len() > 2);
+        key(&mut app, Key::PageDown);
+        let next = visible(&app);
+        assert_eq!(
+            &first[first.len() - 2..],
+            &next[..2],
+            "{first:?} followed by {next:?}"
+        );
+        key(&mut app, Key::PageUp);
+        assert_eq!(visible(&app), first);
     }
 
     #[test]

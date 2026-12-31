@@ -20,11 +20,12 @@ use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
 use target::Reading;
 
+use cellix_render::Bitmap;
 use cellix_review::compass::Shown;
 use cellix_wire::compass::Pictured;
 use cellix_wire::compass::{RunWatch, Samples};
 use cellix_wire::state::{Change, Object};
-use cellix_wire::{BitmapHead, ServerMsg, ledger};
+use cellix_wire::{ServerMsg, ledger};
 
 use crate::App;
 use crate::rendered::Figure;
@@ -75,8 +76,10 @@ pub(crate) struct CompassLink {
     bitmaps: ledger::Sent,
     /// How many bytes of them it may hold.
     budget: usize,
-    heads: Vec<BitmapHead>,
-    forget: Vec<u64>,
+    /// The bitmaps the last Compass reading names. All pictures in
+    /// view go to the ledger together, so none can displace another.
+    visible: Vec<Bitmap>,
+    reserved: usize,
 }
 
 impl std::fmt::Debug for CompassLink {
@@ -261,6 +264,14 @@ impl CompassLink {
         }) {
             self.forget_question();
         }
+        self.visible = shown
+            .pictures
+            .iter()
+            .filter_map(|p| {
+                let f = self.figures.get(&p.path)?.as_ref()?;
+                (f.bitmap.id == p.bitmap).then(|| f.bitmap.clone())
+            })
+            .collect();
         let last = self.sent.replace(next);
         if self.sidebar {
             self.previous = last;
@@ -487,12 +498,48 @@ impl CompassLink {
         came
     }
 
-    /// The bitmaps to let go of and to send before the next batch, as messages.
-    pub fn take_bitmaps(&mut self) -> Vec<ServerMsg> {
-        let forget = std::mem::take(&mut self.forget);
+    /// One quarter of the ledger for both surfaces. Each gets half
+    /// when both need it. Lend the rest to pages after the actual RGBA
+    /// bytes of the chart and figures, including the last offer in
+    /// flight. A newly requested chart waits for resized pages.
+    pub fn preview_room(&self) -> usize {
+        let mut room = self.budget / 2;
+        for figure in self.figures.values().flatten() {
+            let len = figure.bitmap.pixels.len();
+            if len <= room {
+                room -= len;
+            }
+        }
+        let held: usize = self.visible.iter().map(|b| b.pixels.len()).sum();
+        // Finish shrinking an existing full-size Compass offer first.
+        if held > self.budget / 2 {
+            return 0;
+        }
+        (self.budget / 2 + room).min(self.budget - held)
+    }
+
+    pub fn reserve(&mut self, used: usize, watching: bool) {
+        let reserved = if watching {
+            used.max(self.budget / 2)
+        } else {
+            used
+        };
+        if self.reserved != reserved {
+            self.reserved = reserved;
+            self.looked = None;
+        }
+    }
+
+    pub fn take_bitmaps<'a>(
+        &'a mut self,
+        pages: impl Iterator<Item = &'a Bitmap>,
+    ) -> Vec<ServerMsg> {
+        let heads = self.bitmaps.name(self.visible.iter().chain(pages));
+        let forget = self.bitmaps.take_forget();
         let forget = (!forget.is_empty()).then_some(ServerMsg::ForgetBitmaps(forget));
-        (forget.into_iter())
-            .chain(self.heads.drain(..).map(ServerMsg::Bitmap))
+        forget
+            .into_iter()
+            .chain(heads.into_iter().map(ServerMsg::Bitmap))
             .collect()
     }
 
@@ -512,8 +559,7 @@ impl CompassLink {
                 }
             }
         }
-        let mut room = self.budget;
-        let mut named = Vec::new();
+        let mut room = self.budget.saturating_sub(self.reserved);
         for (path, figure) in &self.figures {
             let Some(figure) = figure else {
                 continue;
@@ -523,7 +569,6 @@ impl CompassLink {
                 continue;
             }
             room -= size;
-            named.push(&figure.bitmap);
             shown.pictures.push(Pictured {
                 path: path.clone(),
                 bitmap: figure.bitmap.id,
@@ -531,8 +576,6 @@ impl CompassLink {
                 height: figure.height,
             });
         }
-        self.heads.extend(self.bitmaps.name(named));
-        self.forget.extend(self.bitmaps.take_forget());
         shown
     }
 

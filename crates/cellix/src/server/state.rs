@@ -144,6 +144,7 @@ pub(super) struct Link {
     /// This connection, for the origins of its edits.
     pub key: u64,
     seq: u64,
+    bitmap_minor: u16,
     acked: u64,
     /// The last `Act` taken in, and the last told.
     through: u64,
@@ -162,6 +163,8 @@ pub(super) struct Link {
     pub programs: ProgramLink,
     /// What it was sent of Compass (1.32).
     pub compass: CompassLink,
+    /// A window that reads page sizes, text layers and picture references.
+    preview: Option<Box<super::state_preview::Link>>,
     /// The Settings page open in this window (1.37).
     pub settings: SettingsLink,
     pub comments: CommentsLink,
@@ -686,6 +689,7 @@ impl Link {
     /// route attaches its window, as one of this version (#134).
     pub fn for_minor(epoch: u64, key: u64, minor: u16, display: cellix_wire::Link) -> Self {
         let mut new = Self::new(epoch, key);
+        new.bitmap_minor = minor;
         new.tree = TreeLink::new(minor >= TREE_MINOR);
         new.refusals_named = minor >= PROGRAM_MINOR;
         new.colours = minor >= COLOUR_MINOR;
@@ -741,6 +745,8 @@ impl Link {
         );
         new.settings = SettingsLink::new(minor >= SETTINGS_MINOR);
         new.compass.sidebar = minor >= cellix_wire::compass::SIDEBAR_SINCE;
+        new.preview = (minor >= cellix_wire::preview::SINCE)
+            .then(|| Box::new(super::state_preview::Link::new(display)));
         new.comments = CommentsLink::new(minor, display);
         new.facts = minor >= cellix_wire::state::FACTS_MINOR;
         new.wrap = minor >= cellix_wire::state::WRAP_SINCE;
@@ -759,6 +765,7 @@ impl Link {
             epoch,
             key,
             seq: 0,
+            bitmap_minor: 0,
             acked: 0,
             through: 0,
             told_through: 0,
@@ -771,6 +778,7 @@ impl Link {
             tree: TreeLink::default(),
             programs: ProgramLink::default(),
             compass: CompassLink::default(),
+            preview: None,
             shows: Shows::default(),
             settings: SettingsLink::default(),
             comments: CommentsLink::default(),
@@ -848,6 +856,9 @@ impl Link {
         if self.settings.on() {
             kinds.push("Settings".into());
         }
+        if self.preview.is_some() {
+            kinds.push("Preview".into());
+        }
         if self.review.on() {
             kinds.push("Diff".into());
         }
@@ -871,6 +882,7 @@ impl Link {
         let shell = self.shell_of(app, app.state_shell());
         self.brought = app.state_brought().0;
         if let Some(id) = shell.active
+            && !shell.tabs.iter().any(|t| t.id == id && t.preview.is_some())
             && let Some(buffer) = app.state_buffer(id)
         {
             let lines = Lines::new(0, u32::from(rows) * 2);
@@ -896,6 +908,12 @@ impl Link {
     /// The shell as this client reads it: no programs before 1.30.
     fn shell_of(&self, app: &App, mut shell: Shell) -> Shell {
         shell.vim &= self.vim;
+        if self.preview.is_none() {
+            for tab in &mut shell.tabs {
+                tab.preview = None;
+            }
+            shell.preview = None;
+        }
         if self.machine.is_none() {
             shell.memory_tip = None;
         }
@@ -1003,6 +1021,9 @@ impl Link {
             self.compass
                 .object(app, Instant::now(), self.seq + 1, &mut budget),
         );
+        if let Some(view) = &mut self.preview {
+            objects.extend(view.snapshot(self.seq + 1, &mut budget));
+        }
         objects.extend(self.settings.object(app));
         objects.extend(self.setup.object(app));
         objects.extend(self.comments.object(app));
@@ -1028,6 +1049,11 @@ impl Link {
     }
 
     pub fn watch(&mut self, watch: Watch) {
+        if let (Some(preview), Some(shell)) = (&mut self.preview, &self.shell)
+            && preview.watch(shell, &watch)
+        {
+            return;
+        }
         if self.tree.watch(&watch) {
             return;
         }
@@ -1104,6 +1130,7 @@ impl Link {
             program: None,
             over: self.shows.over(),
             reviews: self.review.on(),
+            previews: self.preview.is_some(),
             setup: self.setup.on,
             running: false,
         }
@@ -1127,7 +1154,10 @@ impl Link {
     /// Each worker may have a result in the same turn. Take all three before
     /// building a delta, including picture lists opened outside Comments.
     pub fn poll_pictures(&mut self) -> bool {
-        self.compass.poll() | self.comments.pictures.poll() | self.comments.choices.poll()
+        self.compass.poll()
+            | self.comments.pictures.poll()
+            | self.comments.choices.poll()
+            | self.preview.as_mut().is_some_and(|p| p.poll())
     }
 
     pub fn poll_comment_delivery(&mut self, app: &mut App) -> bool {
@@ -1299,8 +1329,14 @@ impl Link {
         }
         // The pictures the batch names go before it, and those let go of with them.
         let mut pictures = self.programs.take_bitmaps();
-        pictures.extend(self.compass.take_bitmaps());
+        let visible = self.preview.iter().flat_map(|p| p.visible());
+        pictures.extend(self.compass.take_bitmaps(visible));
         pictures.extend(self.comments.pictures.take_bitmaps());
+        for message in &mut pictures {
+            if let ServerMsg::Bitmap(head) = message {
+                head.for_minor(self.bitmap_minor);
+            }
+        }
         out.splice(0..0, pictures);
         out.extend(self.replies.drain(..).map(ServerMsg::Reply));
         out.extend(self.opened_workspace.take().map(ServerMsg::Workspace));
@@ -1309,6 +1345,7 @@ impl Link {
         let owed = self.watched.values().any(|w| !w.need.is_empty())
             || self.programs.owed()
             || self.compass.owed
+            || self.preview.as_ref().is_some_and(|p| p.owed)
             || self.review.owed()
             || self.machine.as_ref().is_some_and(|m| m.owed())
             || self.source.as_ref().is_some_and(|s| s.owed())
@@ -1565,10 +1602,32 @@ impl Link {
         if let Some(count) = self.todo_badge.as_mut().and_then(|b| b.changed(&app.todos)) {
             changes.push(Change::TodosDoing(count));
         }
+        let room = self.compass.preview_room();
+        if let (Some(preview), Some(shell)) = (&mut self.preview, &self.shell) {
+            preview.changes(
+                app,
+                shell,
+                room,
+                self.seq == self.acked,
+                &mut budget,
+                &mut changes,
+            );
+            self.compass.reserve(
+                preview.visible().map(|b| b.pixels.len()).sum(),
+                preview.watching_pixels(),
+            );
+        }
         changes.extend(
             self.compass
                 .change(app, Instant::now(), self.seq + 1, &mut budget),
         );
+        // An offer may have released some of the previous chart's room.
+        if let Some(view) = &mut self.preview
+            && view.watching_pixels()
+            && room != self.compass.preview_room()
+        {
+            view.owed = true;
+        }
         changes.extend(self.comments.change(app));
         if let Some(patch) = self
             .todos
@@ -2954,5 +3013,32 @@ impl Keystroke {
             && app
                 .state_buffer(self.id)
                 .is_some_and(|buffer| buffer.revision() == self.revision)
+    }
+}
+
+#[cfg(test)]
+mod preview_tests {
+    use super::*;
+    use cellix_wire::preview::{Kind, Side};
+
+    #[test]
+    fn preview_a_1_106_link_receives_neither_the_kind_nor_the_side_tab() {
+        let (_dir, core) = super::super::state_harness::two_files();
+        let mut shell = core.app.state_shell();
+        shell.tabs[0].preview = Some(Kind::Pdf);
+        shell.preview = Some(Box::new(Side {
+            id: 42,
+            kind: Kind::Image,
+            label: "plot.png".into(),
+        }));
+        for (minor, on) in [(106, false), (107, true)] {
+            let link = Link::for_minor(1, 1, minor, cellix_wire::Link::Remote);
+            assert_eq!(link.start().kinds.iter().any(|k| k == "Preview"), on);
+            let offered = link.shell_of(&core.app, shell.clone());
+            assert_eq!(offered.tabs[0].preview.is_some(), on);
+            assert_eq!(offered.preview.is_some(), on);
+            assert_eq!(offered.tabs.len(), shell.tabs.len());
+            assert!(offered.tabs[1].preview.is_none());
+        }
     }
 }

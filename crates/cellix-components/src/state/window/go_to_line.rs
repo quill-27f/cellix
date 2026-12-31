@@ -85,7 +85,11 @@ impl Window {
                                 },
                             );
                         }
-                        Prompt::Line => self.go_to_line(replica, &typed),
+                        Prompt::Line => {
+                            if !self.go_to_page(&typed) {
+                                self.go_to_line(replica, &typed);
+                            }
+                        }
                         Prompt::Link | Prompt::Image if typed.is_empty() => {}
                         Prompt::Image => {
                             let picture = crate::document::Insert::Image(typed);
@@ -163,7 +167,7 @@ impl Window {
         let label = match prompt {
             Prompt::Commit(_) => "Commit message",
             Prompt::Stash(..) => "Stash message (optional)",
-            Prompt::Line => ASKED,
+            Prompt::Line => self.preview_prompt().unwrap_or(ASKED),
             Prompt::Link => "Link address",
             Prompt::Image => "Image file",
             Prompt::Remote if area.w >= 41 => "Link to the doc  ·  Enter to continue",

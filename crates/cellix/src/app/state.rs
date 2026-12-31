@@ -18,6 +18,7 @@ pub(crate) struct Behalf {
     pub over: Option<Over>,
     /// It reads Review's page (1.49), so Review opens in it.
     pub reviews: bool,
+    pub previews: bool,
     pub setup: bool,
     /// A command of its own is under way, let through by the table (`App::window_may_run`):
     /// what that runs in turn is the App's.
@@ -261,6 +262,7 @@ impl App {
                     dirty: editor.buffer.is_dirty(),
                     remote: self.tab_is_remote(index),
                     incomplete: editor.buffer.incomplete(),
+                    preview: editor.pdf.as_ref().map(|_| cellix_wire::preview::Kind::Pdf),
                     facts: Some(Facts {
                         language: Self::status_language(editor).into(),
                         tabs: editor.indentation.tabs,
@@ -286,6 +288,7 @@ impl App {
             // The state route has no Neovim input yet. Use the built-in
             // parser for "vim" even where this view has an idle Neovim.
             vim: self.settings.keymap.as_deref() == Some("vim"),
+            preview: None,
             programs: self.state_programs(),
             // The view's, which Desktop's keyboard replaces (`use_keyboard`), in an order that
             // encodes the same each time.
@@ -618,6 +621,14 @@ impl App {
         }
         let (all, paper) = editor.document_words(&self.editors);
         Some((editor.buffer.revision(), all as u64, paper))
+    }
+
+    pub(crate) fn state_preview_path(&self, id: ObjectId) -> Option<&std::path::Path> {
+        self.editors
+            .get(self.state_index(id)?)?
+            .pdf
+            .as_ref()
+            .map(|p| p.path.as_path())
     }
 
     pub(crate) fn state_buffer(&self, id: ObjectId) -> Option<&Buffer> {
