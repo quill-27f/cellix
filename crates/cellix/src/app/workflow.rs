@@ -8,8 +8,6 @@ use std::time::{Duration, Instant};
 use cellix_input::{Command, Key, KeyEvent, Mods};
 use cellix_lang::Registry;
 
-use cellix_render::{Bounds, Grid, Rect, Style};
-
 use super::{App, Overlay, WorkspaceRequest, format_with};
 use crate::keys::Bindings;
 use crate::palette::Palette;
@@ -17,12 +15,6 @@ use crate::recent::Recent;
 
 /// How long a save waits for the language server's formatting before saving without it.
 const FORMAT_WAIT: Duration = Duration::from_millis(1500);
-/// The welcome page's Recent column: how wide, how far from Start, and how many rows.
-const RECENT_WIDTH: u16 = 36;
-/// Start's width with the column beside it: the two as wide.
-pub(super) const WELCOME_COLUMN: u16 = RECENT_WIDTH;
-const RECENT_GAP: u16 = 6;
-const RECENT_SHOWN: usize = 5;
 /// VS Code's `files.autoSaveDelay`.
 const AUTO_SAVE_DELAY: u64 = 1000;
 
@@ -158,135 +150,6 @@ impl App {
             Ok(None) => (),
             Err(why) => self.say(why),
         }
-    }
-
-    /// Columns the welcome page's right-hand column takes beside Start, gap included, or none
-    /// where there's no room. Recent stands there, and the walkthrough under it, as VS Code's
-    /// Walkthroughs do. Start is as wide as it then, and the two want as much again as the
-    /// gap between them on each side.
-    pub(super) fn welcome_side_width(&self, room: u16) -> u16 {
-        let wanted = WELCOME_COLUMN + RECENT_GAP + RECENT_WIDTH + 2 * RECENT_GAP;
-        if room >= wanted {
-            RECENT_GAP + RECENT_WIDTH
-        } else {
-            0
-        }
-    }
-
-    /// How many rows Recent takes, More… included: none where nothing was opened lately.
-    pub(super) fn welcome_recent_count(&self) -> u16 {
-        let root = self.workspace.root();
-        match self.workflow.recent.newest(root, RECENT_SHOWN).len() {
-            0 => 0,
-            shown => shown as u16 + 1,
-        }
-    }
-
-    /// The right-hand column's left and right, beside Start, where there's room for it.
-    pub(super) fn welcome_side(&self, start: Rect) -> Option<(u16, u16)> {
-        let main = self.main_area();
-        (self.welcome_side_width(main.w) > 0).then(|| {
-            let x = start.right() + RECENT_GAP;
-            (x, x + RECENT_WIDTH)
-        })
-    }
-
-    /// The Recent column's rows: each one's place, and what it opens. The last is More….
-    /// None where nothing was opened lately, or there's no room beside Start.
-    pub(super) fn welcome_recent_rows(
-        &self,
-        start: Rect,
-        first: u16,
-    ) -> Vec<(Rect, Option<(PathBuf, bool)>)> {
-        let Some((x, _)) = self.welcome_side(start) else {
-            return Vec::new();
-        };
-        let root = self.workspace.root();
-        let mut rows: Vec<(Rect, Option<(PathBuf, bool)>)> = self
-            .workflow
-            .recent
-            .newest(root, RECENT_SHOWN)
-            .into_iter()
-            .enumerate()
-            .map(|(i, entry)| (Rect::new(x, first + i as u16, RECENT_WIDTH, 1), Some(entry)))
-            .collect();
-        if rows.is_empty() {
-            return rows;
-        }
-        let more = first + rows.len() as u16;
-        rows.push((Rect::new(x, more, RECENT_WIDTH, 1), None));
-        rows
-    }
-
-    /// Recent, beside Start: each folder or file by name, where it is in grey.
-    pub(super) fn draw_welcome_recent(&self, grid: &mut Grid, start: Rect, first: u16) {
-        let rows = self.welcome_recent_rows(start, first);
-        let Some((top, _)) = rows.first() else {
-            return;
-        };
-        let theme = &self.view.theme;
-        let quiet = Style {
-            fg: theme.gutter.fg,
-            ..theme.text
-        };
-        let heading = Style {
-            bold: true,
-            ..quiet
-        };
-        let (x, right) = (top.x, top.right());
-        grid.label_at(x as f32, x, first - 1, "RECENT", heading, right, 80);
-        let link = Style {
-            fg: theme.accent,
-            ..theme.text
-        };
-        let home = self.home.as_deref();
-        for (row, entry) in &rows {
-            if self.view.hover.is_some_and(|h| row.contains(h.0, h.1)) {
-                let wash = Bounds::cells(
-                    row.x as f32 - 0.6,
-                    row.y as f32 + 0.04,
-                    row.w as f32 + 1.2,
-                    0.92,
-                );
-                grid.panel(wash, 16, Some(theme.row_hover), None);
-            }
-            let Some((path, _)) = entry else {
-                grid.label_at(x as f32, x, row.y, "More…", quiet, right, 95);
-                continue;
-            };
-            let name = path.file_name().map_or_else(
-                || path.display().to_string(),
-                |n| n.to_string_lossy().into_owned(),
-            );
-            grid.label_at(x as f32, x, row.y, &name, link, right, 95);
-            // A cell after the name as drawn, its first folders giving way to fit.
-            let font = cellix_render::Font {
-                size: 95,
-                ..Default::default()
-            };
-            let from = x as f32 + self.view.measure.width(&name, font) + 1.0;
-            if let Some(parent) = path.parent() {
-                let folder = crate::recent::written(parent, home);
-                let folder =
-                    crate::palette::path_cut(&folder, f32::from(right) - from, &*self.view.measure);
-                grid.label_at(from, from as u16, row.y, &folder, quiet, right, 85);
-            }
-        }
-    }
-
-    /// Opens what's under a click on Recent.
-    pub(super) fn click_welcome_recent(&mut self, x: u16, y: u16) -> bool {
-        let start = self.welcome_box();
-        let first = self.welcome_rows().first().map_or(0, |row| row.0);
-        let rows = self.welcome_recent_rows(start, first);
-        let Some((_, entry)) = rows.into_iter().find(|(r, _)| r.contains(x, y)) else {
-            return false;
-        };
-        match entry {
-            Some((path, folder)) => self.open_recent_entry(&path, folder),
-            None => self.open_recent(),
-        }
-        true
     }
 
     pub(super) fn shortcuts(&self) -> Vec<crate::keys::Shortcut> {

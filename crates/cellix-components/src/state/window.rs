@@ -51,6 +51,7 @@ mod side;
 mod side_groups;
 mod source;
 mod start;
+mod start_page;
 mod stopped;
 mod suggesting;
 mod todos;
@@ -142,6 +143,8 @@ pub fn token_colour(theme: &Theme, token: Token) -> Rgb {
 /// What a press at a place acts on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Hit {
+    /// A row of the page of a window with nothing open.
+    Start(crate::start_page::Do),
     AgentsHeader(crate::agents_page::Press),
     View(usize),
     Setup,
@@ -1576,6 +1579,9 @@ impl Window {
                 grid,
                 &mut self.hits,
             );
+        }
+        if !page {
+            self.draw_start(replica, &layout, look, grid);
         }
         for (i, area) in layout.panes.iter().enumerate() {
             // Behind the one that has the window.
@@ -3725,6 +3731,7 @@ impl Window {
                     Vec::new()
                 }
                 Some(Hit::Close(id)) => self.act_on(replica, id, Action::Close),
+                Some(Hit::Start(what)) => self.press_start(replica, what),
                 Some(Hit::Entry(row)) => {
                     match self.tree.press(replica, row, (mods.ctrl, mods.shift)) {
                         // The file comes in front of Compass's page or Review's, which closes.

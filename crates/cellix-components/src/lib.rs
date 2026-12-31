@@ -57,6 +57,7 @@ pub mod side_pane;
 pub mod sidebar;
 pub mod source;
 pub mod splits;
+pub mod start_page;
 pub mod state;
 pub mod stopped;
 pub mod suggest;

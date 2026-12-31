@@ -990,6 +990,7 @@ impl Link {
         if !self.agents {
             shell.agents = None;
             shell.consent = None;
+            shell.start = None;
         }
         if !self.plans {
             shell.plan = None;
@@ -2007,6 +2008,34 @@ impl Link {
                     .and_then(|(_, items)| app.pick_state_menu(&items, &path))
                     .map_err(|why| (Outcome::Rejected, why))
             }
+            Action::StartPage(press)
+                if self.agents
+                    && id == SHELL
+                    && self.opened_workspace.is_none()
+                    && app.state_question().is_none() =>
+            {
+                use crate::app::start_page::Opened;
+                let sent = self.shell.as_ref().and_then(|s| s.start.as_deref());
+                app.state_start_press(sent, press)
+                    .and_then(|opened| {
+                        match opened {
+                            Opened::Nothing => {}
+                            Opened::Workspace(request) => {
+                                self.opened_workspace =
+                                    Some(crate::app::App::workspace_ask(request));
+                            }
+                            Opened::Path(path) => {
+                                let id = app
+                                    .state_id_of(&path)
+                                    .ok_or("That file could not be opened as text")?;
+                                let opened = Change::Opened { id, line: None };
+                                self.programs.pending.push(opened);
+                            }
+                        }
+                        Ok(())
+                    })
+                    .map_err(|why| (Outcome::Rejected, why))
+            }
             Action::Consent { card, choice, ms } if self.agents && id == SHELL => {
                 let stood = std::time::Duration::from_millis(u64::from(ms));
                 app.state_consent(&card, choice, stood)
@@ -2901,6 +2930,7 @@ impl Link {
             | Action::Agents { .. }
             | Action::PickMenu { .. }
             | Action::Consent { .. }
+            | Action::StartPage(_)
             | Action::Port { .. }
             | Action::Plan { .. }
             | Action::Setup(_)

@@ -30438,6 +30438,27 @@
     "passes": true
   },
   {
+    "id": "state-start-page",
+    "milestone": 17,
+    "title": "A state window with nothing open shows the start page, and New Document makes and opens a file (#134, #507)",
+    "test": "a_state_window_with_nothing_open_shows_the_start_page_and_new_document_opens_one",
+    "passes": true
+  },
+  {
+    "id": "state-start-rows",
+    "milestone": 17,
+    "title": "The start page's rows do in a state window what they do on frames (#134, #507)",
+    "test": "the_start_pages_rows_work_in_a_state_window",
+    "passes": true
+  },
+  {
+    "id": "state-start-recent",
+    "milestone": 17,
+    "title": "A row of the start page that moved since it was shown opens nothing else (#134, #507)",
+    "test": "a_recent_row_that_moved_since_it_was_shown_opens_nothing_else",
+    "passes": true
+  },
+  {
     "id": "state-panel-button",
     "milestone": 17,
     "title": "A button at a narrow state window's top right hides the pane under the file and shows it (#134, #502)",

@@ -571,6 +571,7 @@ fn golden_tree() -> Vec<Either> {
                     ports: None,
                     agents: None,
                     consent: None,
+                    start: None,
                     tracked: Vec::new(),
                     remote: None,
                     layouts: Default::default(),
@@ -1060,6 +1061,15 @@ fn golden_program() -> Vec<Either> {
         })),
         Either::Client(ClientMsg::Act(Act {
             epoch: 9,
+            serial: 25,
+            target: cellix_wire::state::SHELL,
+            revision: 0,
+            action: Action::StartPage(cellix_wire::start_page::Press::NewDocument(
+                "notes.md".into(),
+            )),
+        })),
+        Either::Client(ClientMsg::Act(Act {
+            epoch: 9,
             serial: 24,
             target: cellix_wire::state::SHELL,
             revision: 0,
@@ -1097,6 +1107,19 @@ fn golden_program() -> Vec<Either> {
                     like: "claude".into(),
                     quoted: "as reviewer: \"read queue.rs\"".into(),
                     note: "It runs as you do, in this folder.".into(),
+                })),
+                start: Some(Box::new(cellix_wire::start_page::Page {
+                    running: None,
+                    beside: true,
+                    vscode: true,
+                    agents: vec![("Claude Code".into(), "claude".into())],
+                    commented: true,
+                    harness: false,
+                    tracked: false,
+                    recent: vec![cellix_wire::start_page::Recent {
+                        name: "queue".into(),
+                        within: "~/dev".into(),
+                    }],
                 })),
                 ..Default::default()
             })],
@@ -4380,6 +4403,7 @@ fn a_shell_reads_across_1_13_and_1_16_both_ways() {
         plan: None,
         ports: None,
         consent: None,
+        start: None,
         agents: None,
         tracked: Vec::new(),
         remote: None,

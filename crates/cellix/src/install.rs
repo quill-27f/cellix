@@ -645,13 +645,7 @@ pub fn run_cancellable(
     }
 }
 
-/// Words with their first letter a capital, to stand as a sentence of their own.
-pub fn capitalized(words: &str) -> String {
-    let mut letters = words.chars();
-    letters.next().map_or_else(String::new, |first| {
-        first.to_uppercase().chain(letters).collect()
-    })
-}
+pub use cellix_components::tip::capitalized;
 
 /// Why an install failed, in words the person can act on, from what it printed.
 pub fn explain(program: &str, shell: &str, code: Option<i32>, said: &str) -> String {

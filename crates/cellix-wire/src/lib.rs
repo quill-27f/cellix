@@ -39,6 +39,7 @@ pub mod settings;
 pub mod setup;
 pub mod source;
 pub mod staging;
+pub mod start_page;
 pub mod state;
 mod writer;
 

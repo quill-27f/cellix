@@ -102,3 +102,32 @@ pub fn draw(
     let key = region::key(("tip", bounds));
     grid.tag_since(painted, RegionKind::Tooltip, bounds, key);
 }
+
+/// `text` whole, or in two lines parted at a ` · ` or a space, the second cut to `room`.
+pub fn two_lines(text: &str, room: f32, width: impl Fn(&str) -> f32) -> String {
+    if width(text) <= room {
+        return text.to_string();
+    }
+    let breaks = |gap: &str| {
+        let found = text.match_indices(gap).map(|(at, _)| (at, at + gap.len()));
+        found.filter(|(at, _)| width(&text[..*at]) <= room).last()
+    };
+    let cut = |text: &str| crate::agent_task::fit(text, room, &width).into_owned();
+    let dotted = breaks(" · ").map(|found| (found, true));
+    match dotted.or_else(|| breaks(" ").map(|found| (found, false))) {
+        Some(((at, next), true)) => {
+            let rest = crate::tip::capitalized(&text[next..]);
+            format!("{}\n{}", &text[..at], cut(&rest))
+        }
+        Some(((at, next), false)) => format!("{}\n{}", &text[..at], cut(&text[next..])),
+        None => cut(text),
+    }
+}
+
+/// Words with their first letter a capital, to stand as a sentence of their own.
+pub fn capitalized(words: &str) -> String {
+    let mut letters = words.chars();
+    letters.next().map_or_else(String::new, |first| {
+        first.to_uppercase().chain(letters).collect()
+    })
+}

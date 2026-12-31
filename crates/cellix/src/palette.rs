@@ -8,9 +8,7 @@ use crate::field::TextBox;
 use crate::theme::Theme;
 
 use cellix_components::palette::{self as shared, ROWS, Row, Shown, command_parts};
-pub use cellix_components::palette::{
-    Parts, fuzzy_score, path_cut, path_cut_at, picked_out, raised,
-};
+pub use cellix_components::palette::{Parts, fuzzy_score, path_cut_at, picked_out, raised};
 
 pub enum Press {
     Pick,
@@ -1606,7 +1604,7 @@ mod tests {
     #[test]
     fn a_long_path_is_cut_at_its_left_by_whole_folders() {
         let cells = cellix_render::CellMeasure;
-        let cut = |text: &str, room: f32| path_cut(text, room, &cells);
+        let cut = |text: &str, room: f32| shared::path_cut(text, room, &cells);
         assert_eq!(cut("~/dev/queue/src", 20.0), "~/dev/queue/src", "it fits");
         assert_eq!(cut("~/dev/projects/queue/src", 14.0), "~/…/queue/src");
         assert_eq!(

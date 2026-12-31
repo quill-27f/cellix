@@ -181,6 +181,8 @@ pub struct Palette {
     pub(super) quick: bool,
     disabled_starters: cellix_wire::state::DisabledStarters,
     tasks: bool,
+    /// New Document, the guide and VS Code's settings (1.107).
+    start: bool,
     recent: bool,
     walking: bool,
     preview: Option<quick::Origin>,
@@ -286,6 +288,7 @@ impl Palette {
                             | Command::ListAgents
                             | Command::ToggleSidebar
                     ))
+                || (self.start && super::start_page::command(command))
                 || (self.recent && command == Command::OpenRecent)
                 || (self.tasks
                     && matches!(
@@ -771,6 +774,7 @@ impl Window {
 
     pub(super) fn open_commands(&mut self, replica: &Replica) {
         self.palette.recent = replica.minor >= RECENT_SINCE;
+        self.palette.start = replica.minor >= cellix_wire::start_page::SINCE;
         self.palette.tasks = replica.minor >= PROJECT_TASKS_SINCE;
         self.palette.disabled_starters = replica.shell.disabled_starters;
         self.palette.quick = replica.minor >= cellix_wire::state::QUICK_SINCE;
@@ -1130,6 +1134,9 @@ impl Window {
             });
             self.fill_todo_picker();
             return Some(self.watch_todos(replica));
+        }
+        if let Some(out) = self.start_command(replica, command) {
+            return Some(out);
         }
         if command == Command::OpenRecent {
             if replica.minor < RECENT_SINCE {
