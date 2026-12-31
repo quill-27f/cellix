@@ -747,15 +747,6 @@ fn two_cellix_windows_share_a_program_and_whoever_types_sets_its_size() {
     held.kill();
 }
 
-/// Ends the host as the test does, passed or failed.
-struct Ends<F: Fn()>(F);
-
-impl<F: Fn()> Drop for Ends<F> {
-    fn drop(&mut self) {
-        (self.0)();
-    }
-}
-
 /// Prints its size each time it's told of a new one, and reads nothing.
 const SAYS_SIZE: &str = "trap 'stty size' WINCH; echo ready; while :; do sleep 1 & wait; done";
 
@@ -767,7 +758,8 @@ fn a_connection_that_asks_for_no_size_keeps_none_from_the_program() {
     let dir = tempfile::tempdir().unwrap();
     let folder = dir.path().join("held");
     let held = start(&folder, &job("Zoomed", SAYS_SIZE, dir.path()));
-    let _ends = Ends(held.stopper());
+    let mut ends = EndHeld::new();
+    ends.hold(&held);
     let (seen, _) = attach(&held);
     read_until(&seen, "ready");
     held.resize((100, 30), (1000, 600));
@@ -788,7 +780,8 @@ fn a_window_left_alone_with_a_program_gives_it_its_size() {
     let dir = tempfile::tempdir().unwrap();
     let folder = dir.path().join("held");
     let held = start(&folder, &job("Left", SAYS_SIZE, dir.path()));
-    let _ends = Ends(held.stopper());
+    let mut ends = EndHeld::new();
+    ends.hold(&held);
     let (seen, _) = attach(&held);
     read_until(&seen, "ready");
     held.resize((100, 30), (1000, 600));
@@ -860,7 +853,8 @@ for line in sys.stdin:
     print('got', line.strip(), 'at', size(), flush=True)
 ""#;
     let held = start(&folder, &job("Attached", script, dir.path()));
-    let _ends = Ends(held.stopper());
+    let mut ends = EndHeld::new();
+    ends.hold(&held);
     let (ready, _) = attach(&held);
     read_until(&ready, "ready");
 
@@ -883,7 +877,8 @@ fn a_window_that_turns_to_watching_leaves_the_program_the_others_size() {
     let dir = tempfile::tempdir().unwrap();
     let folder = dir.path().join("held");
     let held = start(&folder, &job("Watching", SAYS_SIZE, dir.path()));
-    let _ends = Ends(held.stopper());
+    let mut ends = EndHeld::new();
+    ends.hold(&held);
     let (seen, _) = attach(&held);
     read_until(&seen, "ready");
     held.resize((100, 30), (1000, 600));
@@ -903,7 +898,8 @@ fn a_window_that_is_killed_leaves_the_program_the_others_size() {
     let dir = tempfile::tempdir().unwrap();
     let folder = dir.path().join("held");
     let held = start(&folder, &job("Killed", SAYS_SIZE, dir.path()));
-    let _ends = Ends(held.stopper());
+    let mut ends = EndHeld::new();
+    ends.hold(&held);
     let (seen, _) = attach(&held);
     read_until(&seen, "ready");
     held.resize((100, 30), (1000, 600));

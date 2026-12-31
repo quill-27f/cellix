@@ -11889,3 +11889,13 @@ pan and maximize. Of 28 pixel marks, 25 match the frame marks exactly.
 The other three are the Markdown alt text “Loss by step” at
 (757,504)–(806,511) in 90, 91 and 92. Figures in the page remain with
 the page work. No baseline changes. Full verify belongs to the merge.
+
+## 2026-12-31 · Several programs at once in a state window's side pane (#134)
+
+- Layout: Code and Agents, Split Side Right and Down, Zoom Split and Next and Previous Layout work in a window drawn from data. Its groups are the window's own, cut and drawn by the code frames use (`splits`, `groups`); each program in view is watched, sized to its group and drawn live, and a press gives it the keyboard. The groups' lines drag.
+- Each group has its own +, which starts a program there, its zoom button, and a list of the tabs that don't fit. A tab's × closes its program, asking first where it's at work, as frames do; before, on this route, it only brought the tab forward. A server from before 1.107 is never asked to.
+- Tests: `a_state_window_shows_programs_side_by_side_and_types_in_the_one_pressed` (the real protocol) and `a_state_windows_groups_give_each_program_the_size_frames_do`, which found the last column by the window's corner wasn't left free as on frames.
+- The pictures found what the tests hadn't: the pane's own strip showed through under the groups' in pixels, and stood under them for presses; and on cells no ground showed between the file and the pane, grouped or not, where frames have a column of it. Both fixed, and tested. `246`, `248` and `249-state-layout-*` stand beside the frames' on both tiers.
+- Five tests of a program's size told its host to stop and didn't wait, and a full run on a busy Mac left one running. They wait now, by `EndHeld`.
+- `settle_until` says what each window showed when it gives up, and where it was called.
+- Next: the layout menu and its button, saved layouts, and the Agents layout with its header and list. Groups aren't kept when a window closes yet.

@@ -136,7 +136,7 @@ impl Window {
                     self.side.maximized = true;
                 }
             }
-            _ => return None,
+            _ => return self.group_command(replica, command),
         }
         self.lay_out();
         Some(Vec::new())

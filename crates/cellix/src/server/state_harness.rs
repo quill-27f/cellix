@@ -363,6 +363,7 @@ pub(crate) fn settle(core: &mut Core, clients: &mut [&mut StateClient]) {
 /// Steps the server and the clients until `done` holds, as the person waits for what they
 /// asked for: work the server does in the background, as reading a large file, takes as
 /// long as it takes on a loaded machine. Fails after a minute.
+#[track_caller]
 pub(crate) fn settle_until(
     core: &mut Core,
     clients: &mut [&mut StateClient],
@@ -370,7 +371,13 @@ pub(crate) fn settle_until(
 ) {
     let deadline = Instant::now() + std::time::Duration::from_secs(60);
     while !done(clients) {
-        assert!(Instant::now() < deadline, "the workspace never got there");
+        if Instant::now() >= deadline {
+            let screens: Vec<String> = clients.iter().map(|c| c.grid.text()).collect();
+            panic!(
+                "the workspace never got there:\n{}",
+                screens.join("\n---\n")
+            );
+        }
         settle(core, clients);
         std::thread::sleep(std::time::Duration::from_millis(5));
     }

@@ -19700,7 +19700,7 @@ impl App {
         self.say(format!("{name} runs on; it's in Agents"));
     }
 
-    fn close_session_tab(&mut self, index: usize) {
+    pub(crate) fn close_session_tab(&mut self, index: usize) {
         if !self.dock.sessions[index].busy() {
             self.dock.close(index);
             return;

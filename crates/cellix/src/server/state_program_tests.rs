@@ -2167,3 +2167,87 @@ fn a_state_explorer_drop_names_the_file_once_in_the_agent_draft() {
     assert_eq!(draft(&client), r#"@other.txt @"two words.txt" "#);
     assert_eq!(core.grid_draws(), 0);
 }
+
+/// A pane cut in two shows two programs at once, each kept up to date; a press in one gives it
+/// the keyboard, the + of the other starts a terminal there, and a tab's × closes its program.
+#[test]
+fn a_state_window_shows_programs_side_by_side_and_types_in_the_one_pressed() {
+    let (_dir, mut core) = two_files();
+    for name in ["Upper", "Lower"] {
+        let script = format!("echo {name} ready; while read l; do echo {name} got $l; done");
+        core.app_mut().start_stand_in(name, &script);
+    }
+    let ids: Vec<ObjectId> = (core.app().state_shell().programs.iter())
+        .map(|p| p.id)
+        .collect();
+    let mut client = StateClient::attach(&mut core, (150, 40));
+    settle(&mut core, &mut [&mut client]);
+    let out = (client.state.window)
+        .command(
+            &mut client.state.replica,
+            Command::Layout(1),
+            &*client.measure,
+        )
+        .unwrap();
+    client.out(out);
+    let both = |c: &[&mut StateClient]| {
+        let text = c[0].grid.text();
+        text.contains("Upper ready") && text.contains("Lower ready")
+    };
+    settle_until(&mut core, &mut [&mut client], both);
+
+    // The one pressed takes what's typed; the other goes on showing.
+    press_word(&mut client, "Lower ready");
+    client.typed("hello");
+    client.key(Key::Enter, false);
+    settle_until(&mut core, &mut [&mut client], |c| {
+        let text = c[0].grid.text();
+        text.contains("Lower got hello") && text.contains("Upper ready")
+    });
+    assert!(!client.grid.text().contains("Upper got"));
+    press_word(&mut client, "Upper ready");
+    client.typed("again");
+    client.key(Key::Enter, false);
+    settle_until(&mut core, &mut [&mut client], |c| {
+        c[0].grid.text().contains("Upper got again")
+    });
+    assert!(client.grid.text().contains("Lower got hello"));
+
+    // The × asks before it stops a program at work, as on frames.
+    // Nothing of the pane's own strip is there, drawn or pressed.
+    let top: Vec<_> = (0..150u16)
+        .filter_map(|x| client.state.window.hit(x, 0))
+        .collect();
+    assert!(!top.contains(&cellix_components::state::window::Hit::StartProgram));
+    assert!(!top.contains(&cellix_components::state::window::Hit::Program(ids[1])));
+    assert!(!top.contains(&cellix_components::state::window::Hit::MaximizeSide));
+    let row = client.grid.row_text(0);
+    assert_eq!(row.matches("Upper").count(), 1, "{row}");
+    assert!(!row.contains("Lower"), "{row}");
+    let close = cellix_components::state::window::Hit::CloseProgram(ids[0]);
+    let (x, y) = (0..40u16)
+        .flat_map(|y| (0..150u16).map(move |x| (x, y)))
+        .find(|(x, y)| client.state.window.hit(*x, *y) == Some(close))
+        .expect("the × of the tab in front");
+    for kind in [MouseKind::Left, MouseKind::Up] {
+        client.input(Input::Mouse {
+            kind,
+            x: f32::from(x) + 0.5,
+            y: f32::from(y) + 0.5,
+            steps: 1,
+            mods: Default::default(),
+        });
+    }
+    settle_until(&mut core, &mut [&mut client], |c| {
+        c[0].grid.text().contains("Stop Upper?")
+    });
+    assert_eq!(core.app().state_shell().programs.len(), 2);
+    press_word(&mut client, "[Stop]");
+    settle_until(&mut core, &mut [&mut client], |c| {
+        c[0].state.replica.shell.programs.len() == 1
+    });
+    let text = client.grid.text();
+    assert!(text.contains("Lower got hello"), "{text}");
+    // A chosen layout keeps the group it left, and offers to start something in it.
+    assert!(text.contains("Start session"), "{text}");
+}

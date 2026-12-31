@@ -967,6 +967,11 @@ impl App {
         id: ObjectId,
         shown_dirty: bool,
     ) -> Result<Option<String>, String> {
+        if let Some(index) = self.dock.sessions.iter().position(|s| s.object == id) {
+            // As a frame's ×: a question first where what it's doing would stop.
+            self.as_person(|app| app.close_session_tab(index));
+            return Ok(None);
+        }
         let index = self.state_index(id).ok_or("That file was closed")?;
         self.state_in_view(index)?;
         // What has come from its kernel is saved first, or makes it unsaved.

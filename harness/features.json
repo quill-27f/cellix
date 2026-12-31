@@ -30184,5 +30184,19 @@
     "title": "Preview keeps the program's divider and centers the image on the whole sheet (#486)",
     "test": "the_preview_and_program_share_the_divider_and_the_picture_uses_the_whole_sheet",
     "passes": true
+  },
+  {
+    "id": "state-pane-groups",
+    "milestone": 17,
+    "title": "A state window's side pane is cut into groups that show several programs at once, each live, and a tab's × closes its program after asking (#134)",
+    "test": "a_state_window_shows_programs_side_by_side_and_types_in_the_one_pressed",
+    "passes": true
+  },
+  {
+    "id": "state-pane-groups-sizes",
+    "milestone": 17,
+    "title": "A state window's groups give each program the size frames do, zoomed and split by hand too, on cells and in pixels (#134)",
+    "test": "a_state_windows_groups_give_each_program_the_size_frames_do",
+    "passes": true
   }
 ]
