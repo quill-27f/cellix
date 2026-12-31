@@ -67,7 +67,7 @@ impl Window {
             && self.over().is_none()
             && tabs.w >= toolbar::MIN_WIDTH;
         let id = self.file().filter(|_| room)?;
-        self.as_page(replica, id)
+        (self.as_page(replica, id) && self.writing_page(replica, id))
             .then(|| Rect::new(tabs.x, 1, tabs.w, 1))
     }
 

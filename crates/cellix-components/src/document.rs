@@ -58,6 +58,8 @@ pub trait Documents: Debug {
     }
     /// Whether a file of this name can be shown as a page here.
     fn opens(&self, name: &str) -> bool;
+    /// A writing page takes the format bar. Data sheets take only the source switch.
+    fn writing(&self, name: &str) -> bool;
     /// A page for a file of this name, or none where it's shown as its source. The name says
     /// what kind it is. It's never a path to open: the file may be on another machine.
     fn open(&self, name: &str, measure: Rc<dyn Measure>) -> Option<Box<dyn Document>>;

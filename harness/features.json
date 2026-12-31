@@ -30324,5 +30324,26 @@
     "title": "Ticking a page task changes one source mark and one Undo restores it (#486)",
     "test": "a_state_page_checkbox_is_one_undoable_edit_of_the_displayed_task",
     "passes": true
+  },
+  {
+    "id": "page-state-sheet",
+    "milestone": 17,
+    "title": "CSV and TSV sheets share edits and undo with their source (#486)",
+    "test": "a_state_sheet_and_its_source_share_the_text_and_one_undo_history",
+    "passes": true
+  },
+  {
+    "id": "page-state-sheet-comment",
+    "milestone": 17,
+    "title": "Add Comment quotes the selected cell in a CSV or TSV sheet (#486)",
+    "test": "add_comment_on_a_state_sheet_quotes_the_selected_cell",
+    "passes": true
+  },
+  {
+    "id": "page-state-decimal",
+    "milestone": 17,
+    "title": "A decimal in a table keeps the cell menu free of file actions (#486)",
+    "test": "a_decimal_in_a_page_table_does_not_offer_to_open_a_file",
+    "passes": true
   }
 ]

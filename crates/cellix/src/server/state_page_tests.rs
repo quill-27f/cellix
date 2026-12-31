@@ -841,3 +841,89 @@ fn a_state_page_checkbox_is_one_undoable_edit_of_the_displayed_task() {
         format!("- [ ] added\n{source}")
     );
 }
+
+#[test]
+fn a_state_sheet_and_its_source_share_the_text_and_one_undo_history() {
+    for (name, sep) in [("runs.csv", ","), ("runs.tsv", "\t")] {
+        let source = format!("model{sep}loss\nalpha{sep}1\n");
+        let (_dir, mut core) = core_with(&[(name, &source)]);
+        let mut a = StateClient::attach(&mut core, (150, 44));
+        settle(&mut core, &mut [&mut a]);
+        let area = a.state.window.layout().panes[0];
+        let mut frame = FrameClient::attach(&mut core, (150, 44));
+        frame.settle(&mut core);
+        assert_eq!(page_of(&a.grid, area), page_of(frame.mirror.grid(), area));
+        assert!(a.grid.text().contains("Show Source"), "{}", a.grid.text());
+        page_mouse(&mut a, "alpha", MouseKind::Right, Default::default());
+        assert!(!a.grid.text().contains("Bold"));
+        press_word(&mut a, "Insert Row Below");
+        settle(&mut core, &mut [&mut a]);
+        assert_eq!(buffer_text(&core, name), format!("{source}{sep}\n"));
+        press_word(&mut a, "Show Source");
+        settle(&mut core, &mut [&mut a]);
+        assert!(a.grid.text().contains("Show Page"), "{}", a.grid.text());
+        a.key(Key::Char('z'), true);
+        settle(&mut core, &mut [&mut a]);
+        assert_eq!(buffer_text(&core, name), source);
+        press_word(&mut a, "Show Page");
+        settle(&mut core, &mut [&mut a]);
+        assert_eq!(page_of(&a.grid, area), page_of(frame.mirror.grid(), area));
+    }
+}
+
+#[test]
+fn add_comment_on_a_state_sheet_quotes_the_selected_cell() {
+    for (name, sep) in [("runs.csv", ","), ("runs.tsv", "\t")] {
+        let source = format!("model{sep}loss\nalpha{sep}0.25\n");
+        let (_dir, mut core) = core_with(&[(name, &source)]);
+        let mut a = StateClient::attach(&mut core, (150, 44));
+        settle(&mut core, &mut [&mut a]);
+        for kind in [MouseKind::Left, MouseKind::Up] {
+            page_mouse(&mut a, "alpha", kind, Default::default());
+        }
+        for _ in 0..5 {
+            a.input(Input::Key {
+                key: Key::Right,
+                mods: Mods {
+                    shift: true,
+                    ..Default::default()
+                },
+                repeat: false,
+            });
+        }
+        command(&mut a, cellix_input::Command::AddComment);
+        settle(&mut core, &mut [&mut a]);
+        a.typed("Odd value");
+        a.key(Key::Enter, false);
+        settle(&mut core, &mut [&mut a]);
+        let threads = core.app_mut().threads_for_test();
+        assert_eq!(threads.len(), 1, "{}", a.grid.text());
+        assert_eq!(threads[0].quote, "alpha");
+        assert_eq!(threads[0].file, name);
+        assert_eq!(threads[0].line, 2);
+        assert_eq!(buffer_text(&core, name), source);
+    }
+}
+
+#[test]
+fn a_decimal_in_a_page_table_does_not_offer_to_open_a_file() {
+    for (name, source) in [
+        ("runs.csv", "model,accuracy\nAlpha,92.0\n"),
+        ("runs.tsv", "model\taccuracy\nAlpha\t92.0\n"),
+        (
+            "README.md",
+            "| model | accuracy |\n|---|---|\n| Alpha | 92.0 |\n",
+        ),
+    ] {
+        let (_dir, mut core) = core_with(&[(name, source)]);
+        let mut a = StateClient::attach(&mut core, (150, 44));
+        settle(&mut core, &mut [&mut a]);
+        page_mouse(&mut a, "92.0", MouseKind::Right, Default::default());
+        let shown = a.grid.text();
+        assert!(shown.contains("Insert Row Below"), "{shown}");
+        assert!(
+            !shown.contains("Open File") && !shown.contains("Copy Path"),
+            "{shown}"
+        );
+    }
+}

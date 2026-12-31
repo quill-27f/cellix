@@ -58,6 +58,9 @@ impl PageLink {
         match self {
             Self::Address(_) => Some(false),
             Self::Beside(_) => Some(true),
+            // A decimal in a data sheet or a Markdown table is not a file
+            // extension. An explicit link still names even a numeric file.
+            Self::Path(file, None) if file.parse::<f64>().is_ok() => None,
             Self::Path(file, line) => (line.is_some()
                 || file.contains(['/', '\\'])
                 || file

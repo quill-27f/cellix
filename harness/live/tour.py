@@ -328,7 +328,7 @@ EXPECT = {
 # About how many scenes there are, to cut the tour into parts of a size. Count them with
 # TOUR_LIST=1 when scenes are added: too low a count puts every scene past it in the last part,
 # which then runs out of the guard's time (0.11.0's tour lost ten scenes that way).
-SCENES_IN_ALL = 1343 if CELLS else 1367
+SCENES_IN_ALL = 1344 if CELLS else 1368
 # Scenes come to, shot, and those that never reached their surface.
 SEEN, SHOT, FAILED = [0], [], []
 # The scene shot last, with its picture's digest and what it was taken from; and this one's.
@@ -6951,8 +6951,16 @@ with scene_home.tour_root(binary) as made:
     start_shell = [*command("New Terminal"), ["wait", 1.5]]
     shoot("58-welcome-with-shell", start_shell, **light)
     shoot("59-sample-top", [], WRITING, **light)
-    shoot("59-page-link", [["until", "Example"], ["right", *ON("Example")],
-                           ["until", "Copy Link"]], WRITING, expect="Open Link", **light)
+    # Numbers keep their columns in the screen text even with proportional type.
+    tasks = os.path.join(samples, "benchmarks.md")
+    with open(tasks, "x", encoding="utf8") as f:
+        f.write("# Release checks\n\n- [ ] 5000 messages processed\n- [ ] No dropped messages\n\n"
+                "Compare with the [2026](https://example.org/report) benchmark report.\n")
+    shoot("59-page-link", [["until", "2026"], ["right", *ON("2026")],
+                           ["until", "Copy Link"]], tasks, expect="Open Link", **light)
+    shoot("60-page-task", [["until", "5000"], ["click", *ON("5000", -2 if CELLS else -1)], ["wait", 0.6]],
+          tasks, expect="☑ 5000" if CELLS else "☑5000", **light)
+    os.remove(tasks)
 
     def line_of(path, start, after=0):
         """The line of a file that starts with `start`, counting from one, and `after` more."""
@@ -6968,9 +6976,6 @@ with scene_home.tour_root(binary) as made:
         # Once the file is drawn: before, a loaded machine shot its blank ground.
         return [["until", " lines", 60], ["wait", 1.0], *go(99999), *go(line), ["wait", 1.0]]
 
-    shoot("60-page-task", [*to_line(line_of(WRITING, "### Lists")),
-                           ["click", *ON("One still", -2)], ["wait", 0.6]],
-          WRITING, expect="One still", **light)
     sections = [
         ("lists", "### Lists", 0),
         ("callouts", "## Callouts", 0),
@@ -7068,6 +7073,9 @@ with scene_home.tour_root(binary) as made:
         shoot(name, [*steps, ["wait", 0.4]], file, env={"CELLIX_STATE": "on"},
               expect=expect, **extra)
     shoot("75-data", [], os.path.join(samples, "data.csv"), **light)
+    shoot("75-data-menu", [["until", "94.8"], ["right", *ON("94.8")],
+                           ["until", "Delete Row"]], os.path.join(samples, "data.csv"),
+          expect="Insert Row Below", **light)
     shoot("76-notebook", [], os.path.join(samples, "notebook.ipynb"), **light)
     narrow = {**light, "size": "80x40"}
     # Too narrow for the kernel's words beside the bar's buttons: the menu at its end says them,

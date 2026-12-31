@@ -167,6 +167,14 @@ impl Window {
         can.then_some(facts.writing)
     }
 
+    pub(super) fn writing_page(&self, replica: &Replica, id: ObjectId) -> bool {
+        let tab = replica.shell.tabs.iter().find(|t| t.id == id);
+        self.page
+            .documents
+            .zip(tab)
+            .is_some_and(|(client, tab)| client.writing(&tab.path))
+    }
+
     /// The lines a page needs: all of them.
     pub(super) fn page_lines(&self, replica: &Replica, id: ObjectId) -> Option<Lines> {
         let doc = replica.doc(id).filter(|_| self.as_page(replica, id))?;
@@ -235,7 +243,7 @@ impl Window {
             revision: open.doc.head.revision,
             selection: open.at,
             top: open.page.top(),
-            predicted: (self.prediction.len() != 0).then_some(self.serial),
+            predicted: (!self.prediction.is_empty()).then_some(self.serial),
         });
         if replica.minor >= figures::SINCE && area.w > 0 && area.h > 0 {
             for slot in open.page.figures(area) {

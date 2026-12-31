@@ -40,8 +40,15 @@ impl Documents for HeldPages {
     }
 
     fn opens(&self, name: &str) -> bool {
-        // A paper and a sheet need what only the server has.
-        Dialect::of(Path::new(name)) == Some(Dialect::Markdown)
+        // Papers still need the host's typesetting and project.
+        matches!(
+            Dialect::of(Path::new(name)),
+            Some(Dialect::Markdown | Dialect::Data(_))
+        )
+    }
+
+    fn writing(&self, name: &str) -> bool {
+        Dialect::of(Path::new(name)).is_some_and(Dialect::is_writing)
     }
 
     fn open(&self, name: &str, measure: Rc<dyn Measure>) -> Option<Box<dyn Document>> {
@@ -516,7 +523,7 @@ mod tests {
     }
 
     #[test]
-    fn only_markdown_and_notebooks_are_held_pages() {
+    fn markdown_notebooks_and_delimited_data_are_held_pages() {
         let measure = measures()[0].clone();
         for (name, page) in [
             ("README.md", true),
@@ -524,7 +531,8 @@ mod tests {
             ("main.rs", false),
             ("paper.tex", false),
             ("run.ipynb", true),
-            ("data.csv", false),
+            ("data.csv", true),
+            ("data.tsv", true),
         ] {
             assert_eq!(
                 HeldPages.open(name, measure.clone()).is_some(),

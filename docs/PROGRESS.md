@@ -11954,3 +11954,13 @@ All 15 wire goldens passed, along with 40 focused checks and three App tests for
 The window asks the frame editor which mark the displayed box covers and rechecks its place before predicting the edit. The ordinary document edit sends it to the other window. One Undo restores the original task. A replacement page the window has yet to present takes no press.
 
 All 27 focused checks passed. clicking_a_checkbox_toggles_the_source passed again on state. Pictures, whole suites and Clippy follow the data sheets.
+
+## 2026-12-31 · CSV and TSV sheets in a state window (#486)
+
+Sheets use the same document, table layout, edits and undo history as their source. They have the source switch without the writing toolbar. Comparing menus caught a decimal treated as a path. A bare 92.0 no longer offers Open File in a sheet or Markdown table.
+
+The CSV=false case of only_markdown_and_notebooks_are_held_pages was superseded. The renamed markdown_notebooks_and_delimited_data_are_held_pages keeps the other cases and adds TSV. The unchanged data_takes_comments_the_same_way passes on frames and fails on state because the floating selection bar is still missing. The new StateClient test uses Add Comment on both kinds of sheet and checks the quote, file, line and unchanged text.
+
+The final focused run passed 40 tests with the existing timing measurement ignored. Of 15 shared App tests on state, 14 passed and the selection bar accounts for the one failure. Whole suites passed for cellix-components (479), cellix-doc (134) and cellix-wire (88), including all 15 goldens. Clippy passed for all targets in those three crates, cellix and cellix-core. Full verification belongs to the merge.
+
+Nine scenes per tier and route were reviewed, including a press that must show the checked task. Cell air found no new marks. Pixel air flags the same eight marks on both routes. The crops match pixel for pixel around all eight. Five are at the menu over the page in 49-table-menu, starting at (921,1609), (916,378), (917,664), (1340,664) and (1340,1048). One touches the menu at (1429,1756) in 225-table-cell-menu. In 59-page-link and 60-page-task the line at (1094,559) is the link underline, 1 px from its words. The baseline is unchanged.
