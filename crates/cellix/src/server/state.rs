@@ -171,6 +171,7 @@ pub(super) struct Link {
     /// The Settings page open in this window (1.37).
     pub settings: SettingsLink,
     pub comments: CommentsLink,
+    pub ask: Box<crate::app::StateAsk>,
     setup: super::state_setup::SetupLink,
     /// The diff page of the file its view's Review shows (#134).
     pub review: ReviewLink,
@@ -781,6 +782,7 @@ impl Link {
             key,
             seq: 0,
             bitmap_minor: 0,
+            ask: Default::default(),
             acked: 0,
             through: 0,
             told_through: 0,
@@ -1250,6 +1252,7 @@ impl Link {
     }
 
     pub fn resync(&mut self) {
+        *self.ask = Default::default();
         if let Some(machine) = &mut self.machine {
             machine.reset();
         }
@@ -1373,6 +1376,7 @@ impl Link {
         // Lines past a batch's budget are still owed.
         let owed = self.watched.values().any(|w| !w.need.is_empty())
             || self.programs.owed()
+            || self.ask.owed()
             || self.compass.owed
             || self.preview.as_ref().is_some_and(|p| p.owed)
             || self.review.owed()
@@ -1727,6 +1731,9 @@ impl Link {
                 _ => {}
             }
             changes.push(change);
+        }
+        if let Some(answer) = self.ask.change() {
+            changes.push(answer);
         }
         let compass = self.shows.awaits_batch();
         if changes.is_empty() && self.through == self.told_through && !compass {
@@ -2113,6 +2120,22 @@ impl Link {
                     ))
                 }
             }
+            Action::Ask(ask) if self.bitmap_minor >= cellix_wire::ask::SINCE => {
+                if !self.watched.contains_key(&id)
+                    && !matches!(ask, cellix_wire::ask::Ask::Follow { .. })
+                {
+                    Err((Outcome::Rejected, "That file isn't in view".into()))
+                } else {
+                    self.ask
+                        .act(app, &act, ask)
+                        .map(|change| self.programs.pending.push(change))
+                        .map_err(|why| (Outcome::Rejected, why))
+                }
+            }
+            Action::CancelAsk { turn } if self.bitmap_minor >= cellix_wire::ask::SINCE => self
+                .ask
+                .cancel(id, turn)
+                .map_err(|why| (Outcome::Rejected, why)),
             Action::Mention { from, to } if self.wrap => app
                 .state_mention(id, act.revision, from, to)
                 .map_err(|why| (Outcome::Rejected, why)),
@@ -2820,6 +2843,8 @@ impl Link {
             | Action::Cells(_)
             | Action::PageLink { .. }
             | Action::Mention { .. }
+            | Action::Ask(_)
+            | Action::CancelAsk { .. }
             | Action::Unknown(_) => {
                 Err((Outcome::Rejected, "Not something this server does".into()))
             }

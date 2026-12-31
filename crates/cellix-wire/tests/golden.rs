@@ -302,6 +302,7 @@ fn golden_bytes() -> Vec<u8> {
         .chain(golden_brought())
         .chain(golden_margin())
         .chain(golden_vim())
+        .chain(golden_ask())
         .chain(golden_preview())
         .chain(golden_notebook())
         .chain(golden_figures())
@@ -2878,6 +2879,75 @@ fn golden_notebook() -> Vec<Either> {
     ]
 }
 
+// Private side questions joined 1.107 before release. Earlier links get none.
+fn golden_ask() -> Vec<Either> {
+    use cellix_wire::ask::{Answer, Ask, Cli, Event};
+    use cellix_wire::state::{Act, Action, Change, Delta};
+    let press = |serial, action| {
+        Either::Client(ClientMsg::Act(Act {
+            epoch: 3,
+            serial,
+            target: 33,
+            revision: 4,
+            action,
+        }))
+    };
+    vec![
+        press(1, Action::Ask(Ask::Agent)),
+        press(
+            2,
+            Action::Ask(Ask::Start {
+                from: 4,
+                to: 8,
+                question: "Define".into(),
+            }),
+        ),
+        press(
+            3,
+            Action::Ask(Ask::Follow {
+                turn: 2,
+                question: "Why?".into(),
+            }),
+        ),
+        press(4, Action::CancelAsk { turn: 3 }),
+        press(5, Action::Ask(Ask::Integrations)),
+        press(
+            6,
+            Action::Ask(Ask::Open {
+                turn: 2,
+                address: "https://example.com".into(),
+            }),
+        ),
+        Either::Server(ServerMsg::Delta(Delta {
+            epoch: 3,
+            base: 2,
+            seq: 3,
+            through: 3,
+            changes: [
+                Event::Agent(Ok(Cli::Claude)),
+                Event::Started(Cli::Claude),
+                Event::Doing("Reading".into()),
+                Event::Text {
+                    at: 0,
+                    words: "abc".into(),
+                },
+                Event::Text {
+                    at: 3,
+                    words: "é".into(),
+                },
+                Event::Done,
+                Event::Failed {
+                    why: "Stopped".into(),
+                    sign_in: false,
+                },
+            ]
+            .into_iter()
+            .map(|event| Change::Ask(Answer { turn: 2, event }))
+            .collect(),
+        })),
+    ]
+}
+
 fn golden_vim() -> Vec<Either> {
     use cellix_wire::state::{Change, Delta, Shell};
     vec![Either::Server(ServerMsg::Delta(Delta {
@@ -3720,6 +3790,7 @@ fn the_state_conversation_reads_back_as_it_was_written() {
         .chain(golden_brought())
         .chain(golden_margin())
         .chain(golden_vim())
+        .chain(golden_ask())
         .chain(golden_preview())
         .chain(golden_notebook())
         .chain(golden_figures())

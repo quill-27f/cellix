@@ -52,8 +52,8 @@ the run and release its slot. Ignore late events. Never replay on reconnect.
 
 A covers the field, quick questions, streaming, Stop, Copy, Follow Up,
 Try Again and Dismiss. B adds Preview, asking in a copy of the working
-conversation, Make a Comment and Keep in Notes. The last two name the
-turn and use the host's answer. Terminal output and PDFs remain outside
+conversation and Make a Comment, which names the turn and uses the host's
+answer. Terminal output and PDFs, including Keep in Notes, remain outside
 this piece.
 
 Use fake CLIs and two StateClients to test private delivery, concurrent

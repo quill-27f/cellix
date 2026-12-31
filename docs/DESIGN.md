@@ -1199,6 +1199,22 @@ Again: not signed in, the command line's own failure, or no answer in four minut
 (`TIME_LIMIT`), after which it's stopped. Inside Claude Code Ask is the same side question,
 where Ask Agent had filled Claude Code's prompt box.
 
+In a state window (1.107), Ask on text, pages and sheets uses the same
+card. The window keeps the field and the host checks the file, revision
+and selected byte range, reading the words from its own buffer. A refusal
+keeps the typed question. Editing after submission leaves the answer
+coming. A follow-up names the file and turn on this connection, even if
+the words have changed. The document's saved conversation is shared
+with frames. When another window is using it a new question starts fresh
+and leaves that conversation alone.
+
+Only the asking connection receives progress and answer text. A slow
+window catches up in pieces of at most 16 KiB. Selection, question and
+answer are limited to 1 MiB, 8 KiB and 256 KiB respectively, with one
+running state question per window and four per host. Stop, dismissal,
+closing the file or disconnecting ends that run. Reconnecting never
+replays it. Older links keep their existing controls.
+
 ### A document review to try
 
 "Help: Try a Document Review" makes a small workspace under the person's cache

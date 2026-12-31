@@ -110,6 +110,7 @@ pub trait Document: Debug {
         area: Rect,
         labels: crate::selection::Labels,
     ) -> Option<crate::selection::Bar>;
+    fn ask_cell(&self, area: Rect, byte: u64, last: bool) -> Option<(f32, u16)>;
     fn caret_cell(&self, area: Rect) -> Option<(f32, u16)>;
     /// The menu at the caret and whether a press keeps the selection.
     /// A link at a byte, true for a file and false for a browser address.

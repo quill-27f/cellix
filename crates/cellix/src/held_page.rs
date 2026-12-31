@@ -322,6 +322,11 @@ impl Document for HeldPage {
         self.editor.selection_bar(area, labels)
     }
 
+    fn ask_cell(&self, area: Rect, byte: u64, last: bool) -> Option<(f32, u16)> {
+        self.editor
+            .cell_of(area, self.char(byte).saturating_sub(usize::from(last)))
+    }
+
     fn caret_cell(&self, area: Rect) -> Option<(f32, u16)> {
         self.editor.caret_cell(area)
     }
