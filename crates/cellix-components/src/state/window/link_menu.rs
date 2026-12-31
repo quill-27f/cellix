@@ -28,6 +28,13 @@ pub enum LinkPick {
     TodoOwner(Option<u64>, String),
     TodoTool(crate::toolbar::Tool),
     TodoDiagram(usize),
+    /// A tool of a page's bar, and the column its own menu or picker is under.
+    PageTool(crate::toolbar::Tool, u16),
+    PageDiagram(usize),
+    PagePicture,
+    PagePicturePath,
+    /// Exports the file in front, on the server.
+    Export(cellix_input::Command),
     TodoPicture,
     TodoPicturePath,
     OpenTodo(String, u64),
@@ -324,6 +331,23 @@ impl Window {
             LinkPick::TodoDiagram(index) => {
                 self.todo_diagram(index, measure);
                 Vec::new()
+            }
+            LinkPick::PageTool(tool, x) => self.page_tool(replica, tool, x, measure),
+            LinkPick::PagePicture => {
+                let out = self.browse_project_pictures(0);
+                self.picture_for = self.page_in_use(replica);
+                out
+            }
+            LinkPick::PagePicturePath => {
+                self.prompt = Some((super::go_to_line::Prompt::Image, Default::default()));
+                Vec::new()
+            }
+            LinkPick::Export(command) => match crate::commands::id_of(command) {
+                Some(id) => self.act(replica, cellix_wire::state::Action::Command(id.into())),
+                None => Vec::new(),
+            },
+            LinkPick::PageDiagram(index) => {
+                self.page_insert(replica, crate::document::Insert::Diagram(index))
             }
             LinkPick::TodoTool(tool) => {
                 self.todo_tool(tool, measure);

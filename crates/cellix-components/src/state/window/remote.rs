@@ -149,7 +149,13 @@ impl Window {
         }
         let style = self.theme.breadcrumb;
         grid.fill(Rect::new(tabs.x, 1, tabs.w, 1), style);
-        let path = (self.file())
+        // A page reads as a document, so it has its tools in place of a path.
+        if let Some(row) = self.page_tools_row(replica) {
+            self.draw_page_tools(replica, grid, row);
+            return;
+        }
+        let page = self.page_in_use(replica).is_some();
+        let path = (self.file().filter(|_| !page))
             .and_then(|id| replica.shell.tabs.iter().find(|t| t.id == id))
             .map(|t| path_words(&t.path, tabs, tabs.right(), measure));
         if let Some(path) = path.filter(|p| !p.is_empty()) {

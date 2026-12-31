@@ -16,6 +16,10 @@ pub(super) enum Prompt {
     Stash(u64, cellix_wire::source::Keep),
     Line,
     Remote,
+    /// The address a page's words are to link to.
+    Link,
+    /// The path of a picture for a page.
+    Image,
 }
 use crate::palette;
 use crate::state::replica::Replica;
@@ -82,6 +86,12 @@ impl Window {
                             );
                         }
                         Prompt::Line => self.go_to_line(replica, &typed),
+                        Prompt::Link | Prompt::Image if typed.is_empty() => {}
+                        Prompt::Image => {
+                            let picture = crate::document::Insert::Image(typed);
+                            return self.page_insert(replica, picture);
+                        }
+                        Prompt::Link => return self.page_link(replica, &typed),
                         Prompt::Remote => {
                             return self
                                 .remote_press(replica, cellix_wire::remote::Press::Read(typed));
@@ -154,6 +164,8 @@ impl Window {
             Prompt::Commit(_) => "Commit message",
             Prompt::Stash(..) => "Stash message (optional)",
             Prompt::Line => ASKED,
+            Prompt::Link => "Link address",
+            Prompt::Image => "Image file",
             Prompt::Remote if area.w >= 41 => "Link to the doc  ·  Enter to continue",
             Prompt::Remote => "Link to the doc",
         };

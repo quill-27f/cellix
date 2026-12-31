@@ -11601,3 +11601,17 @@ have the same pixels. The air check marks the same places on both, and none was 
 Not done: Track Changes and Vim's keys show the source; comment cards aren't beside a page;
 checkboxes and links aren't pressed; figures; CSV, papers and notebooks. A file written on disk
 by an agent still replaces the whole text, so a caret keeps its place and not its words (#489).
+
+## 2026-12-31 · A page's toolbar in a state window (#490)
+
+The row under the tabs has frames' toolbar over a page, in place of the path. Formats, links,
+tables, symbols and diagrams are made on the page the window holds, so they show before the
+server answers and go to it as one change. Format commands from keys and the palette do the same.
+Exports run on the server, which has the file, and its question about a Word file already there
+comes up in the window.
+
+A picture from the project goes in by its path from the page, `../` where it's outside the page's
+folder. Frames copy such a picture into `images` beside the page.
+
+Not done: a picture from the clipboard, Open in Browser, and Track Changes on a page, which
+still turns to its source.

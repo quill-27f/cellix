@@ -9,7 +9,7 @@
 use std::fmt::Debug;
 use std::rc::Rc;
 
-use cellix_input::Command;
+use cellix_input::{Command, Format};
 use cellix_render::{Grid, Measure, Rect};
 
 use crate::margin::Edited;
@@ -17,6 +17,19 @@ use crate::theme::Theme;
 
 /// One change to the text: from, to, and what stands there instead.
 pub type Edit = (u64, u64, String);
+
+/// What the toolbar's pickers put in at the caret.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Insert {
+    /// Rows and columns.
+    Table(usize, usize),
+    /// Of `panels::SYMBOLS`.
+    Symbol(usize),
+    /// Of `cellix_core::diagram::TEMPLATES`.
+    Diagram(usize),
+    /// By its path from the document.
+    Image(String),
+}
 
 /// Opens documents as pages.
 pub trait Documents: Debug {
@@ -48,6 +61,12 @@ pub trait Document: Debug {
     /// Moves, or changes the text, as the page does, and says what changed for the window to
     /// send. A change here is only its prediction: the next `set` says what holds.
     fn run(&mut self, command: Command, area: Rect) -> Option<Edit>;
+    /// As `run`, with what a picker chose.
+    fn insert(&mut self, what: Insert, area: Rect) -> Option<Edit>;
+    /// Makes the words chosen, or the word at the caret, a link to `address`.
+    fn link(&mut self, address: &str, area: Rect) -> Option<Edit>;
+    /// The caret's paragraph, by its style's name, and the formats it's in.
+    fn formats(&self) -> (&'static str, Vec<Format>);
     /// The first row in view.
     fn top(&self) -> usize;
     fn scroll(&mut self, rows: isize);

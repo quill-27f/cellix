@@ -29771,5 +29771,19 @@
     "title": "A page marks the paragraphs changed since the last commit (#486)",
     "test": "a_state_page_marks_the_paragraphs_changed_since_the_last_commit",
     "passes": true
+  },
+  {
+    "id": "state-page-toolbar",
+    "milestone": 17,
+    "title": "A page has frames' toolbar, and what it does shows before the server answers (#490)",
+    "test": "a_state_pages_toolbar_formats_and_puts_in_as_on_frames",
+    "passes": true
+  },
+  {
+    "id": "state-page-toolbar-files",
+    "milestone": 17,
+    "title": "The toolbar puts in the project's pictures and exports a page to Word on the server (#490)",
+    "test": "a_state_pages_toolbar_puts_in_pictures_and_exports",
+    "passes": true
   }
 ]
