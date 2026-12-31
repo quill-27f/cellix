@@ -1,12 +1,12 @@
 //! One worker for the visible set in a window. Only one request and one
-//! reply can wait. A flurry of wheel events replaces the pending request.
+//! set of replies can wait. A flurry of wheel events replaces the pending request.
 
 use super::render::{self, Size};
 use cellix_render::Bitmap;
 use cellix_wire::preview::{self, Book, Head, Kind, Page, State};
 use cellix_wire::state::{ObjectId, Watch};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, VecDeque},
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex,
@@ -47,8 +47,16 @@ impl Request {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+pub(super) enum Pass {
+    #[default]
+    Words,
+    Sharp,
+}
+
 #[derive(Default)]
 pub(super) struct Batch {
+    pub pass: Pass,
     pub heads: BTreeMap<ObjectId, Head>,
     pub pages: BTreeMap<ObjectId, Vec<render::Decoded>>,
 }
@@ -222,6 +230,7 @@ impl Books {
     fn pages(
         &mut self,
         target: &Target,
+        pass: Pass,
         decode: &[(u32, Size)],
         room: &mut usize,
     ) -> Result<Vec<render::Decoded>, String> {
@@ -229,21 +238,33 @@ impl Books {
             return Ok(vec![]);
         }
         let id = target.watch.id;
+        let need = if pass == Pass::Words {
+            target.watch.need.as_slice()
+        } else {
+            &[]
+        };
         if self.by_id[&id].source.is_none() {
             let opened = self.open(target)?;
             if self.by_id[&id].keep {
                 self.by_id.get_mut(&id).unwrap().source = Some(opened);
             } else {
-                return Ok(render::pages(&opened, decode, &target.watch.need, room));
+                return Ok(render::pages(&opened, decode, need, room));
             }
         }
         let source = self.by_id[&id].source.as_ref().unwrap();
-        Ok(render::pages(source, decode, &target.watch.need, room))
+        Ok(render::pages(source, decode, need, room))
     }
 
-    fn draw(&mut self, request: &Request) -> Batch {
-        let mut batch = Batch::default();
-        let previous = std::mem::take(&mut self.pictures);
+    fn draw(&mut self, request: &Request, pass: Pass) -> Batch {
+        let mut batch = Batch {
+            pass,
+            ..Batch::default()
+        };
+        let previous = if pass == Pass::Sharp {
+            std::mem::take(&mut self.pictures)
+        } else {
+            BTreeMap::new()
+        };
         let mut sizes = Vec::new();
         let mut capacity = Vec::new();
         let mut wanted = Vec::new();
@@ -251,13 +272,20 @@ impl Books {
             let watch = &target.watch;
             let head = &self.by_id[&watch.id].head;
             batch.heads.insert(watch.id, head.clone());
-            capacity.extend(reserve(target, head, request.viewport_height));
+            if pass == Pass::Sharp {
+                capacity.extend(reserve(target, head, request.viewport_height));
+            }
             if watch.revision != head.revision {
                 continue;
             }
-            for index in watch.ranges.iter().flat_map(|r| r.start..r.end) {
+            let (ranges, width) = match pass {
+                Pass::Words => (&watch.need, 0),
+                Pass::Sharp if watch.resolution == 0 => continue,
+                Pass::Sharp => (&watch.ranges, watch.resolution),
+            };
+            for index in ranges.iter().flat_map(|r| r.start..r.end) {
                 if let Some(&size) = head.of.sizes.get(index as usize) {
-                    sizes.push(Size::capped(size, watch.resolution.into(), target.kind));
+                    sizes.push(Size::capped(size, width.into(), target.kind));
                     wanted.push((watch.id, index));
                 }
             }
@@ -283,9 +311,7 @@ impl Books {
             let mut reuse = Vec::new();
             let mut decode = Vec::new();
             for &(index, size) in &pages {
-                if !target.watch.need.iter().any(|r| r.contains(index))
-                    && let Some(bitmap) = previous.get(&(revision, index, size.width))
-                {
+                if let Some(bitmap) = previous.get(&(revision, index, size.width)) {
                     reuse.push((
                         index,
                         Page {
@@ -299,11 +325,14 @@ impl Books {
                     decode.push((index, size));
                 }
             }
-            match self.pages(target, &decode, &mut room) {
+            match self.pages(target, pass, &decode, &mut room) {
                 Ok(mut decoded) => {
                     decoded.extend(reuse);
                     decoded.sort_unstable_by_key(|(index, _, _)| *index);
-                    for ((index, _, picture), (_, size)) in decoded.iter().zip(pages) {
+                    for ((index, page, picture), (_, size)) in decoded.iter_mut().zip(pages) {
+                        if pass == Pass::Sharp && size.width == 0 {
+                            page.detail = "This page can't be drawn.".into();
+                        }
                         if let Some(bitmap) = picture {
                             self.pictures
                                 .insert((revision, *index, size.width), bitmap.clone());
@@ -353,11 +382,12 @@ fn next_revision() -> u64 {
 }
 
 type Reply = (Arc<Request>, Batch);
+type Replies = Arc<Mutex<VecDeque<Reply>>>;
 type Slot<T> = Arc<Mutex<Option<T>>>;
 
 pub(super) struct Worker {
     pending: Slot<Arc<Request>>,
-    ready: Slot<Reply>,
+    ready: Replies,
     tell: SyncSender<()>,
 }
 
@@ -365,7 +395,7 @@ impl Worker {
     pub fn spawn() -> std::io::Result<Self> {
         let (tell, asks) = mpsc::sync_channel(1);
         let pending: Slot<Arc<Request>> = Arc::default();
-        let ready: Slot<Reply> = Arc::default();
+        let ready: Replies = Arc::default();
         let result = Self {
             pending: pending.clone(),
             ready: ready.clone(),
@@ -391,18 +421,26 @@ impl Worker {
                     if !books.refresh(current) && !changed {
                         continue;
                     }
-                    let batch = books.draw(current);
-                    // A build or atomic replacement during the read invalidates
-                    // the entire answer, including every page's words.
-                    if current
-                        .targets
-                        .iter()
-                        .any(|target| stamp(&target.path) != books.by_id[&target.watch.id].stamp)
-                    {
-                        continue;
+                    // Never wait for a raster before sending the text layer.
+                    // A new watch or a rebuild supersedes the whole queue.
+                    ready.lock().unwrap().clear();
+                    for pass in [Pass::Words, Pass::Sharp] {
+                        if pending.lock().unwrap().is_some() {
+                            break;
+                        }
+                        let batch = books.draw(current, pass);
+                        if current
+                            .targets
+                            .iter()
+                            .any(|t| stamp(&t.path) != books.by_id[&t.watch.id].stamp)
+                        {
+                            break;
+                        }
+                        if pass == Pass::Words || !batch.pages.is_empty() {
+                            ready.lock().unwrap().push_back((current.clone(), batch));
+                            crate::wake::poke();
+                        }
                     }
-                    *ready.lock().unwrap() = Some((current.clone(), batch));
-                    crate::wake::poke();
                 }
             })?;
         Ok(result)
@@ -414,7 +452,7 @@ impl Worker {
     }
 
     pub fn poll(&self) -> Option<Reply> {
-        self.ready.lock().unwrap().take()
+        self.ready.lock().unwrap().pop_front()
     }
 }
 
@@ -453,10 +491,14 @@ fn scrolling_ten_pages_opens_the_pdf_and_its_text_layer_once() {
         w.ranges = vec![Lines::new(i, i + 1)];
         w.need.clone_from(&w.ranges);
         assert!(!books.refresh(&request));
-        let reply = books.draw(&request);
+        let words = books.draw(&request, Pass::Words);
+        let (index, page, pixels) = &words.pages[&7][0];
+        assert_eq!(*index, i);
+        assert!(pixels.is_none() && page.words[0].text == "Hello");
+        let reply = books.draw(&request, Pass::Sharp);
         let (index, page, pixels) = &reply.pages[&7][0];
         assert_eq!(*index, i);
-        assert!(pixels.is_some() && page.words[0].text == "Hello");
+        assert!(pixels.is_some() && page.words.is_empty());
     }
     assert_eq!(books.opens, 1);
     std::fs::write(&path, cellix_doc::pdf::scan_pages(1)).unwrap();
@@ -508,7 +550,7 @@ fn past_the_preview_file_allowance_only_the_front_book_stays_parsed() {
         target.watch.revision = books.by_id[&target.watch.id].head.revision;
     }
     books.refresh_under(&request, limit - 1);
-    assert_eq!(books.draw(&request).pages.len(), 2);
+    assert_eq!(books.draw(&request, Pass::Sharp).pages.len(), 2);
     assert!(books.by_id[&8].source.is_some());
     assert!(books.by_id[&7].source.is_none());
 }

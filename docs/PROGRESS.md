@@ -11720,3 +11720,7 @@ encodings before adding progressive delivery on remote links.
 ## 2026-12-31 · Closing the last of three preview watches (#486)
 
 Remember the order of the open watches. When the third closes and the first two together exceed the file allowance, the larger second file can stay parsed even when the first has the smaller id. All 14 server preview tests passed. Next come words before pictures and a small first sheet on Remote.
+
+## 2026-12-31 · Send PDF words as soon as the text layer is read (#486)
+
+The preview worker offers the words before drawing. A picture failure adds a note while keeping the same words. A replacement watch supersedes queued work. The scroll, chart and bad-page tests now wait for the bitmap update separately from the words. The ten-page cache test checks both passes and still requires one open. Focused preview checks passed (29 host, 7 component, 2 wire). Next is the small first sheet on Remote.

@@ -14,7 +14,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use crate::App;
-use worker::{Batch, Request, Target, Worker};
+use worker::{Batch, Pass, Request, Target, Worker};
 
 /// What this window has been offered for a row still in view. A new
 /// generation can explicitly ask for its words again if the fill crossed it.
@@ -90,6 +90,9 @@ impl Link {
     }
 
     pub fn poll(&mut self) -> bool {
+        if self.waiting.is_some() {
+            return true;
+        }
         let Some(reply) = self.worker.as_ref().and_then(Worker::poll) else {
             return false;
         };
@@ -139,7 +142,7 @@ impl Link {
         self.visible.retain(|(id, index, _)| {
             self.watched
                 .get(id)
-                .is_some_and(|w| w.ranges.iter().any(|r| r.contains(*index)))
+                .is_some_and(|w| w.resolution > 0 && w.ranges.iter().any(|r| r.contains(*index)))
         });
         if targets.is_empty() {
             self.worker = None;
@@ -223,6 +226,7 @@ impl Link {
     ) {
         self.request(app, shell, bytes);
         self.owed = false;
+        self.poll();
         let Some((request, batch)) = self.waiting.take() else {
             return;
         };
@@ -247,6 +251,7 @@ impl Link {
             }
             *budget -= cost;
             self.rows.retain(|(id, _), _| *id != head.id);
+            self.visible.retain(|(id, _, _)| *id != head.id);
             self.sent.insert(head.id, head.revision);
             self.heads.insert(head.id, head.clone());
             changes.push(Change::PreviewHead(Box::new(head.clone())));
@@ -266,10 +271,12 @@ impl Link {
             return;
         }
         *budget -= cost;
-        self.visible.clear();
-        // Keep enough room for a short explanation for every oversized
-        // page, even beside text retained from a previous watch.
-        let mut room = preview::HELD_TEXT - preview::MOST_VISIBLE * 256;
+        if batch.pass == Pass::Sharp {
+            self.visible.clear();
+        }
+        // Each row can start with an omission (256 bytes) and later
+        // acquire a raster error (up to 1024 bytes), even when full.
+        let mut room = preview::HELD_TEXT - preview::MOST_VISIBLE * (256 + 1024);
         for sent in self.rows.values() {
             room = room.saturating_sub(sent.charge.saturating_sub(256));
         }
@@ -285,9 +292,22 @@ impl Link {
                 if let Some(sent) = self.rows.get_mut(&(id, index)) {
                     // A watch may cross a bitmap-only update in flight.
                     // Name the picture again even if its pixels are held.
-                    if sent.generation == generation
-                        || !watch.need.iter().any(|r| r.contains(index))
-                    {
+                    if batch.pass == Pass::Sharp {
+                        if !page.detail.is_empty() {
+                            // A failed raster updates the note only. Leave
+                            // the already delivered word boxes in place.
+                            changes.push(Change::PreviewRows(Fill {
+                                id,
+                                revision,
+                                generation,
+                                reset,
+                                first: index,
+                                rows: vec![(preview::row_id(revision, index), page)],
+                            }));
+                            sent.bitmap = None;
+                            sent.generation = generation;
+                            continue;
+                        }
                         if let Some(bitmap) = page.bitmap
                             && (sent.generation != generation || sent.bitmap != Some(bitmap))
                         {
@@ -304,12 +324,16 @@ impl Link {
                         sent.bitmap = page.bitmap;
                         continue;
                     }
+                    if sent.generation == generation
+                        || !watch.need.iter().any(|r| r.contains(index))
+                    {
+                        continue;
+                    }
                     room += sent.charge.saturating_sub(256);
                 }
-                if page
-                    .cost()
-                    .is_none_or(|cost| cost.saturating_sub(256) > room)
-                {
+                if page.cost().is_none_or(|cost| {
+                    cost.saturating_sub(256) > room || cost + 1024 > preview::MOST_TEXT
+                }) {
                     render::omit_words(&mut page);
                 }
                 let charge = page.cost().expect("checked page");

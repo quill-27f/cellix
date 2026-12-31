@@ -222,6 +222,10 @@ impl Remote {
         self.watch(id, start, end, width);
         let out = self.until(app, |c| matches!(c,Change::PreviewRows(f) if f.id == id));
         self.deliver(out);
+        if width > 0 {
+            let out = self.until(app, |c| matches!(c,Change::PreviewBitmap(b) if b.id==id));
+            self.deliver(out);
+        }
         for i in start..end {
             let page = &self.replica.preview(id).unwrap().rows.row(i).unwrap().1;
             if width > 0 {
@@ -371,7 +375,7 @@ fn two_remote_documents_and_a_compass_plot_stay_held_together() {
         r.head(app, b);
         r.watch(a, 0, 1, 1500);
         r.watch(b, 0, 1, 1500);
-        let out = r.until(app, |c| matches!(c,Change::PreviewRows(f) if f.id==b));
+        let out = r.until(app, |c| matches!(c,Change::PreviewBitmap(f) if f.id==b));
         r.deliver(out);
         let width = |r: &Remote, id| {
             let key = r
@@ -580,7 +584,7 @@ fn an_undrawable_second_page_keeps_its_words_and_both_other_sheets() {
         let mut r = Remote::new(app);
         r.head(app, id);
         r.watch(id, 0, 3, 200);
-        let out = r.until(app, |c| matches!(c,Change::PreviewRows(f) if f.id==id));
+        let out = r.until(app, |c| matches!(c,Change::PreviewBitmap(f) if f.id==id));
         r.deliver(out);
         let book = r.replica.preview(id).unwrap();
         assert_eq!(book.head.of.state, preview::State::Ready);
@@ -620,5 +624,34 @@ fn closing_the_last_of_three_preview_watches_keeps_the_larger_second_book_in_fro
         assert!(
             targets[0].path.metadata().unwrap().len() > targets[1].path.metadata().unwrap().len()
         );
+    });
+}
+
+#[test]
+fn preview_words_arrive_before_any_picture_and_stay_for_the_raster() {
+    window(|app| {
+        let id = pdf(app, "paper.pdf", 1);
+        let mut r = Remote::new(app);
+        r.head(app, id);
+        r.watch(id, 0, 1, 300);
+        let words = r.until(app, |c| matches!(c,Change::PreviewRows(f) if f.id==id));
+        r.deliver(words);
+        let row = |r: &Remote| {
+            r.replica
+                .preview(id)
+                .unwrap()
+                .rows
+                .row(0)
+                .unwrap()
+                .1
+                .clone()
+        };
+        let first = row(&r);
+        assert!(!first.words.is_empty());
+        assert!(first.bitmap.is_none() && r.sent.is_empty());
+        let pixels = r.until(app, |c| matches!(c,Change::PreviewBitmap(b) if b.id==id));
+        r.deliver(pixels);
+        assert!(Arc::ptr_eq(&first.words, &row(&r).words));
+        assert_eq!(r.held.get(row(&r).bitmap.unwrap()).unwrap().width, 300);
     });
 }

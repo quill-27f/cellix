@@ -65,6 +65,30 @@ impl Preview {
                 return Err(bad(id));
             }
             let charge = page.cost().ok_or_else(|| bad(id))?;
+            // A raster can fail after the words have already arrived.
+            // A note on its own for this same row keeps that allocation.
+            if page.bitmap.is_none()
+                && page.words.is_empty()
+                && !page.detail.is_empty()
+                && let Some((held, old)) = self.rows.row(fill.first + i as u32)
+                && key == *held
+                && !old.words.is_empty()
+            {
+                let charge = old.charge - old.detail.len() + page.detail.len();
+                if charge > preview::MOST_TEXT {
+                    return Err(bad(id));
+                }
+                rows.push((
+                    key,
+                    HeldPage {
+                        words: old.words.clone(),
+                        detail: page.detail,
+                        bitmap: None,
+                        charge,
+                    },
+                ));
+                continue;
+            }
             let Page {
                 words,
                 detail,
@@ -188,6 +212,10 @@ impl Replica {
         let Some((key, mut page)) = view.rows.row(index).cloned() else {
             return Err(bad(id));
         };
+        if !page.words.is_empty() {
+            page.charge -= page.detail.len();
+            page.detail.clear();
+        }
         page.bitmap = Some(bitmap);
         view.rows
             .fill(cellix_wire::page::Fill {

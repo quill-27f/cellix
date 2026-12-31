@@ -29939,5 +29939,12 @@
     "title": "Closing the newest preview leaves the preceding watch first in the cache (#486)",
     "test": "closing_the_last_of_three_preview_watches_keeps_the_larger_second_book_in_front",
     "passes": true
+  },
+  {
+    "id": "preview-words-first",
+    "milestone": 17,
+    "title": "A window can read the words before the first picture arrives (#486)",
+    "test": "preview_words_arrive_before_any_picture_and_stay_for_the_raster",
+    "passes": true
   }
 ]
