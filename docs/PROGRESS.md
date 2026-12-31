@@ -11563,3 +11563,4 @@ The bar stays at the top and the match is visible. Air reports four marks
 per tier. On cells these touch the Insert bracket, the two narrow changed
 line marks and the Find field. In pixels they touch the Visual selection,
 the two ends of the current match and the Find field. No baseline changes.
+- `a_long_state_rewrite_keeps_its_end_and_caret_visible_and_clickable` expected Home to scroll a long line of Markdown back to its start. Its source wraps now, so the start and the end are both in view, and Home goes to where the caret's row starts. The test checks that, and that a letter typed there lands there.

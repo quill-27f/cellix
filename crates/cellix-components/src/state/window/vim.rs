@@ -16,7 +16,9 @@ pub(super) struct Part {
     pub register: String,
     target: Option<(usize, ObjectId)>,
     goal: Option<usize>,
-    mark: Option<super::prediction::Mark>,
+    marks: Vec<super::prediction::Mark>,
+    /// Whether Vim's keys had something on its way when the carets were noted.
+    waiting: bool,
     pub need: Option<(ObjectId, Lines)>,
     // An optimistic replacement still needs its removed bytes until the
     // splice arrives. Don't evict them as soon as the wait ends.
@@ -49,30 +51,43 @@ impl Part {
     }
 }
 
+/// The place of a byte, or of the letter it's inside.
+fn place(doc: &super::Doc, at: u64) -> Option<super::Place> {
+    (0..4).find_map(|back| doc.position_of(at.checked_sub(back)?))
+}
+
 impl Window {
-    pub(super) fn vim_mark(&mut self, replica: &Replica) {
-        self.vim.mark = None;
-        if !self.vim.enabled() || (self.prediction.is_empty() && !self.vim.busy()) {
-            return;
+    /// Notes where each pane's caret and selection are, in bytes of the text shown, so the
+    /// next batch can move them past what someone else changed.
+    pub(super) fn mark_carets(&mut self, replica: &Replica) {
+        let mut marks = Vec::new();
+        for (pane, shown) in self.panes.iter().enumerate() {
+            let Some(id) = shown.doc else { continue };
+            let predicted = self.prediction.waits(id).then(|| self.shown(replica, id));
+            let Some(doc) = predicted.as_ref().map_or(replica.doc(id), Option::as_ref) else {
+                continue;
+            };
+            let view = shown.view();
+            if let Some(at) = doc.byte_at(view.caret.0, view.caret.1) {
+                marks.push(super::prediction::Mark {
+                    pane,
+                    keys: pane == self.focus,
+                    id,
+                    at,
+                    anchor: view.anchor.and_then(|(l, c)| doc.byte_at(l, c)),
+                    refused: false,
+                });
+            }
         }
-        let Some(id) = self.file() else { return };
-        let Some(doc) = self.shown(replica, id) else {
-            return;
-        };
-        let view = self.panes[self.focus].view();
-        if let Some(at) = doc.byte_at(view.caret.0, view.caret.1) {
-            self.vim.mark = Some(super::prediction::Mark {
-                id,
-                at,
-                anchor: view.anchor.and_then(|(l, c)| doc.byte_at(l, c)),
-                refused: false,
-            });
-        }
+        self.vim.marks = marks;
+        self.vim.waiting = self.vim.enabled() && (!self.prediction.is_empty() || self.vim.busy());
     }
 
     pub(super) fn vim_applied(&mut self, replica: &Replica, applied: &super::Applied) {
-        let mut mark = self.vim.mark.take();
-        self.prediction.applied(replica, applied, mark.as_mut());
+        let mut marks = std::mem::take(&mut self.vim.marks);
+        self.prediction.applied(replica, applied, &mut marks);
+        let vim = self.vim.enabled() && self.vim.waiting;
+        self.carry_carets(replica, applied, &marks, vim);
         if let Some((id, _, serial)) = self.vim.pin
             && (serial <= replica.through || applied.dropped.contains(&id))
         {
@@ -86,7 +101,8 @@ impl Window {
             self.said =
                 Some("The file changed before its lines arrived. Try the Vim command again".into());
         }
-        let Some(m) = mark.filter(|m| self.file() == Some(m.id)) else {
+        let mine = marks.into_iter().find(|m| vim && m.keys);
+        let Some(m) = mine.filter(|m| self.file() == Some(m.id)) else {
             return;
         };
         if m.refused {
@@ -103,6 +119,29 @@ impl Window {
             pane.place(anchor, false);
             pane.place(head, head != anchor);
             pane.show_caret();
+        }
+    }
+
+    /// Keeps each pane's caret and selection on the words they were on when someone else
+    /// changed the text, without moving what's in view. Vim's own, while it waits, are its.
+    fn carry_carets(
+        &mut self,
+        replica: &Replica,
+        applied: &super::Applied,
+        marks: &[super::prediction::Mark],
+        vim: bool,
+    ) {
+        for m in marks.iter().filter(|m| !(vim && m.keys)) {
+            let theirs = applied.splices.iter().any(|s| s.by == 0 && s.id == m.id);
+            if !(theirs || m.refused) || self.panes.get(m.pane).and_then(|p| p.doc) != Some(m.id) {
+                continue;
+            }
+            if let Some(doc) = self.shown(replica, m.id)
+                && let Some(caret) = place(&doc, m.at)
+            {
+                let anchor = m.anchor.and_then(|a| place(&doc, a));
+                self.panes[m.pane].carry(caret, anchor);
+            }
         }
     }
 

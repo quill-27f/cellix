@@ -8,12 +8,18 @@ use crate::state::replica::Replica;
 impl Window {
     /// The pane whose scrollbar is at a cell.
     pub(super) fn scrollbar_at(&self, x: u16, y: u16) -> Option<usize> {
-        (self.panes.iter()).position(|p| p.track().is_some_and(|t| t.contains(x, y)))
+        self.page_bar(x, y).or_else(|| {
+            let track = |i: &usize| self.panes[*i].track().filter(|_| !self.on_page(*i));
+            (0..self.panes.len()).find(|i| track(i).is_some_and(|t| t.contains(x, y)))
+        })
     }
 
     /// Brings the line row `y` of pane `pane`'s track stands for to the pane's middle, as
     /// far as the file goes: the thumb is drawn by line against the track's rows.
     pub(super) fn scroll_to_row(&mut self, replica: &Replica, pane: usize, y: u16) {
+        if self.page_to_row(pane, y) {
+            return;
+        }
         let Some(track) = self.panes[pane].track() else {
             return;
         };

@@ -2434,9 +2434,26 @@ fn a_long_state_rewrite_keeps_its_end_and_caret_visible_and_clickable() {
     a.typed("!");
     settle(&mut core, &mut [&mut a]);
     assert!(buffer_text(&core, "notes.md").contains("finis!h~~}"));
+    // Markdown's source wraps, so the start is in view with the end, and Home goes to where
+    // the caret's own row starts, as on a page.
+    let text = a.grid.text();
+    assert!(text.contains("{~~one~>") && text.contains("h~~}"), "{text}");
+    let (before, _) = a.grid.cursor.expect("editor caret");
     a.key(cellix_wire::Key::Home, false);
     settle(&mut core, &mut [&mut a]);
-    assert!(a.grid.row_text(y).contains("{~~one~>"));
+    let (after, row) = a.grid.cursor.expect("editor caret");
+    assert!(
+        after < before && row == y,
+        "{after} on {row}, from {before} on {y}"
+    );
+    a.typed("?");
+    settle(&mut core, &mut [&mut a]);
+    let text = buffer_text(&core, "notes.md");
+    let end = text.find('?').expect("typed there");
+    assert!(
+        text.find("{~~").unwrap() < end && end < text.find("finis").unwrap(),
+        "{text}"
+    );
 }
 
 #[test]

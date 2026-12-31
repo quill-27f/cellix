@@ -29,13 +29,16 @@ const HISTORY: usize = 4 << 20;
 pub struct HeldPages;
 
 impl Documents for HeldPages {
-    fn open(&self, name: &str, measure: Rc<dyn Measure>) -> Option<Box<dyn Document>> {
-        let name = Path::new(name).file_name()?;
+    fn opens(&self, name: &str) -> bool {
         // A notebook, a paper and a sheet need what only the server has.
         let path = Path::new(name);
-        let page = Dialect::of(path) == Some(Dialect::Markdown)
-            && path.extension().is_none_or(|e| e != "ipynb");
-        page.then(|| Box::new(HeldPage::new(path.into(), measure)) as Box<dyn Document>)
+        Dialect::of(path) == Some(Dialect::Markdown)
+            && path.extension().is_none_or(|e| e != "ipynb")
+    }
+
+    fn open(&self, name: &str, measure: Rc<dyn Measure>) -> Option<Box<dyn Document>> {
+        let path = Path::new(name).file_name().filter(|_| self.opens(name))?;
+        Some(Box::new(HeldPage::new(path.into(), measure)))
     }
 }
 
@@ -108,6 +111,15 @@ impl HeldPage {
 }
 
 impl Document for HeldPage {
+    fn set_measure(&mut self, measure: &Rc<dyn Measure>) {
+        self.measure = measure.clone();
+        let text = self.editor.buffer.rope().to_string();
+        let mut editor = Self::editor(&self.name, &self.measure, &text);
+        editor.top = self.editor.top;
+        editor.selections = std::mem::take(&mut self.editor.selections);
+        self.editor = editor;
+    }
+
     fn set(&mut self, text: &str, anchor: u64, head: u64) {
         let new = Rope::from_str(text);
         if let Some((start, end, to)) = difference(self.editor.buffer.rope(), &new) {
@@ -139,6 +151,11 @@ impl Document for HeldPage {
     fn selection(&self) -> (u64, u64) {
         let now = self.editor.selections.primary();
         (self.byte(now.anchor), self.byte(now.head))
+    }
+
+    fn mark(&mut self, found: &[(u64, u64)]) {
+        let found = found.iter().map(|&(a, b)| (self.char(a), self.char(b)));
+        self.editor.found = found.collect();
     }
 
     fn draw(&mut self, grid: &mut Grid, area: Rect, theme: &Theme, focused: bool) {
@@ -187,6 +204,14 @@ impl Document for HeldPage {
 
     fn scroll(&mut self, rows: isize) {
         self.editor.scroll_by(rows);
+    }
+
+    fn on_scrollbar(&self, area: Rect, x: u16) -> bool {
+        self.editor.on_scrollbar(area, x)
+    }
+
+    fn scroll_to_row(&mut self, area: Rect, y: u16) {
+        self.editor.scroll_to_row(area, y);
     }
 
     fn reveal(&mut self, area: Rect) {

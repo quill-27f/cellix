@@ -54,6 +54,8 @@ pub(crate) struct StateClient {
     pub(crate) conn: ClientConn,
     /// Its replica, window and the problems it met, as every client's state route holds them.
     pub(crate) state: Client,
+    /// Kept from draw to draw, as every client keeps its own.
+    pub(crate) measure: std::rc::Rc<dyn cellix_render::Measure>,
     pub(crate) grid: Grid,
     pub(crate) frames: usize,
     pub(crate) copied: Vec<String>,
@@ -160,7 +162,10 @@ impl StateClient {
     pub(crate) fn over(conn: ClientConn, size: (u16, u16)) -> Self {
         Self {
             conn,
-            state: Client::new(size).with_card_markdown(&crate::card_page::Pages),
+            state: Client::new(size)
+                .with_card_markdown(&crate::card_page::Pages)
+                .with_documents(&crate::held_page::HeldPages),
+            measure: std::rc::Rc::new(CellMeasure),
             grid: Grid::new(1, 1, cellix_render::Style::default()),
             frames: 0,
             copied: Vec::new(),
@@ -266,8 +271,7 @@ impl StateClient {
     /// that can't be taken back waits for (`QUESTION_WAIT`), as a unit test's `App` doesn't
     /// wait unless it's armed.
     fn draw(&mut self) {
-        let cells: std::rc::Rc<dyn cellix_render::Measure> = std::rc::Rc::new(CellMeasure);
-        self.state.draw(&mut self.grid, &cells);
+        self.state.draw(&mut self.grid, &self.measure);
         if self.hold_picture {
             return;
         }
@@ -793,7 +797,9 @@ impl Route {
             conn,
             link,
             shared,
-            client: Client::new(app.size()).with_card_markdown(&crate::card_page::Pages),
+            client: Client::new(app.size())
+                .with_card_markdown(&crate::card_page::Pages)
+                .with_documents(&crate::held_page::HeldPages),
             acts: Vec::new(),
             opened: None,
             copied: None,

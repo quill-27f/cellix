@@ -22,6 +22,7 @@ mod link_menu;
 mod moves;
 mod outline;
 mod over;
+mod page;
 mod palette;
 mod pane;
 mod panes;
@@ -219,6 +220,7 @@ pub struct Window {
     editor_maximized: bool,
     pub prediction: Prediction,
     vim: vim::Part,
+    page: page::Part,
     /// What was last asked for of each document.
     watched: HashMap<ObjectId, Vec<Lines>>,
     /// Where each press lands, from the last draw.
@@ -397,6 +399,7 @@ impl Window {
             editor_maximized: false,
             prediction: Prediction::default(),
             vim: vim::Part::default(),
+            page: page::Part::default(),
             watched: HashMap::new(),
             hits: Vec::new(),
             said: None,
@@ -992,7 +995,7 @@ impl Window {
 
     /// Asks for what the panes lack of the documents they show, and lets go of the others.
     pub fn watch(&mut self, replica: &mut Replica) -> Vec<Out> {
-        self.vim_mark(replica);
+        self.mark_carets(replica);
         self.lay_out();
         self.preview_quick(replica);
         self.finish_quick_jump(replica);
@@ -1013,14 +1016,21 @@ impl Window {
         }
         // Each shown document, with every pane's wanted and comfortable lines.
         let mut shown: Vec<(ObjectId, Vec<(Lines, Lines)>)> = Vec::new();
+        self.forget_pages(replica);
+        let whole: Vec<Option<Lines>> = (self.panes.iter())
+            .map(|pane| self.page_lines(replica, pane.doc?))
+            .collect();
         for (i, pane) in self.panes.iter_mut().enumerate() {
             let Some(id) = pane.doc else {
                 continue;
             };
             // Not known yet, its lines are asked for where the pane stands, which is a kept
             // place after a restart.
-            let range = match replica.doc(id) {
-                Some(doc) if doc.known => pane.pace(doc, self.watched.get(&id).map(Vec::as_slice)),
+            let range = match (replica.doc(id), whole[i]) {
+                (_, Some(lines)) => (lines, lines),
+                (Some(doc), None) if doc.known => {
+                    pane.pace(doc, self.watched.get(&id).map(Vec::as_slice))
+                }
                 _ => pane.wanted(pane.view().top.saturating_add(2 * pane.rows())),
             };
             let mut want = vec![range];
@@ -1422,6 +1432,8 @@ impl Window {
                 let keys = !self.source.view.focused
                     && !self.project.focused()
                     && !self.finding.as_ref().is_some_and(|f| f.focused);
+                let place = (*area, focused, keys);
+                let page = self.draw_page(replica, (i, id), &doc, place, (&mut *grid, &theme));
                 let finding = self
                     .finding
                     .as_ref()
@@ -1442,8 +1454,10 @@ impl Window {
                         && facts.is_some_and(|f| f.wrap));
                 self.panes[i].set_wrap(wrap, stable);
                 self.panes[i].indent = facts.map_or(0, |f| f.indent as usize);
-                self.panes[i].draw(look, &doc, *area, (focused, keys, finding), grid);
-                if replica.minor >= cellix_wire::source::SINCE && stable && !prose {
+                if !page {
+                    self.panes[i].draw(look, &doc, *area, (focused, keys, finding), grid);
+                }
+                if !page && replica.minor >= cellix_wire::source::SINCE && stable && !prose {
                     self.source
                         .draw_cards(grid, look, &doc, (i, &self.panes[i]), hover);
                 }
@@ -1891,7 +1905,11 @@ impl Window {
         let (_, hit) = self.hits.iter().find(|(r, _)| r.contains(x, y))?;
         Some(match *hit {
             Hit::Text { pane, .. } => {
-                let (line, column) = self.panes[pane].place_at(x, y)?;
+                let (line, column) = if self.on_page(pane) {
+                    self.page_place(pane, (x, y))?
+                } else {
+                    self.panes[pane].place_at(x, y)?
+                };
                 Hit::Text { pane, line, column }
             }
             other => other,
@@ -2849,6 +2867,9 @@ impl Window {
         if mods.ctrl || mods.cmd || self.file().is_none() {
             return Vec::new();
         }
+        if let Some(out) = self.page_key(replica, key, mods.shift) {
+            return out;
+        }
         match key {
             Key::Char(c) => self.type_char(replica, c),
             Key::Enter => self.newline(replica),
@@ -2932,6 +2953,7 @@ impl Window {
                 self.prompt = Some((go_to_line::Prompt::Line, Default::default()));
                 Vec::new()
             }
+            Command::Move(..) if let Some(out) = self.page_command(replica, command) => out,
             // By word and to the ends, as the frame editor's: the window holds the lines.
             Command::Move(
                 direction @ (cellix_input::Direction::WordLeft
@@ -3158,8 +3180,10 @@ impl Window {
                     3 * i64::from(steps.max(1))
                 };
                 let lines = if down { rows } else { -rows };
-                let total = self.total(replica, pane);
-                self.panes[pane].scroll(total, lines);
+                if !self.scroll_page(pane, lines) {
+                    let total = self.total(replica, pane);
+                    self.panes[pane].scroll(total, lines);
+                }
                 Vec::new()
             }
             // The scrollbar's, as the frame route's: the pane scrolls, and the drag that

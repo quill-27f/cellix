@@ -1,0 +1,281 @@
+//! A document shown as its page in a pane (docs/plans/client-drawing.md, section 10). The
+//! client gives what lays pages out, over the text this window holds. The pane keeps the caret
+//! and selection as places in the source, so copying, Find, comments and an edit of someone
+//! else's need nothing of their own here.
+
+use std::collections::HashMap;
+use std::rc::Rc;
+
+use cellix_input::{Command, Direction};
+use cellix_render::{Grid, Measure, Rect};
+use cellix_wire::Key;
+use cellix_wire::state::{Lines, ObjectId};
+
+use super::{Doc, Out, Place, Window};
+use crate::document::{Document, Documents};
+use crate::state::replica::Replica;
+use crate::theme::Theme;
+
+/// The longest text laid out as a page, in bytes. It's laid out from its first line, all of it
+/// held, so a longer one is its source.
+const MOST: u64 = 256 << 10;
+
+#[derive(Debug)]
+struct Open {
+    page: Box<dyn Document>,
+    /// The text it was last drawn from, and the selection.
+    doc: Doc,
+    area: Rect,
+    at: (Place, Place),
+}
+
+#[derive(Default)]
+pub(super) struct Part {
+    documents: Option<&'static dyn Documents>,
+    measure: Option<Rc<dyn Measure>>,
+    open: HashMap<(usize, ObjectId), Open>,
+}
+
+impl std::fmt::Debug for Part {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Part")
+            .field("documents", &self.documents)
+            .field("open", &self.open)
+            .finish_non_exhaustive()
+    }
+}
+
+fn places(view: &super::DocView) -> (Place, Place) {
+    (view.anchor.unwrap_or(view.caret), view.caret)
+}
+
+impl Window {
+    /// What this client lays documents out with, and measures them by.
+    pub fn set_documents(&mut self, with: Option<&'static dyn Documents>, by: &Rc<dyn Measure>) {
+        let same = (self.page.measure.as_ref()).is_some_and(|m| Rc::ptr_eq(m, by));
+        if !same {
+            for open in self.page.open.values_mut() {
+                open.page.set_measure(by);
+            }
+            self.page.measure = Some(by.clone());
+        }
+        self.page.documents = with;
+    }
+
+    /// Whether `id` is shown as its page here: a file the server has as one, short enough, in
+    /// a client that can. Its suggestions and Vim's keys are its source's for now.
+    pub(super) fn as_page(&self, replica: &Replica, id: ObjectId) -> bool {
+        let plan = replica.shell.plan.as_ref();
+        !self.vim.enabled()
+            && !self.remote.wraps(id)
+            && plan.is_none_or(|p| p.document != id)
+            && (replica.shell.tabs.iter().find(|t| t.id == id)).is_some_and(|tab| {
+                (self.page.documents).is_some_and(|with| with.opens(&tab.path))
+                    && (tab.facts.as_ref()).is_some_and(|f| f.writing && !f.tracking)
+            })
+            && (replica.doc(id)).is_some_and(|d| d.known && d.head.bytes <= MOST)
+    }
+
+    /// The lines a page needs: all of them.
+    pub(super) fn page_lines(&self, replica: &Replica, id: ObjectId) -> Option<Lines> {
+        let doc = replica.doc(id).filter(|_| self.as_page(replica, id))?;
+        Some(Lines::new(0, doc.head.lines.max(1)))
+    }
+
+    /// Lets go of the pages of files no longer open.
+    pub(super) fn forget_pages(&mut self, replica: &Replica) {
+        let panes = self.panes.len();
+        let tabs = &replica.shell.tabs;
+        (self.page.open).retain(|(i, id), _| *i < panes && tabs.iter().any(|t| t.id == *id));
+    }
+
+    /// Draws pane `i`'s document as its page. False where it's to be drawn as its source.
+    pub(super) fn draw_page(
+        &mut self,
+        replica: &Replica,
+        (i, id): (usize, ObjectId),
+        doc: &Doc,
+        (area, focused, keys): (Rect, bool, bool),
+        (grid, theme): (&mut Grid, &Theme),
+    ) -> bool {
+        if !self.as_page(replica, id) {
+            self.page.open.remove(&(i, id));
+            return false;
+        }
+        self.panes[i].set_area(area);
+        grid.fill(area, theme.text);
+        // With lines still on their way it's as it last was, or an empty sheet: the source for
+        // a moment would jump.
+        if !self.lay_page(replica, i, id, doc) && !self.page.open.contains_key(&(i, id)) {
+            return true;
+        }
+        let find = (self.finding.as_ref()).filter(|f| f.id == id && i == self.focus);
+        let found: Vec<(u64, u64)> = (find.iter().flat_map(|f| &f.matches))
+            .filter_map(|m| {
+                let from = doc.byte_at(m.from.0, m.from.1 as usize)?;
+                Some((from, doc.byte_at(m.to.0, m.to.1 as usize)?))
+            })
+            .collect();
+        let open = self.page.open.get_mut(&(i, id)).expect("laid out");
+        open.area = area;
+        open.page.mark(&found);
+        open.page.draw(grid, area, theme, focused && keys);
+        if focused && keys {
+            grid.cursor = open.page.caret_cell(area).map(|(x, y)| (x as u16, y));
+        }
+        true
+    }
+
+    /// Has the page of pane `i` hold `doc` and the pane's selection. False while text is missing.
+    fn lay_page(&mut self, replica: &Replica, i: usize, id: ObjectId, doc: &Doc) -> bool {
+        let Some(text) = doc.text(0, doc.head.bytes) else {
+            return false;
+        };
+        let view = self.panes[i].view();
+        let at = places(&view);
+        let bytes = |(line, column)| doc.byte_at(line, column);
+        let (Some(anchor), Some(head)) = (bytes(at.0), bytes(at.1)) else {
+            return false;
+        };
+        let key = (i, id);
+        if !self.page.open.contains_key(&key) {
+            let name = (replica.shell.tabs.iter().find(|t| t.id == id)).map(|t| t.path.clone());
+            let page = (self.page.documents.zip(self.page.measure.clone()))
+                .and_then(|(with, by)| with.open(&name.unwrap_or_default(), by));
+            let Some(page) = page else {
+                return false;
+            };
+            let open = Open {
+                page,
+                doc: doc.clone(),
+                area: self.panes[i].area(),
+                at,
+            };
+            self.page.open.insert(key, open);
+        }
+        let area = self.panes[i].area();
+        let open = self.page.open.get_mut(&key).expect("opened above");
+        let moved = open.at != at && open.doc.head.revision == doc.head.revision;
+        open.page.set(&text, anchor, head);
+        open.doc = doc.clone();
+        open.at = at;
+        // The caret moved in the same text, as Find and Go to Line move it. In text someone
+        // else changed it's where it was, and the view stays.
+        if moved {
+            open.page.reveal(area);
+        }
+        true
+    }
+
+    /// The page the keyboard is on.
+    fn page_in_use(&self, replica: &Replica) -> Option<ObjectId> {
+        self.file().filter(|&id| self.as_page(replica, id))
+    }
+
+    /// A key on a page, as the page's command. None for one that isn't, or without a page.
+    pub(super) fn page_key(
+        &mut self,
+        replica: &Replica,
+        key: Key,
+        extend: bool,
+    ) -> Option<Vec<Out>> {
+        let go = |direction| Command::Move(direction, extend);
+        let command = match key {
+            Key::Char(c) => Command::Type(c),
+            Key::Enter => Command::Newline,
+            Key::Tab if extend => Command::Outdent,
+            Key::Tab => Command::Indent,
+            Key::Backspace => Command::DeleteBackward,
+            Key::Delete => Command::DeleteForward,
+            Key::Left => go(Direction::Left),
+            Key::Right => go(Direction::Right),
+            Key::Up => go(Direction::Up),
+            Key::Down => go(Direction::Down),
+            Key::Home => go(Direction::LineStart),
+            Key::End => go(Direction::LineEnd),
+            Key::PageUp => go(Direction::PageUp),
+            Key::PageDown => go(Direction::PageDown),
+            _ => return None,
+        };
+        self.page_command(replica, command)
+    }
+
+    /// Runs `command` on the page in use, shows what it did and sends it.
+    pub(super) fn page_command(&mut self, replica: &Replica, command: Command) -> Option<Vec<Out>> {
+        let id = self.page_in_use(replica)?;
+        let i = self.focus;
+        let Some(doc) = self.shown(replica, id) else {
+            self.blocked = true;
+            return Some(Vec::new());
+        };
+        if !self.lay_page(replica, i, id, &doc) {
+            // Its text isn't all here, and a key means what the page shows: it waits.
+            self.blocked = true;
+            return Some(Vec::new());
+        }
+        let area = self.panes[i].area();
+        let open = self.page.open.get_mut(&(i, id))?;
+        let edit = open.page.run(command, area);
+        let (anchor, head) = open.page.selection();
+        let mut out = Vec::new();
+        let mut shown = doc;
+        if let Some((at, end, insert)) = edit {
+            let typed = matches!(command, Command::Type(_));
+            out = self.edit_placing(replica, typed, |_, _, _| {
+                let caret = insert.len();
+                Some((at, end, insert, caret..caret))
+            });
+            shown = self.shown(replica, id)?;
+        } else {
+            self.last_typed = None;
+        }
+        if let (Some(anchor), Some(head)) = (shown.position_of(anchor), shown.position_of(head)) {
+            self.panes[i].place(anchor, false);
+            self.panes[i].place(head, anchor != head);
+            let open = self.page.open.get_mut(&(i, id))?;
+            open.at = (anchor, head);
+            open.doc = shown;
+            open.page.reveal(area);
+        }
+        Some(out)
+    }
+
+    /// The place in the source at a spot of pane `i`, where it shows a page.
+    pub(super) fn page_place(&self, i: usize, (x, y): (u16, u16)) -> Option<Place> {
+        let open = self.page.open.get(&(i, self.panes[i].doc?))?;
+        // The pointer's own spot, where it's in this cell: a page's letters aren't cells.
+        let fine = if self.pointer.0.max(0.0) as u16 == x {
+            self.pointer.0.max(0.0)
+        } else {
+            f32::from(x)
+        };
+        open.doc
+            .position_of(open.page.place_at(open.area, (fine, y)))
+    }
+
+    /// Whether pane `i` shows a page.
+    pub(super) fn on_page(&self, i: usize) -> bool {
+        (self.panes[i].doc).is_some_and(|id| self.page.open.contains_key(&(i, id)))
+    }
+
+    /// Scrolls the page in pane `i` by `rows`. False where it shows none.
+    pub(super) fn scroll_page(&mut self, i: usize, rows: i64) -> bool {
+        let open = (self.panes[i].doc).and_then(|id| self.page.open.get_mut(&(i, id)));
+        open.map(|open| open.page.scroll(rows as isize)).is_some()
+    }
+
+    /// The scrollbar of a page, at a cell of it.
+    pub(super) fn page_bar(&self, x: u16, y: u16) -> Option<usize> {
+        (0..self.panes.len()).find(|&i| {
+            (self.panes[i].doc)
+                .and_then(|id| self.page.open.get(&(i, id)))
+                .is_some_and(|o| o.area.contains(x, y) && o.page.on_scrollbar(o.area, x))
+        })
+    }
+
+    pub(super) fn page_to_row(&mut self, i: usize, y: u16) -> bool {
+        let open = (self.panes[i].doc).and_then(|id| self.page.open.get_mut(&(i, id)));
+        open.map(|open| open.page.scroll_to_row(open.area, y))
+            .is_some()
+    }
+}

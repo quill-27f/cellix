@@ -968,6 +968,21 @@ impl Pane {
         }
     }
 
+    /// Moves the caret and the selection's other end with their words, the view staying.
+    pub(super) fn carry(&mut self, caret: Place, anchor: Option<Place>) {
+        let view = self.view();
+        if (view.caret, view.anchor) == (caret, anchor) {
+            return;
+        }
+        if let Some(w) = &mut self.wrapped {
+            w.reset_goal();
+        }
+        if let Some(view) = self.view_mut() {
+            view.caret = caret;
+            view.anchor = anchor;
+        }
+    }
+
     /// The selection's ends, first first, if there is one.
     pub fn selection(&self) -> Option<(Place, Place)> {
         let view = self.view();
