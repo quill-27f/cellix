@@ -45,6 +45,17 @@ pub struct DocView {
     pub whole: Option<u64>,
 }
 
+/// Make room once per match and layout. A wheel or drag may then
+/// take the match right past the bar without Find pulling it back.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct ShownMatch {
+    id: ObjectId,
+    found: Match,
+    size: (u16, u16),
+    wrapped: bool,
+    replacing: bool,
+}
+
 #[derive(Debug, Default)]
 pub struct Pane {
     /// The document it shows.
@@ -56,6 +67,7 @@ pub struct Pane {
     area: Rect,
     /// Rows temporarily left clear above the file for Find.
     lift: u16,
+    shown_match: Option<ShownMatch>,
     text_left: u16,
     text_right: u16,
     /// Source character for each painted cell, including wide glyphs.
@@ -339,6 +351,10 @@ impl Pane {
         }
     }
 
+    pub(super) fn reveal_match(&mut self) {
+        self.shown_match = None;
+    }
+
     /// The row of the current match hidden by Find, if any. Measure only
     /// the bar's one or two rows, in the same columns that draw them.
     fn under_find(&self, doc: &Doc, top: u32, m: Match, bar: Rect) -> Option<u16> {
@@ -395,10 +411,23 @@ impl Pane {
         grid: &mut Grid,
     ) {
         self.area = area;
-        self.lift = 0;
         let Some(id) = self.doc else {
             return;
         };
+        let current = finding.and_then(|f| {
+            Some(ShownMatch {
+                id,
+                found: *f.matches.get(f.current)?,
+                size: (area.w, area.h),
+                wrapped: self.wrapped.is_some(),
+                replacing: f.find.replace.is_some(),
+            })
+        });
+        let reveal = current != self.shown_match;
+        if reveal || current.is_none() {
+            self.lift = 0;
+        }
+        self.shown_match = current;
         // As the frame route's: a column, the number, room for the mark of a changed line,
         // and a column before the code; a narrow pane keeps less.
         let (least, room) = if area.w < NARROW { (2, 0) } else { (4, 2) };
@@ -444,11 +473,12 @@ impl Pane {
             (view.top, doc.head.lines)
         };
         let marks = finding.map(|f| (f.matches.as_slice(), f.current));
-        if let Some(f) = finding
-            && let Some(m) = f.matches.get(f.current)
-        {
-            let bar = crate::find::bar_area(area, 1, f.find.replace.is_some());
-            if let Some(row) = self.under_find(doc, top, *m, bar) {
+        if let Some(m) = current.filter(|_| reveal) {
+            let bar = crate::find::bar_area(area, 1, m.replacing);
+            if doc.line(m.found.from.0).is_none() {
+                // A match beyond the current watch cannot be measured yet.
+                self.reveal_match();
+            } else if let Some(row) = self.under_find(doc, top, m.found, bar) {
                 let below = bar.bottom() - area.y + 1;
                 let by = (below - row).min(area.h.saturating_sub(row + 1));
                 if top >= u32::from(by) {
@@ -803,6 +833,7 @@ impl Pane {
         self.wrapped.as_ref().map_or(lines, |w| w.total(lines))
     }
     pub fn scroll_to(&mut self, total: u32, first: u32) {
+        self.lift = 0;
         let first = first.min(self.visual_total(total).saturating_sub(self.rows()));
         if let Some(id) = self.doc {
             let view = self.views.entry(id).or_default();
@@ -815,7 +846,17 @@ impl Pane {
         }
     }
 
-    pub fn scroll(&mut self, total: u32, lines: i64) {
+    pub fn scroll(&mut self, total: u32, mut lines: i64) {
+        // The extra rows above the first line scroll away at the same
+        // pace as the text. One notch must not throw all of them away.
+        if self.lift != 0 {
+            let by = lines.clamp(0, i64::from(self.lift));
+            self.lift -= by as u16;
+            lines -= by;
+            if lines <= 0 {
+                return;
+            }
+        }
         if let Some(w) = &self.wrapped {
             self.scroll_to(
                 total,

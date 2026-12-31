@@ -263,6 +263,10 @@ fn find_only_makes_room_under_its_columns_and_scrolls_before_lowering_the_file()
             steps,
         })
     };
+    // The first three rows take away the space left above the file.
+    wheel(&mut narrow, 1);
+    assert_eq!(narrow.state.window.panes[0].area().y, first);
+    assert_eq!(narrow.state.window.panes[0].view().top, 0);
     wheel(&mut narrow, 1);
     assert_eq!(narrow.state.window.panes[0].view().top, 3);
     assert_eq!(narrow.state.window.panes[0].area().y, first);
@@ -278,4 +282,103 @@ fn find_only_makes_room_under_its_columns_and_scrolls_before_lowering_the_file()
     assert_eq!(narrow.state.window.panes[0].area().y, first);
     assert_eq!(narrow.state.window.panes[0].view().top, 13);
     assert_eq!(code_cells(&narrow.grid, "lastneedle here").1, first + 3);
+}
+
+#[test]
+fn find_lets_the_wheel_and_thumb_pass_the_match_until_f3() {
+    // A file of definitions uses the page wheel's one-row trackpad events
+    // and opens as code, so Alt+Z can exercise both layouts.
+    for wrap in [false, true] {
+        let text = (0..40)
+            .map(|i| match i {
+                1 | 6 => format!("needle on row {i}\n"),
+                20 => format!("\\def {}\n", "long ".repeat(20)),
+                _ => format!("\\def row {i}\n"),
+            })
+            .collect::<String>();
+        let (_dir, mut core) = core_with(&[("defs.tex", &text)]);
+        let mut a = StateClient::attach(&mut core, (52, 16));
+        settle(&mut core, &mut [&mut a]);
+        if wrap {
+            toggle(&mut a);
+            settle(&mut core, &mut [&mut a]);
+        }
+        assert_eq!(wraps(&a), wrap);
+        let first = code_cells(&a.grid, "row 0").1;
+        a.key(Key::Char('f'), true);
+        a.typed("needle");
+        settle(&mut core, &mut [&mut a]);
+        assert_eq!(code_cells(&a.grid, "row 0").1, first + 3);
+        let now = std::time::Instant::now();
+        let wheel = |client: &mut StateClient, kind| {
+            let input = Input::Mouse {
+                kind,
+                x: 10.0,
+                y: 8.0,
+                steps: 1,
+                mods: Mods::default(),
+            };
+            let out = client.state.window.input_at(
+                &mut client.state.replica,
+                &input,
+                &cellix_render::CellMeasure,
+                now,
+            );
+            client.out(out);
+            client.take();
+        };
+        for left in (0..3).rev() {
+            wheel(&mut a, MouseKind::ScrollDown);
+            assert_eq!(code_cells(&a.grid, "row 3").1, first + 3 + left);
+        }
+        a.key(Key::F(3), false);
+        assert_eq!(a.state.window.panes[0].view().caret.0, 6);
+        for top in 1..=8 {
+            wheel(&mut a, MouseKind::ScrollDown);
+            assert_eq!(a.state.window.panes[0].view().top, top);
+        }
+        for top in (0..8).rev() {
+            wheel(&mut a, MouseKind::ScrollUp);
+            assert_eq!(a.state.window.panes[0].view().top, top);
+        }
+        assert_eq!(a.state.window.panes[0].area().y, first);
+        a.key(Key::F(3), false);
+        assert_eq!(a.state.window.panes[0].area().y, first + 3);
+        for _ in 0..8 {
+            wheel(&mut a, MouseKind::ScrollDown);
+        }
+        a.key(Key::F(3), false);
+        assert_eq!(a.state.window.panes[0].view().top, 3);
+        assert_eq!(code_cells(&a.grid, "needle on row 6").1, first + 3);
+        let pane = &a.state.window.panes[0];
+        let track = pane.track().unwrap();
+        let lines = a.state.replica.doc(pane.doc.unwrap()).unwrap().head.lines;
+        let total = pane.visual_total(lines);
+        assert_eq!(total > lines, wrap);
+        let height = u32::from(track.h);
+        let pointer = |client: &mut StateClient, kind, y| {
+            client.input(Input::Mouse {
+                kind,
+                x: f32::from(track.x) + 0.5,
+                y: f32::from(y) + 0.5,
+                steps: 1,
+                mods: Mods::default(),
+            })
+        };
+        // Choose a match exactly one row below the top the thumb will
+        // ask for. The drag must land there even though Find covers it.
+        let row = height / 2;
+        let target = row * total / height - height / 2;
+        a.key(Key::Esc, false);
+        a.key(Key::Char('f'), true);
+        a.typed(&format!("row {}", target + 1));
+        settle(&mut core, &mut [&mut a]);
+        assert_eq!(a.state.window.panes[0].view().caret.0, target + 1);
+        pointer(&mut a, MouseKind::Left, track.y);
+        pointer(&mut a, MouseKind::Drag, track.y + row as u16);
+        assert_eq!(a.state.window.panes[0].view().top, target);
+        pointer(&mut a, MouseKind::Drag, track.bottom() - 1);
+        assert!(a.state.window.panes[0].view().top > target + 1);
+        pointer(&mut a, MouseKind::Up, track.bottom() - 1);
+    }
 }

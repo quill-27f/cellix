@@ -29694,5 +29694,12 @@
     "title": "Find makes room for a match under its own columns, scrolling back first (#134)",
     "test": "find_only_makes_room_under_its_columns_and_scrolls_before_lowering_the_file",
     "passes": true
+  },
+  {
+    "id": "state-find-scroll",
+    "milestone": 17,
+    "title": "Scroll past the current match and use F3 to uncover the next one (#134)",
+    "test": "find_lets_the_wheel_and_thumb_pass_the_match_until_f3",
+    "passes": true
   }
 ]

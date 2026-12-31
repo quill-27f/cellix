@@ -11548,3 +11548,18 @@ columns. The bar stays in place. The pane scrolls back to uncover the match
 or, at the beginning of the file, draws the text lower until Find moves on
 or closes. Only matches under the bar’s own columns need room. Both the
 wrapped-row regression and a two-window test check this on the state route.
+
+Find makes room once when it chooses a match or its layout changes. A
+wheel, scrollbar drag or ordinary caret move may then pass the match.
+F3 and Shift+F3 step through matches with the bar open. The one-row wheel
+and drag test runs with wrapping both on and off. The earlier test
+`find_only_makes_room_under_its_columns_and_scrolls_before_lowering_the_file`
+now checks two notches. The first removes the three spare rows above the
+file. The second scrolls three lines, so one notch never moves six rows.
+
+After rebasing onto the margin, inspected seven scenes on each tier in
+`target/tour-vim-final-{cells,pixels}`, including `02-state-wrap-find`.
+The bar stays at the top and the match is visible. Air reports four marks
+per tier. On cells these touch the Insert bracket, the two narrow changed
+line marks and the Find field. In pixels they touch the Visual selection,
+the two ends of the current match and the Find field. No baseline changes.
