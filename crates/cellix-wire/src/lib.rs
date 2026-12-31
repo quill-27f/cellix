@@ -21,6 +21,7 @@ mod conn;
 pub mod consent;
 pub mod figures;
 pub mod files;
+pub mod folders;
 mod frames;
 pub mod grid;
 mod history;

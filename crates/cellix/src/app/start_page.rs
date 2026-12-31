@@ -22,7 +22,6 @@ impl App {
         let running = self.dock.sessions.iter().find(|s| Session::agent(s));
         Page {
             running: running.map(|agent| agent.name.clone()),
-            beside: self.dock.session().is_some(),
             vscode: self.vscode_found && self.settings.vscode_imported != Some(true),
             agents: (self.start_agents().into_iter())
                 .map(|(name, _, like)| (name, like))
@@ -73,6 +72,7 @@ impl App {
         StartPage {
             page,
             main: self.main_area(),
+            beside: self.dock.session().is_some(),
             compact: self.compact(),
             elsewhere,
         }

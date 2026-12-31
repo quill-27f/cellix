@@ -5,6 +5,8 @@
 
 use cellix_render::{Bounds, Font, Grid, Icon, Measure, Paint, Rect, RegionKind, Style, region};
 
+use cellix_input::Command;
+
 use crate::look::Look;
 use crate::measures;
 
@@ -245,6 +247,57 @@ pub struct Row<'a> {
     pub ringed: bool,
     /// Its region's key, the same from one draw to the next.
     pub key: u64,
+}
+
+/// What an empty folder offers under its name: what to press next, each a row that does it.
+const EMPTY_ACTIONS: [(&str, Command); 2] = [
+    ("New Document", Command::NewDocument),
+    ("Start an Agent", Command::ShowAgents),
+];
+
+/// Where those rows are.
+pub fn empty_rows(area: Rect) -> impl Iterator<Item = (Rect, (&'static str, Command))> {
+    let first = area.y + HEADER_ROWS + 2;
+    (EMPTY_ACTIONS.into_iter().enumerate())
+        .map(move |(i, action)| (Rect::new(area.x, first + i as u16, area.w, 1), action))
+        .filter(move |(row, _)| row.y < area.bottom())
+}
+
+/// A folder with nothing in it says so, and offers what to press next, the first with its
+/// keys where they fit.
+pub fn draw_empty(
+    look: Look,
+    area: Rect,
+    new_keys: Option<&str>,
+    hover: Option<(u16, u16)>,
+    grid: &mut Grid,
+) {
+    let theme = look.theme;
+    let quiet = Style {
+        fg: theme.status.fg,
+        ..theme.sidebar
+    };
+    let link = Style {
+        fg: theme.accent,
+        ..theme.sidebar
+    };
+    let x = area.x + 2;
+    let (at, first) = (x as f32, area.y + HEADER_ROWS);
+    let words = "This folder is empty.";
+    grid.label_at(at, x, first, words, quiet, area.right(), 95);
+    for (row, (name, command)) in empty_rows(area) {
+        if hover.is_some_and(|h| row.contains(h.0, h.1)) {
+            let lit = Bounds::inset(row, 0.4, 0.055);
+            grid.panel(lit, 18, Some(theme.row_hover), None);
+        }
+        grid.label_at(at, x, row.y, name, link, area.right(), 95);
+        if command == Command::NewDocument
+            && let Some(keys) = new_keys
+            && name.len() + keys.len() + 5 <= usize::from(area.w)
+        {
+            grid.label_right(area.right().saturating_sub(1), row.y, keys, quiet, 90);
+        }
+    }
 }
 
 /// The tree's header on `area`'s first row, after filling `area` with the sidebar's colour:

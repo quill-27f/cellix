@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 
 use cellix_core::{Entry, Workspace};
-use cellix_render::{Bounds, Grid, Measure, Rect, Style};
+use cellix_render::{Grid, Measure, Rect};
 
 use cellix_components::look::Look;
 use cellix_components::tree;
@@ -12,9 +12,6 @@ use crate::theme::Theme;
 #[cfg(test)]
 pub(crate) use cellix_components::tree::BRANCH_LABEL;
 pub(crate) use cellix_components::tree::{HEADER_ROWS, header_layout};
-
-/// What an empty folder offers under its name: what to press next, each a row that does it.
-const EMPTY_ACTIONS: [&str; 2] = ["New Document", "Start an Agent"];
 
 /// The file tree sidebar.
 #[derive(Default)]
@@ -141,66 +138,11 @@ impl Explorer {
         (row < self.entries.len()).then_some(row)
     }
 
-    /// A folder with nothing in it says so, and offers what to press next.
-    fn draw_empty(
-        &self,
-        grid: &mut Grid,
-        area: Rect,
-        hover: Option<(u16, u16)>,
-        theme: &Theme,
-        new_keys: Option<&str>,
-    ) {
-        let quiet = Style {
-            fg: theme.status.fg,
-            ..theme.sidebar
-        };
-        let link = Style {
-            fg: theme.accent,
-            ..theme.sidebar
-        };
-        let x = area.x + 2;
-        let first = area.y + HEADER_ROWS;
-        grid.label_at(
-            x as f32,
-            x,
-            first,
-            "This folder is empty.",
-            quiet,
-            area.right(),
-            95,
-        );
-        for (i, name) in EMPTY_ACTIONS.iter().enumerate() {
-            let y = first + 2 + i as u16;
-            if y >= area.bottom() {
-                break;
-            }
-            if hover.is_some_and(|h| h.1 == y && area.contains(h.0, h.1)) {
-                let line = Rect::new(area.x, y, area.w, 1);
-                grid.panel(
-                    Bounds::inset(line, 0.4, 0.055),
-                    18,
-                    Some(theme.row_hover),
-                    None,
-                );
-            }
-            grid.label_at(x as f32, x, y, name, link, area.right(), 95);
-            if i == 0
-                && let Some(keys) = new_keys
-                && name.len() + keys.len() + 5 <= usize::from(area.w)
-            {
-                grid.label_right(area.right().saturating_sub(1), y, keys, quiet, 90);
-            }
-        }
-    }
-
-    /// Which of `EMPTY_ACTIONS` is on row `y`, in a folder with nothing in it.
-    pub fn empty_action_at(&self, area: Rect, y: u16) -> Option<usize> {
-        if !self.entries.is_empty() {
-            return None;
-        }
-        let first = area.y + HEADER_ROWS + 2;
-        let at = usize::from(y.checked_sub(first)?);
-        (at < EMPTY_ACTIONS.len() && y < area.bottom()).then_some(at)
+    /// What the row at `y` offers, in a folder with nothing in it.
+    pub fn empty_action_at(&self, area: Rect, y: u16) -> Option<cellix_input::Command> {
+        let mut rows = tree::empty_rows(area).filter(|_| self.entries.is_empty());
+        rows.find(|(row, _)| row.y == y)
+            .map(|(_, (_, command))| command)
     }
 
     pub fn scroll_by(&mut self, delta: isize) {
@@ -220,7 +162,7 @@ impl Explorer {
         let look = Look { theme, measure };
         tree::draw_header(look, area, (root_name, branch), (hover, desktop), grid);
         if self.entries.is_empty() {
-            self.draw_empty(grid, area, hover, theme, new_keys);
+            tree::draw_empty(look, area, new_keys, hover, grid);
         }
         let many = !self.chosen.is_empty();
         let shown = usize::from(area.h.saturating_sub(HEADER_ROWS));

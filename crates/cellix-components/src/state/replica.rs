@@ -708,6 +708,7 @@ pub struct Applied {
     pub todo_dialog: Option<Box<cellix_wire::review::todos::Dialog>>,
     pub todo_removal: Option<(u64, cellix_wire::review::todos::Removal)>,
     pub quick_list: Option<cellix_wire::state::QuickList>,
+    pub folder_list: Option<cellix_wire::folders::List>,
     pub quick_picked: Option<QuickPick>,
     pub words: Option<cellix_wire::state::Words>,
     pub reviewers: Option<cellix_wire::state::Reviewers>,
@@ -1387,6 +1388,7 @@ impl Replica {
                     applied.todo_removal = Some((serial, result))
                 }
                 Change::QuickList(list) => applied.quick_list = Some(list),
+                Change::Folders(list) => applied.folder_list = Some(list),
                 Change::QuickPicked { serial, id, place } => {
                     applied.quick_picked = Some((serial, id, place))
                 }

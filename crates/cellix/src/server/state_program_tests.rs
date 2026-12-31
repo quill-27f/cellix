@@ -867,17 +867,18 @@ fn opening_an_agent_at_64_columns(rows: u16) {
         settle_until(&mut core, &mut [&mut a, &mut b], |c| {
             text_of(&c[0].grid).contains("NEW_AGENT_SCREEN")
         });
-        // The file's facts stay at the foot while a program has the keyboard, as on frames.
-        assert!(
-            text_of(&a.grid).contains("Ln 1, Col 1"),
-            "{}",
-            a.grid.text()
-        );
         a.typed("to-new-agent");
         a.key(Key::Enter, false);
         settle_until(&mut core, &mut [&mut a, &mut b], |c| {
             text_of(&c[0].grid).contains("to-new-agent")
         });
+        // The file's facts stay at the foot while a program has the keyboard, as on frames,
+        // once the first start's word on the way back has gone.
+        assert!(
+            text_of(&a.grid).contains("Ln 1, Col 1"),
+            "{}",
+            a.grid.text()
+        );
         assert_eq!(buffer_text(&core, "notes.txt"), notes);
         assert_eq!(b.state.window.side.active, first);
         assert!(text_of(&b.grid).contains("FIRST_AGENT_SCREEN"));

@@ -13788,12 +13788,9 @@ impl App {
             Some(item @ (Item::Folder(..) | Item::NewFolder(..))) => {
                 match crate::folders::Chosen::open(item) {
                     Ok(chosen) => {
-                        self.workspace_request = Some(if chosen.survey {
-                            WorkspaceRequest::SetupHarness(chosen.path)
-                        } else {
-                            WorkspaceRequest::Open(chosen.path)
-                        });
-                        if let Some(note) = chosen.note {
+                        let (request, note) = chosen.request();
+                        self.workspace_request = Some(request);
+                        if let Some(note) = note {
                             self.say(note);
                         }
                     }
@@ -18702,6 +18699,10 @@ impl App {
     /// Opens the folder finder: suggestions first, and the folders inside a path as it's
     /// typed, with Tab to go into one and Enter to open it as a workspace.
     fn find_folder(&mut self) {
+        self.view.overlay = Overlay::Palette(self.folder_palette());
+    }
+
+    pub(crate) fn folder_palette(&self) -> Palette {
         let root = self.workspace.root().to_path_buf();
         // Tests leave out what's really running on the machine they run on.
         let running = if cfg!(test) {
@@ -18723,7 +18724,7 @@ impl App {
                 .collect()
         };
         let picker = crate::folders::Picker::new(root, self.home.clone(), running);
-        self.view.overlay = Overlay::Palette(picker.palette());
+        picker.palette()
     }
 
     fn program_zoom(&self) -> u16 {
@@ -30688,11 +30689,8 @@ impl App {
         let Some(area) = self.sidebar_area() else {
             return;
         };
-        if let Some(action) = self.explorer.empty_action_at(area, y) {
-            self.run_here(match action {
-                0 => Command::NewDocument,
-                _ => Command::ShowAgents,
-            });
+        if let Some(command) = self.explorer.empty_action_at(area, y) {
+            self.run_here(command);
             return;
         }
         let Some(index) = self.explorer.entry_at(area, y) else {

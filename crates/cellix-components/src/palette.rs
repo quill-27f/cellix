@@ -11,6 +11,7 @@ use cellix_render::{Bounds, Font, Grid, Icon, Measure, Rect, Rgb, Style};
 use crate::field::TextBox;
 use crate::measures::field_lift;
 use crate::theme::Theme;
+use cellix_wire::folders::{Row as FolderRow, THIS_FOLDER};
 
 pub const WIDTH: u16 = 64;
 /// Text in the search field, as a percentage of the interface font.
@@ -764,6 +765,72 @@ pub fn runs(
         i = run_end;
     }
     (at_px, at_cell)
+}
+
+/// The folder finder's empty field, and what the field's end says once something is typed:
+/// the hint has Tab going into a folder, and it's gone with the first letter, which is when
+/// someone sees the folder they meant and wants to carry on into it.
+pub const FOLDERS_HINT: &str = "Folder or path to open or create · Tab goes into it";
+pub const GOES_IN: &str = "Tab goes into it · Enter opens it";
+
+/// What a new folder may start with, and what each is for.
+pub const START_GIT: (&str, &str) = ("Start a git repository", "to track changes");
+pub const START_HARNESS: (&str, &str) = ("Set up a project harness", "agents and a reviewer");
+
+/// What the keys do with this row of the folder finder.
+pub fn folder_status(row: &FolderRow) -> Option<&'static str> {
+    match row {
+        FolderRow::Folder { note, .. } if note == THIS_FOLDER => Some("Enter opens it"),
+        FolderRow::Folder { .. } => Some(GOES_IN),
+        FolderRow::New { harness: true, .. } => Some("Enter creates it and asks"),
+        FolderRow::New { .. } => Some("Enter creates and opens it"),
+        FolderRow::Git(_) | FolderRow::Harness(_) => Some("Enter ticks or unticks it"),
+        _ => None,
+    }
+}
+
+/// What a row of the folder finder shows.
+pub fn folder_parts(row: &FolderRow, typed: &str, theme: &Theme) -> Parts {
+    let mut parts = Parts::default();
+    let choice = |parts: &mut Parts, (icon, letter), on: &bool, (name, does): (&str, &str)| {
+        parts.icon = Some((icon, letter, theme.accent));
+        parts.words = format!("{} {name}", if *on { "☑" } else { "☐" });
+        parts.tick = true;
+        parts.aside = does.to_string();
+    };
+    match row {
+        FolderRow::Folder {
+            written,
+            name,
+            note,
+        } => {
+            parts.words = written.clone();
+            parts.icon = Some((Icon::FolderFilled, "▸", crate::icons::folder_color(name)));
+            parts.path = true;
+            parts.hits = picked_out(typed, written, true);
+            parts.far = (!note.is_empty()).then(|| note.clone());
+        }
+        FolderRow::New { written, harness } => {
+            parts.icon = Some((Icon::Folder, "+", theme.accent));
+            parts.words = match harness {
+                true => format!("Create folder {written} and set up its harness"),
+                false => format!("Create folder {written} and open it"),
+            };
+        }
+        FolderRow::Cant { written, why } => {
+            parts.icon = Some((Icon::CircleX, "!", theme.error));
+            parts.words = format!("Can't create {written}: {why}");
+            parts.tone = Some(theme.error);
+        }
+        FolderRow::Git(on) => {
+            choice(&mut parts, (Icon::Git, "⎇"), on, START_GIT);
+        }
+        FolderRow::Harness(on) => {
+            choice(&mut parts, (Icon::Folder, "▸"), on, START_HARNESS);
+        }
+        FolderRow::Gap | FolderRow::Note(_) => {}
+    }
+    parts
 }
 
 /// A path that fits `room` cells: whole, or cut at its left.

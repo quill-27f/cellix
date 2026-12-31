@@ -10,11 +10,6 @@ use super::{Hit, Layout, Out, Replica, Window};
 use crate::look::Look;
 use crate::start_page::{Do, StartPage};
 
-/// What this window has no way to yet: the folders of the machine it's on (#515).
-fn elsewhere(command: Command) -> bool {
-    command == Command::OpenWorkspace
-}
-
 /// What it sends by a press of its own, from the page or from the palette.
 pub(super) fn command(command: Command) -> bool {
     matches!(
@@ -44,8 +39,14 @@ impl Window {
         let start = StartPage {
             page,
             main: Rect::new(left, 0, layout.tabs.w, bottom),
+            beside: self.side.active.is_some(),
             compact: self.compact(),
-            elsewhere,
+            // Desktop has the workspaces in a list of its own.
+            elsewhere: if self.foot.framed {
+                |_| false
+            } else {
+                crate::start_page::in_switcher
+            },
         };
         let hint = |command, keys: &str| self.bindings.hint(command, keys, false);
         start.draw(look, self.hover, hint, grid);
@@ -100,6 +101,27 @@ impl Window {
             _ => Press::ImportVsCode,
         };
         Some(self.act_on(replica, SHELL, Action::StartPage(press)))
+    }
+
+    /// What the foot says with nothing open. Desktop has a way to quit of its own.
+    pub(super) fn start_hints(&self) -> String {
+        let count = match (self.compact(), self.foot.framed) {
+            (true, _) => 1,
+            (_, false) => 2,
+            _ => 3,
+        };
+        let hints = [
+            (Command::QuickOpen, "Ctrl+P", "open"),
+            (Command::OpenDiff, "Ctrl+G", "review"),
+            (Command::Quit, "Ctrl+Q", "quit"),
+        ];
+        (hints.into_iter().take(count))
+            .filter_map(|(command, key, verb)| {
+                let key = self.bindings.hint(command, key, false)?;
+                Some(format!("{key} {verb}"))
+            })
+            .collect::<Vec<_>>()
+            .join("  ")
     }
 
     /// The name New Document was given.

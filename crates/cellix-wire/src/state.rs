@@ -1044,6 +1044,8 @@ pub enum Change {
         lines: Vec<EditedLines>,
     },
     QuickList(QuickList),
+    /// What the folder finder lists, for the window that searched (1.107).
+    Folders(crate::folders::List),
     QuickPicked {
         serial: u64,
         id: ObjectId,
@@ -1339,6 +1341,7 @@ pub enum Action {
         index: u32,
     },
     Quick(Quick),
+    Folders(crate::folders::Press),
     ReviewWith(ReviewWith),
     Worktree(WorktreePress),
     /// As Edit, for a typed character. Only a preceding character from

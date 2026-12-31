@@ -1061,6 +1061,17 @@ fn golden_program() -> Vec<Either> {
         })),
         Either::Client(ClientMsg::Act(Act {
             epoch: 9,
+            serial: 26,
+            target: cellix_wire::state::SHELL,
+            revision: 0,
+            action: Action::Folders(cellix_wire::folders::Press::Search {
+                fresh: true,
+                text: "~/dev/".into(),
+                starts: Default::default(),
+            }),
+        })),
+        Either::Client(ClientMsg::Act(Act {
+            epoch: 9,
             serial: 25,
             target: cellix_wire::state::SHELL,
             revision: 0,
@@ -1110,7 +1121,6 @@ fn golden_program() -> Vec<Either> {
                 })),
                 start: Some(Box::new(cellix_wire::start_page::Page {
                     running: None,
-                    beside: true,
                     vscode: true,
                     agents: vec![("Claude Code".into(), "claude".into())],
                     commented: true,
@@ -3725,6 +3735,22 @@ fn golden_quick() -> Vec<Either> {
         }))
     };
     vec![
+        say(
+            21,
+            8,
+            Change::Folders(cellix_wire::folders::List {
+                search: 7,
+                rows: vec![
+                    cellix_wire::folders::Row::Folder {
+                        written: "~/dev/queue".into(),
+                        name: "queue".into(),
+                        note: "running".into(),
+                    },
+                    cellix_wire::folders::Row::Git(true),
+                ],
+                selected: 0,
+            }),
+        ),
         act(
             9,
             Quick::Search {

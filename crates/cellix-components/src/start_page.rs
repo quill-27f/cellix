@@ -53,6 +53,8 @@ pub type Action = (&'static str, Option<&'static str>, Command);
 pub struct StartPage<'a> {
     pub page: &'a Page,
     pub main: Rect,
+    /// A terminal or an agent stands in this window's side pane.
+    pub beside: bool,
     /// The files are behind the button at the top left, not beside.
     pub compact: bool,
     /// Whether the client has its own way to a command, so no row repeats it.
@@ -75,7 +77,7 @@ impl StartPage<'_> {
         };
         match &self.page.running {
             Some(agent) => format!("{agent} is running. {files} to work on it together."),
-            None if self.page.beside => format!("{files} to open it beside the terminal."),
+            None if self.beside => format!("{files} to open it beside the terminal."),
             None => "Open a file, or start an agent to work beside it.".to_string(),
         }
     }

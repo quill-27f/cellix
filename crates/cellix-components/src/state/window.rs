@@ -294,6 +294,8 @@ pub struct Window {
     going: Option<(ObjectId, Option<u32>)>,
     /// What's `going` was opened by an agent: the keyboard stays where it is (1.107).
     brought: bool,
+    /// It has said how to get back from the side pane to the file.
+    explained: bool,
     /// Ctrl or Cmd was held at the last move, so a press opens what the output names there.
     pub opens_links: bool,
     /// The workspace's question, over everything while it's asked.
@@ -465,6 +467,7 @@ impl Window {
             views_above: false,
             opening: None,
             launching: None,
+            explained: false,
             going: None,
             brought: false,
             opens_links: false,
@@ -1034,6 +1037,7 @@ impl Window {
         self.take_todo_dialog(applied);
         self.take_picker_list(replica, applied);
         self.take_quick(replica, applied);
+        self.take_folders(replica, applied);
         self.go(replica);
         self.found(replica, applied);
         self.suggested(replica, applied);
@@ -1248,6 +1252,7 @@ impl Window {
         out.extend(self.follow_find(replica));
         out.extend(self.watch_words(replica));
         out.extend(self.watch_quick(replica));
+        out.extend(self.watch_folders(replica));
         out
     }
 
@@ -1297,6 +1302,7 @@ impl Window {
             self.said = Some(words);
         }
         self.remote.refused(reply.serial);
+        self.folders_reply(reply.serial);
         if !matches!(reply.outcome, cellix_wire::state::Outcome::Done) {
             self.quick_refused(reply.serial);
             if self.asking_reviewers == Some(reply.serial) {
@@ -1520,7 +1526,10 @@ impl Window {
                 self.project.panel.draw(grid, area, hover, measure, &theme);
                 self.project.panel.focus = focus;
             } else {
-                (self.tree).draw(look, replica, area, hover, grid, &mut self.hits);
+                let new_keys =
+                    (self.bindings).hint(cellix_input::Command::NewDocument, "Ctrl+N", false);
+                let about = (hover, new_keys.as_deref());
+                (self.tree).draw(look, replica, area, about, grid, &mut self.hits);
             }
             if area.y > 1 {
                 crate::tree::raise_heading(grid, painted, area);
@@ -1858,6 +1867,10 @@ impl Window {
         let attention = said.is_empty() && self.foot.waiting > 0 && !inspecting;
         if attention {
             said = format!("An agent needs you ({})", self.foot.waiting);
+        }
+        // Hints only help a window with nothing in it yet.
+        if said.is_empty() && !inspecting && !page && replica.shell.start.is_some() {
+            said = self.start_hints();
         }
         // As the frame route's foot: the branch and the count of problems at its start, and
         // Workspaces, Compass, the bell, Settings and Quit at its end, by the same pixels.
@@ -4049,9 +4062,12 @@ impl Window {
             // The output of a build is watched while the editor keeps the keys.
             self.side.focused = !program.task || self.side_covers();
             self.side.active = Some(id);
-            if program.acp
-                && self.file().is_some()
+            // The first time something starts, how the two sides work together, its key first:
+            // where there's little room, what's cut is the name and not the key.
+            if !program.task
+                && !program.browser
                 && self.said.is_none()
+                && !std::mem::replace(&mut self.explained, true)
                 && let Some(key) =
                     self.bindings
                         .hint(cellix_input::Command::FocusAgent, "Ctrl+`", false)

@@ -21,8 +21,6 @@ pub struct Recent {
 pub struct Page {
     /// The first agent that runs here, by name.
     pub running: Option<String>,
-    /// A terminal or an agent stands in the side pane.
-    pub beside: bool,
     /// VS Code's settings are there, and haven't been brought across.
     pub vscode: bool,
     /// The agents found on the machine: each one's name, and the program whose mark it wears.

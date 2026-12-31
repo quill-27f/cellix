@@ -194,6 +194,7 @@ pub(super) struct Link {
     source: Option<Box<crate::app::source_state::Subscription>>,
     outline: Option<Box<crate::app::outline::Subscription>>,
     quick: Option<crate::app::quick::Picker>,
+    folders: crate::folders::Finder,
     definitions: bool,
     add_comments: bool,
     agent_form: bool,
@@ -821,6 +822,7 @@ impl Link {
             source: None,
             outline: None,
             quick: None,
+            folders: Default::default(),
             definitions: false,
             add_comments: false,
             agent_form: false,
@@ -1295,6 +1297,7 @@ impl Link {
         if let Some(recent) = &mut self.recent {
             *recent = Default::default();
         }
+        self.folders = Default::default();
         self.reviewers = None;
         self.starters = None;
         self.offered = None;
@@ -2007,6 +2010,25 @@ impl Link {
                     .ok_or_else(|| "Open the menu again".to_string())
                     .and_then(|(_, items)| app.pick_state_menu(&items, &path))
                     .map_err(|why| (Outcome::Rejected, why))
+            }
+            Action::Folders(press)
+                if self.agents
+                    && id == SHELL
+                    && self.opened_workspace.is_none()
+                    && app.state_question().is_none() =>
+            {
+                let done = (self.folders).press(act.serial, press, || app.folder_palette());
+                done.map(|done| match done {
+                    Ok(list) => self.programs.pending.push(Change::Folders(list)),
+                    Err(chosen) => {
+                        let (request, note) = chosen.request();
+                        self.opened_workspace = Some(crate::app::App::workspace_ask(request));
+                        if let Some(note) = note {
+                            self.tell(note);
+                        }
+                    }
+                })
+                .map_err(|why| (Outcome::Rejected, why))
             }
             Action::StartPage(press)
                 if self.agents
@@ -2931,6 +2953,7 @@ impl Link {
             | Action::PickMenu { .. }
             | Action::Consent { .. }
             | Action::StartPage(_)
+            | Action::Folders(_)
             | Action::Port { .. }
             | Action::Plan { .. }
             | Action::Setup(_)

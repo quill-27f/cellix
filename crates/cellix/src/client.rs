@@ -998,7 +998,13 @@ impl Space {
     pub fn overlay_is_open(&self) -> bool {
         match self {
             Self::Local(app) => app.overlay_is_open(),
-            Self::Remote(remote) => remote.notice.is_some() || remote.facts.overlay_open,
+            Self::Remote(remote) => {
+                let state = remote.state.borrow();
+                let over = (state.as_ref()).map_or(remote.facts.overlay_open, |state| {
+                    state.window.overlay_is_open(&state.replica)
+                });
+                remote.notice.is_some() || over
+            }
         }
     }
 
@@ -2236,7 +2242,7 @@ impl Remote {
             self.quit |= command == Command::Quit;
             return;
         }
-        if command == Command::ShowMachine
+        if matches!(command, Command::ShowMachine | Command::OpenWorkspace)
             && let Some(state) = self.state.get_mut().as_mut().filter(|s| s.started())
             && let Some(out) =
                 state
@@ -4499,6 +4505,16 @@ mod tests {
         let full = space.status_full_room();
         assert!(full > 80, "the details need their own row at 80 columns");
         assert_eq!(full, frame.status_full_room());
+    }
+
+    /// So the bar's tip goes once its button has opened the folder finder.
+    #[test]
+    fn a_state_window_says_when_its_palette_is_open() {
+        let (_dir, _core, mut space) = state_window("one\ntwo\n");
+        until_drawn(&mut space, "two");
+        assert!(!space.overlay_is_open());
+        space.handle(Event::Key(KeyEvent::ctrl('p')));
+        assert!(space.overlay_is_open());
     }
 
     #[test]
