@@ -126,7 +126,9 @@ mod side;
 pub(crate) mod source_state;
 pub(crate) mod start;
 mod state;
+mod state_ask;
 pub(crate) use state::{Behalf, Over};
+pub(crate) use state_ask::StateAsk;
 pub(crate) mod state_surfaces;
 mod status_end;
 mod stopping;
@@ -396,22 +398,8 @@ const COMMAND_PADDING: f32 = 12.0;
 /// line it read as part of the views.
 const SIDEBAR_AIR: u16 = 1;
 pub(crate) const SIDEBAR_RAISE: f32 = cellix_components::tree::HEADING_RAISE;
-const CARD_TOP: f32 = 0.4;
-const CARD_BOTTOM: f32 = 0.1;
-/// The same on a row with room. A title's capitals stand 15 px into their row and a button
-/// 5 px short of its row's end, so the panel takes less of its first row than of its last
-/// and the two have the same air to its edge, about 22 px in a row of 50.
-const CARD_EDGE: (f32, f32) = (0.86, 0.67);
-/// As a percentage of a row, about 9 pixels.
-const CARD_RADIUS: u8 = 26;
-/// How far into its first column a card over the side pane starts, where there are pictures.
-/// The pane's sheet starts half way into the pane's first column, so a card a column in from
-/// the pane stood 6 px from the sheet's edge at its left and 15 at its right; half a column
-/// further in, it's a column from the edge on both sides. That column's left half is the
-/// pane's sheet, whatever stood there.
-pub(super) const PANE_CARD_LEAD: f32 = 0.5;
-/// Pixels a card's line and the blended pixel inside it take at its top and its foot.
-const CARD_LINE_INK: f32 = 2.0;
+pub(super) use cellix_components::ask::PANE_CARD_LEAD;
+use cellix_components::ask::{CARD_LINE_INK, CARD_RADIUS};
 /// Columns at the end of the pane's title that close it.
 const PANE_CLOSE_REACH: u16 = 3;
 /// A tooltip's height in rows, and the size of its text.
@@ -2828,6 +2816,7 @@ pub struct App {
     side_path: Option<std::ffi::OsString>,
     /// Each document's side conversation, kept with Cellix's own state for the project.
     side_kept: crate::ask::Conversations,
+    side_runs: state_ask::Runs,
     /// How long an answer may take.
     side_limit: std::time::Duration,
     /// Remote docs: those read, and the agent's reads and posts under way.
@@ -3099,6 +3088,7 @@ impl App {
             side: None,
             side_path: None,
             side_kept,
+            side_runs: Default::default(),
             side_limit: crate::ask::TIME_LIMIT,
             remote: remote::Remotes::default(),
             checks: checks::Checks::default(),
@@ -17703,40 +17693,11 @@ impl App {
     /// had theirs from the words' left edge with the answer first, the asking card the other
     /// way round (0.11.0's polish review).
     fn card_buttons_right(&self, area: Rect, labels: &[&str]) -> Vec<(String, u16)> {
-        let placed = self.card_buttons(0, labels);
-        let end = placed
-            .last()
-            .map_or(0, |(cells, x)| x + cells.chars().count() as u16);
-        let start = area.right().saturating_sub(2 + end).max(area.x + 2);
-        placed
-            .into_iter()
-            .map(|(cells, x)| (cells, x + start))
-            .collect()
+        self.ask_surface().card_buttons_right(area, labels)
     }
 
     fn linger_button_row(&self) -> u16 {
         self.linger_area().bottom().saturating_sub(2)
-    }
-
-    /// A card's buttons as (cells, x), from `x` along, each padded alike, which only a
-    /// measured width gives proportional text. Showing what'll be sent stands clear of the
-    /// quick questions by a wider gap, as the wrapping that fits them on a row counts.
-    fn card_buttons(&self, mut x: u16, labels: &[&str]) -> Vec<(String, u16)> {
-        labels
-            .iter()
-            .enumerate()
-            .map(|(i, label)| {
-                let cells = measures::button_cells(label, &*self.view.measure);
-                let at = x;
-                let gap = match labels.get(i + 1) {
-                    None => 0,
-                    Some(next) if *next == side::PREVIEW => BUTTON_GAP * 3,
-                    Some(_) => BUTTON_GAP,
-                };
-                x += cells.chars().count() as u16 + gap;
-                (cells, at)
-            })
-            .collect()
     }
 
     /// A card's panel, raised and rounded. It starts and ends inside its first and last rows,
@@ -17755,11 +17716,7 @@ impl App {
     /// is then 16 px from the pane's lines, and over the file its words stood 32 px in where
     /// over the pane they stood 24 (the release review of next). Nothing on cells.
     fn card_lead(&self, _area: Rect) -> f32 {
-        if self.view.measure.in_cells() {
-            0.0
-        } else {
-            PANE_CARD_LEAD
-        }
+        self.ask_surface().card_lead(_area)
     }
 
     /// How far right of their cells a card's buttons are painted, in columns, so the last ends
@@ -17768,8 +17725,7 @@ impl App {
     /// review of next), and from `CARD_INSET` alone they kept 22 px of ground where the words
     /// kept 24. Nothing on cells, where the words and the buttons are both two columns in.
     fn card_button_nudge(&self) -> f32 {
-        measures::columns(Self::card_room(), &*self.view.measure)
-            .map_or(0.0, |inset| (2.0 - inset).max(0.0))
+        self.ask_surface().card_button_nudge()
     }
 
     /// The pixels from a card's edge to what stands inside it, on every side: `CARD_INSET` of
@@ -17852,75 +17808,8 @@ impl App {
         area: Rect,
         (lead, last, drop): (f32, measures::DialogLast, f32),
     ) {
-        let theme = &self.view.theme;
-        let plain = self.view.measure.in_cells();
-        let lead = if plain { 0.0 } else { lead };
-        let base = Style {
-            fg: theme.text.fg,
-            bg: theme.popup,
-            ..theme.bar
-        };
-        let under = grid.painted_so_far();
-        let right = area.right().min(grid.width());
-        for y in area.y..area.bottom().min(grid.height()) {
-            let edge = y == area.y || y + 1 == area.bottom();
-            if plain || !edge {
-                grid.fill(Rect::new(area.x, y, area.w, 1), base);
-                if lead > 0.0 {
-                    // The sheet it's on, the pane's or the file's, whatever stood in that
-                    // column: a terminal's cursor there showed half of itself beside the card.
-                    let over_pane = self.dock_area() == Some(self.card_sheet(area));
-                    let sheet = if over_pane {
-                        theme.sidebar.bg
-                    } else {
-                        theme.text.bg
-                    };
-                    grid.fill(Rect::new(area.x, y, 1, 1), Style { bg: sheet, ..base });
-                    let left = Bounds::cells(f32::from(area.x), f32::from(y), lead, 1.0);
-                    grid.panel(left, 0, Some(sheet), None);
-                }
-                continue;
-            }
-            // Behind its rounded ends, the colour of whatever each cell stands on: a card in
-            // the corner can lie over the file, the side pane and the line between them. It's
-            // painted too, a stretch of one colour at a time, over any words painted there:
-            // a page's or a pane's would otherwise show their tops over the card.
-            let mut x = area.x;
-            while x < right {
-                let under = grid.cell(x, y).style.bg;
-                let mut end = x + 1;
-                while end < right && grid.cell(end, y).style.bg == under {
-                    end += 1;
-                }
-                grid.fill(Rect::new(x, y, end - x, 1), Style { bg: under, ..base });
-                let ground = Bounds::cells(f32::from(x), f32::from(y), f32::from(end - x), 1.0);
-                grid.panel(ground, 0, Some(under), None);
-                x = end;
-            }
-        }
-        // That ground lies over the sheets' edges, and the frame's column between them, on
-        // the two rows the card covers only part of. They're drawn again there, under it:
-        // a card across both sheets left a notch in them over and under itself.
-        if !plain {
-            for y in [area.y, area.bottom().saturating_sub(1)] {
-                let from = grid.painted_so_far();
-                self.draw_sheets(grid);
-                self.draw_sheet_edges(grid);
-                grid.keep_to_rows(from, y, y + 1);
-            }
-            // Its panel covers only part of those two rows and of its first column, and a
-            // picture under it shows whole past its line: an equation under the Ask card's
-            // foot lost 29 px of its first line (the release review of 0.12.0, q4).
-            grid.pictures_again_in(under, area);
-        }
-        let (top, foot) = self.card_ends(last, lead);
-        let bounds = Bounds::cells(
-            f32::from(area.x) + lead,
-            f32::from(area.y) + top + drop,
-            f32::from(area.w) - lead,
-            f32::from(area.h) - top - foot,
-        );
-        grid.popup(bounds, CARD_RADIUS, theme.popup, theme.popup_border);
+        self.ask_surface()
+            .draw_card_led(grid, area, (lead, last, drop));
     }
 
     /// How far into its first row a card's panel starts and how far short of its last row's
@@ -17930,36 +17819,14 @@ impl App {
     /// Moved to the nearest whole pixel where the cell's size is known, so the lines along its
     /// top and bottom are as sharp as its sides'.
     fn card_ends(&self, last: measures::DialogLast, lead: f32) -> (f32, f32) {
-        let parts = measures::card_parts(last, self.card_side(lead), self.view.measure.as_ref());
-        let (top, bottom) = match parts {
-            Some((_, top, bottom)) => (top, bottom),
-            None if measures::roomy(self.view.measure.as_ref()) => CARD_EDGE,
-            None => (CARD_TOP, CARD_BOTTOM),
-        };
-        match self.view.measure.cell_pixels() {
-            Some((_, tall)) if tall > 0 => {
-                let tall = tall as f32;
-                ((top * tall).round() / tall, (bottom * tall).round() / tall)
-            }
-            _ => (top, bottom),
-        }
-    }
-
-    /// The pixels a card keeps over its title's capitals and under its buttons, as measured
-    /// in from its line: `CARD_INSET`, and the line and the blended pixel inside it, which take
-    /// 2 px of what the panel's edge is placed by. From the words' 25.5 px at its side, the
-    /// stopped and logout cards measured 22 and 23, and from two columns the install card over
-    /// the file 29 (the release review of next).
-    fn card_side(&self, _lead: f32) -> f32 {
-        Self::card_room()
+        self.ask_surface().card_ends(last, lead)
     }
 
     /// How far a card's words are raised in their rows, so `last` stands `DIALOG_GAP` over its
     /// buttons where a row has room (`measures::card_parts`); nothing on the terminal's line,
     /// where an empty row parts them. The words and a command's box move together with it.
     fn card_lift(&self, last: measures::DialogLast, lead: f32) -> f32 {
-        let parts = measures::card_parts(last, self.card_side(lead), self.view.measure.as_ref());
-        parts.map_or(0.0, |(lift, ..)| lift)
+        self.ask_surface().card_lift(last, lead)
     }
 
     /// The rows a card leaves empty between its words and its buttons: one on the terminal's
@@ -17991,47 +17858,13 @@ impl App {
         (labels, filled): (&[&str], Option<usize>),
         waiting: &[usize],
     ) {
-        let theme = &self.view.theme;
-        let base = Style {
-            fg: theme.text.fg,
-            bg: theme.popup,
-            ..theme.bar
-        };
-        // Painted right of their cells, so the last ends as far from the card's right edge as
-        // its words start from its left.
-        let nudge = self.card_button_nudge();
-        let from = grid.painted_so_far();
-        for (i, (cells, x)) in placed.iter().enumerate() {
-            // The answer, filled wherever it stands in its row: a card's purpose isn't always
-            // its rightmost button.
-            let wait = waiting.contains(&i);
-            let first = filled == Some(i) && !wait;
-            let width = cells.chars().count() as u16;
-            let (px, py) = self.view.pointer;
-            let at = (px - nudge, py - drop);
-            let hovered = !wait && self.view.hover.is_some() && on_large_button((*x, y), width, at);
-            // A quiet button stands a step further off what's behind it when pointed at, as
-            // every one that isn't the main one does.
-            let quiet = theme.quiet_button(theme.popup);
-            let fill = match (first, hovered) {
-                (true, _) => theme.button,
-                (false, true) => theme.quiet_button(quiet),
-                (false, false) => quiet,
-            };
-            let style = Style {
-                fg: if first {
-                    theme.button_text
-                } else if wait {
-                    theme.popup_dim
-                } else {
-                    theme.text.fg
-                },
-                bg: fill,
-                ..base
-            };
-            grid.large_button(*x, y, cells, labels[i], fill, style);
-        }
-        grid.nudge_since(from, nudge);
+        self.ask_surface().draw_card_buttons_waiting(
+            grid,
+            (y, drop),
+            placed,
+            (labels, filled),
+            waiting,
+        );
     }
 
     fn draw_linger(&self, grid: &mut Grid) {
@@ -38299,7 +38132,7 @@ mod agent_tab_tests;
 #[cfg(test)]
 mod agents_list_tests;
 #[cfg(test)]
-mod ask_tests;
+pub(crate) mod ask_tests;
 #[cfg(test)]
 mod attend_tests;
 #[cfg(test)]

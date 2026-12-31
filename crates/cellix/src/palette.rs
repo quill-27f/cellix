@@ -9,8 +9,7 @@ use crate::theme::Theme;
 
 use cellix_components::palette::{self as shared, ROWS, Row, Shown, command_parts};
 pub use cellix_components::palette::{
-    BOX_SELECTION_INSET, Parts, box_selection, fuzzy_score, path_cut, path_cut_at, picked_out,
-    raised,
+    Parts, fuzzy_score, path_cut, path_cut_at, picked_out, raised,
 };
 
 pub enum Press {

@@ -840,6 +840,11 @@ impl Core {
         let mut delivering = false;
         for client in &mut self.clients {
             if let Some(link) = client.state.as_mut()
+                && link.ask.active()
+            {
+                client.stale |= self.app.with_view(client.view, |app| link.ask.poll(app));
+            }
+            if let Some(link) = client.state.as_mut()
                 && link.comments.delivering()
             {
                 changed |= self
@@ -3700,6 +3705,8 @@ fn named_file(root: &Path, named: &str) -> (PathBuf, Option<usize>) {
     (at(name), line)
 }
 
+#[cfg(test)]
+mod state_ask_tests;
 #[cfg(test)]
 mod state_comments_tests;
 #[cfg(test)]
