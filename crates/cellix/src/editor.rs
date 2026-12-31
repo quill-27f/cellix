@@ -6,6 +6,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
+use cellix_components::margin::{self, Edited};
 use cellix_core::{Buffer, Motion, Selection, Selections};
 use cellix_doc::cells::{Area, CellEdit, Package};
 use cellix_doc::changes::{self, Change, Kind, Syntax};
@@ -884,23 +885,32 @@ impl Editor {
 
     /// The bar beside a changed line, in the margin of `x`.
     fn draw_change(&self, grid: &mut Grid, x: f32, y: u16, change: LineChange, theme: &Theme) {
-        let color = match change {
-            LineChange::Added => theme.git_added,
-            LineChange::Modified => theme.git_modified,
-            LineChange::DeletedAbove => theme.error,
+        let how = match change {
+            LineChange::Added => Edited::Added,
+            LineChange::Modified => Edited::Modified,
+            LineChange::DeletedAbove => Edited::DeletedAbove,
         };
-        let bounds = match change {
-            LineChange::DeletedAbove => Bounds::cells(x, y as f32 - 0.06, 0.55, 0.12),
-            _ => Bounds::cells(x, y as f32, 0.28, 1.0),
-        };
-        grid.panel(bounds, 0, Some(color), None);
-        if self.measure.in_cells() {
-            let style = cellix_render::Style {
-                fg: color,
-                ..theme.gutter
-            };
-            grid.put_str(x as u16, y, "▎", style, x as u16 + 1);
+        margin::draw(grid, &*self.measure, (x, y), how, (theme.gutter, theme));
+    }
+
+    /// How line `line` differs from the last commit, for a state window's margin.
+    pub(crate) fn line_change(&self, line: usize) -> Option<LineChange> {
+        self.line_changes().1.get(&line).copied()
+    }
+
+    /// The brackets of line `line`, each by its byte in the document and how many pairs it's
+    /// inside, or none for one without a partner. Nothing where they aren't coloured.
+    pub(crate) fn line_brackets(&self, line: usize, out: &mut Vec<(usize, Option<usize>)>) {
+        let rope = self.buffer.rope();
+        if !self.bracket_pairs || line >= rope.len_lines() {
+            return;
         }
+        let (from, to) = (rope.line_to_char(line), rope.line_to_char(line + 1));
+        let found = self.pairs_found();
+        out.extend(
+            (brackets::between(&found, from, to).iter())
+                .map(|b| (rope.char_to_byte(b.at), b.partner.map(|_| b.depth))),
+        );
     }
 
     /// The words of a line of code, as (column, length, colour).
@@ -6018,7 +6028,7 @@ impl Editor {
             for index in rows.rows_of(*line) {
                 if index >= self.top && index < self.top + area.h as usize {
                     let y = area.y + (index - self.top) as u16;
-                    let x = area.x as f32 + gutter as f32 - 0.7;
+                    let x = area.x as f32 + gutter as f32 - margin::BEFORE_CODE;
                     self.draw_change(grid, x, y, *change, theme);
                 }
             }

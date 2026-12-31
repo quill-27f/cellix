@@ -630,6 +630,32 @@ impl App {
         (self.state_index(id)).is_some_and(|i| self.editors[i].line_spans(line, out))
     }
 
+    /// Whether no highlighter reads the document: it has no colours to wait for.
+    pub(crate) fn state_plain(&self, id: ObjectId) -> bool {
+        let buffer = self.state_buffer(id);
+        (buffer.and_then(|b| b.path()))
+            .is_none_or(|path| cellix_lang::Registry::language_name(path).is_none())
+    }
+
+    pub(crate) fn state_line_brackets(
+        &self,
+        id: ObjectId,
+        line: usize,
+        out: &mut Vec<(usize, Option<usize>)>,
+    ) {
+        if let Some(i) = self.state_index(id) {
+            self.editors[i].line_brackets(line, out);
+        }
+    }
+
+    pub(crate) fn state_line_change(
+        &self,
+        id: ObjectId,
+        line: usize,
+    ) -> Option<cellix_review::LineChange> {
+        self.editors[self.state_index(id)?].line_change(line)
+    }
+
     pub(super) fn state_index(&self, id: ObjectId) -> Option<usize> {
         self.editors.iter().position(|e| e.object == id)
     }

@@ -123,6 +123,8 @@ pub fn token_colour(theme: &Theme, token: Token) -> Rgb {
         Token::Type => theme.kind,
         Token::Number | Token::Constant => theme.number,
         Token::Attribute | Token::Heading => theme.accent,
+        Token::Bracket(depth) => theme.brackets()[usize::from(depth) % 3],
+        Token::Stray => theme.error,
         Token::Unknown => theme.text.fg,
     }
 }

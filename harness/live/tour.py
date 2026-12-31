@@ -7295,6 +7295,17 @@ with scene_home.tour_root(binary) as made:
             shoot("108-state-corner-crowded" + ("-light" if light else ""), settled, *many, CODE_FILE,
                   size="88x30", env={**in_shell(cache), "CELLIX_STATE": "on"},
                   **({"background": "eff1f5"} if light else {}))
+    # Beside the code (#134): a line changed and one added, not saved, and the caret at
+    # a bracket whose pair is marked, brackets coloured by how deep they stand. On both routes.
+    margin = [*settled, ["keys", "// "], ["click", *ON("use std")], ["keys", "\x1b[F\r// Oldest first."],
+              ["wait", 0.4], ["click", *ON("pub struct")], ["keys", "\x1b[F"], ["wait", 1.5]]
+    for route in ("state", "frame"):
+        for light in (False, True):
+            for what, size in (("margin", "150x44"), ("margin-narrow", "56x30")):
+                with tempfile.TemporaryDirectory(prefix="cx") as cache:
+                    env = {**in_shell(cache), **({"CELLIX_STATE": "on"} if route == "state" else {})}
+                    shoot(f"108-{route}-{what}" + ("-light" if light else ""), margin, CODE_FILE,
+                          size=size, env=env, **({"background": "eff1f5"} if light else {}))
     # A path longer than its row, on both routes.
     for route in ("state", "frame"):
         with tempfile.TemporaryDirectory(prefix="cx") as scratch:

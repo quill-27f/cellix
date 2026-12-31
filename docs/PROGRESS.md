@@ -11486,3 +11486,15 @@ The state run passed 92 of 112 Compass App tests, including 63 of the 81 that fi
 - Compass scrolled three rows a notch where frames go by the terminal's own setting. It takes that now, in the page and the Runs list; Desktop keeps three. Pictures 241 and 242 match frames line for line.
 - Scene 222's date is fixed at 10 December, so its words match the baseline's.
 - All 68 Compass pictures are taken on both tiers with the state route forced. Its air marks are the "@" icon's descender, as on frames, and ones frames have too: none was accepted, since the state route gets a baseline of its own when it becomes the default.
+
+## 2026-12-31 · Bracket colours, changed lines and the margin, on the state route (#134)
+
+- Brackets take a colour by how deep they stand, and the caret's bracket and its partner are marked. A partner on a line the window doesn't hold isn't marked until its line comes.
+- Lines added, changed or taken away since the last commit are marked beside the code. Both routes draw the mark with `margin.rs`.
+- Line numbers and code stand in the same columns as on frames, wide and narrow (under 60 columns).
+- **A press on a line's number did nothing in a state window**, not even take the focus to its pane. It goes to where the line starts now, as on frames.
+- Wire 1.107 gains the bracket tokens and `Change::Edited`. A window from before gets neither.
+- Tests that read code at a fixed column were changed to ask the pane where its code starts (`code_column`), or to the frame's column: the shared `shown` helper, Find, indentation, panes side by side and suggestions in the components, and the route, suggestion, diagnostics and F8 tests in the server. What each expects of the text is unchanged.
+- Pictures: 108-state-margin and 108-frame-margin, wide and narrow, light and dark, on both tiers.
+- Documents as pages were missing from the list of what's left for 0.42 (#486). Their design is `docs/plans/client-drawing.md` section 10.
+- Next: built-in Vim and word wrap (codex/state-vim), then a README readable as a page. The minimap and the Timeline follow.

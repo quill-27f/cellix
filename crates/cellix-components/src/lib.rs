@@ -23,6 +23,7 @@ pub mod links;
 pub mod look;
 pub mod machine;
 pub mod machine_page;
+pub mod margin;
 pub mod markdown;
 pub mod measures;
 pub mod menu;

@@ -61,14 +61,7 @@ fn a_state_window_pastes_paths_files_and_pictures_into_its_own_document() {
     // Drop a remote file at the start of the row, away from the caret.
     let client = &mut state.state;
     let y = client.window.layout().panes[0].y;
-    let left = (0..client.window.size.0)
-        .find(|&at| {
-            matches!(
-                client.window.hit(at, y),
-                Some(cellix_components::state::Hit::Text { column: 0, .. })
-            )
-        })
-        .unwrap();
+    let left = client.window.panes[0].code_column();
     assert_eq!(state.grid.cursor, Some((left + 1, y)));
     let file = cellix_wire::FileItem {
         name: "kept.txt".into(),
@@ -832,6 +825,145 @@ fn an_edit_sends_only_the_colours_that_changed() {
     assert_eq!(client.colour_lines, before, "plain text has no colours");
 }
 
+/// Brackets are coloured by how deep they are, one in a string not at all and a stray one as
+/// a fault, and the pair the caret touches is marked. A letter typed inside them sends the
+/// colours of its own line alone. A window from before 1.107 is sent none.
+#[test]
+fn a_state_window_colours_brackets_and_marks_the_carets_pair() {
+    use cellix_wire::state::Token;
+    let text = "fn main() {\n    let x = [(1), 2];\n    let y = \"(\";\n}\n)\n";
+    for minor in [cellix_wire::state::MARGIN_SINCE, 106] {
+        let (_dir, mut core) = core_with(&[("main.rs", text)]);
+        let mut client = StateClient::attach_at(&mut core, (80, 14), minor);
+        settle(&mut core, &mut [&mut client]);
+        let id = client.state.window.active().unwrap();
+        let brackets = |client: &StateClient, line| -> Vec<(u32, Token)> {
+            let doc = client.state.replica.doc(id).unwrap();
+            (doc.colours(line).iter())
+                .filter(|r| matches!(r.token, Token::Bracket(_) | Token::Stray))
+                .map(|r| (r.start, r.token))
+                .collect()
+        };
+        if minor < cellix_wire::state::MARGIN_SINCE {
+            assert!((0..5).all(|line| brackets(&client, line).is_empty()));
+            continue;
+        }
+        let deep = Token::Bracket;
+        assert_eq!(
+            brackets(&client, 0),
+            [(7, deep(0)), (8, deep(0)), (10, deep(0))]
+        );
+        assert_eq!(
+            brackets(&client, 1),
+            [(12, deep(1)), (13, deep(2)), (15, deep(2)), (19, deep(1))]
+        );
+        assert_eq!(brackets(&client, 2), [], "in a string");
+        assert_eq!(brackets(&client, 4), [(0, Token::Stray)]);
+        let theme = cellix_components::theme::Theme::named(None);
+        let at = |client: &StateClient, words: &str, along: u16| {
+            let (x, y) = code_cells(&client.grid, words);
+            client.grid.cell(x + along, y).style
+        };
+        assert_eq!(at(&client, "[(1), 2]", 0).fg, theme.brackets()[1]);
+        assert_eq!(at(&client, "[(1), 2]", 1).fg, theme.brackets()[2]);
+        // The caret just before the function's brace, whose partner is three lines down.
+        for _ in 0..10 {
+            client.key(Key::Right, false);
+        }
+        settle(&mut core, &mut [&mut client]);
+        let matched = theme.bracket_match();
+        assert_eq!(at(&client, "fn main() {", 10).bg, matched);
+        let (x, y) = code_cells(&client.grid, "fn main() {");
+        let close = client.grid.cell(x, y + 3);
+        assert_eq!((close.symbol.as_str(), close.style.bg), ("}", matched));
+        assert_ne!(at(&client, "[(1), 2]", 0).bg, matched);
+        // From the other side: the caret just after the closing one.
+        for _ in 0..3 {
+            client.key(Key::Down, false);
+        }
+        client.key(Key::End, false);
+        settle(&mut core, &mut [&mut client]);
+        assert_eq!(at(&client, "fn main() {", 10).bg, matched);
+        let before = client.colour_lines;
+        client.key(Key::Char(' '), false);
+        settle(&mut core, &mut [&mut client]);
+        assert_eq!(client.colour_lines - before, 1, "the line typed in");
+        assert!(client.state.problems.is_empty());
+    }
+}
+
+/// The lines that differ from the last commit are marked beside their numbers, stay beside
+/// them through an edit, and go once they're committed.
+#[test]
+fn a_state_window_marks_the_lines_changed_since_the_last_commit() {
+    use super::state_review_tests::git;
+    use cellix_wire::state::Edited;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dunce::canonicalize(dir.path()).unwrap();
+    let lines = |changed: &str| format!("one\n{changed}\nthree\nfour\nfive\nsix\n");
+    std::fs::write(root.join("notes.txt"), lines("two")).unwrap();
+    git(&root, &["init", "-q"]);
+    git(&root, &["config", "user.email", "t@example.com"]);
+    git(&root, &["config", "user.name", "Tester"]);
+    git(&root, &["add", "."]);
+    git(&root, &["commit", "-q", "-m", "base"]);
+    std::fs::write(root.join("notes.txt"), lines("CHANGED") + "seven\neight\n").unwrap();
+    let mut app = App::new(root.clone(), (100, 30));
+    app.open(&root.join("notes.txt")).unwrap();
+    let mut core = Core::new(app, None);
+    let mut client = StateClient::attach(&mut core, (110, 14));
+    let mut old = StateClient::attach_at(&mut core, (110, 14), 106);
+    let marks = |c: &StateClient| -> Vec<(u32, Edited)> {
+        let id = c.state.window.active().unwrap();
+        let doc = c.state.replica.doc(id).unwrap();
+        (0..12).filter_map(|l| Some((l, doc.edited(l)?))).collect()
+    };
+    settle_until(&mut core, &mut [&mut client, &mut old], |c| {
+        c[0].grid.text().contains("eight")
+            && marks(&*c[0])
+                == [
+                    (1, Edited::Modified),
+                    (6, Edited::Added),
+                    (7, Edited::Added),
+                ]
+    });
+    assert!(marks(&old).is_empty());
+    assert!(!old.grid.text().contains('▎'), "{}", old.grid.text());
+    let theme = cellix_components::theme::Theme::named(None);
+    let bar = |c: &StateClient, words: &str| {
+        let y = (0..c.grid.height())
+            .find(|y| c.grid.row_text(*y).contains(words))
+            .unwrap_or_else(|| panic!("{}", c.grid.text()));
+        let row = c.grid.row_text(y);
+        let x = row[..row.find('▎')?].chars().count() as u16;
+        Some((c.grid.cell(x, y).style.fg, x))
+    };
+    let (modified, x) = bar(&client, "CHANGED").expect("its bar");
+    assert_eq!(modified, theme.git_modified);
+    assert_eq!(bar(&client, "eight").map(|b| b.0), Some(theme.git_added));
+    assert_eq!(bar(&client, "three"), None);
+    // Just before the code, clear of the line's number.
+    let row = (0..14).find(|y| client.grid.row_text(*y).contains("CHANGED"));
+    let row = client.grid.row_text(row.unwrap());
+    assert!(row.contains("2  ▎CHANGED"), "{row}, {x}");
+    // A line put in at the top moves them with their lines.
+    client.key(Key::Enter, false);
+    settle(&mut core, &mut [&mut client]);
+    let after = marks(&client);
+    assert!(after.contains(&(2, Edited::Modified)), "{after:?}");
+    assert!(after.contains(&(8, Edited::Added)), "{after:?}");
+    assert!(client.state.problems.is_empty());
+    client.key(Key::Char('s'), true);
+    settle_until(&mut core, &mut [&mut client], |_| {
+        std::fs::read_to_string(root.join("notes.txt"))
+            .unwrap()
+            .starts_with('\n')
+    });
+    git(&root, &["commit", "-q", "-a", "-m", "all of it"]);
+    settle_until(&mut core, &mut [&mut client], |c| marks(&*c[0]).is_empty());
+    assert!(!client.grid.text().contains('▎'), "{}", client.grid.text());
+}
+
 /// Find in a file on the state route (1.33): Ctrl+F and the words typed in its bar go to the
 /// server, which finds them through the whole file, far past the lines the window holds,
 /// and the window goes to the one after its caret. An edit has them found again; Esc stops
@@ -944,7 +1076,7 @@ fn suggestions_are_ranked_by_the_server_from_every_open_file_and_a_papers_keys()
         client.input(Input::Mouse {
             kind: MouseKind::Left,
             steps: 1,
-            x: f32::from(area.x + 5 + column) + 0.5,
+            x: f32::from(client.state.window.panes[0].code_column() + column) + 0.5,
             y: f32::from(area.y + line) + 0.5,
             mods: Mods::default(),
         });
@@ -1112,7 +1244,7 @@ fn a_language_servers_words_join_a_state_windows_suggestions() {
     client.input(Input::Mouse {
         kind: MouseKind::Left,
         steps: 1,
-        x: f32::from(area.x + 5) + 0.5,
+        x: f32::from(client.state.window.panes[0].code_column()) + 0.5,
         y: f32::from(area.y + 2) + 0.5,
         mods: Mods::default(),
     });
@@ -1179,7 +1311,7 @@ fn a_word_only_the_language_server_knows_comes_though_typed_on_before_it_answers
     client.input(Input::Mouse {
         kind: MouseKind::Left,
         steps: 1,
-        x: f32::from(area.x + 5) + 0.5,
+        x: f32::from(client.state.window.panes[0].code_column()) + 0.5,
         y: f32::from(area.y + 2) + 0.5,
         mods: Mods::default(),
     });
@@ -1225,7 +1357,7 @@ fn a_late_language_server_answer_goes_by_the_window_that_asked() {
         client.input(Input::Mouse {
             kind: MouseKind::Left,
             steps: 1,
-            x: f32::from(area.x + 5) + 0.5,
+            x: f32::from(client.state.window.panes[0].code_column()) + 0.5,
             y: f32::from(area.y + 2) + 0.5,
             mods: Mods::default(),
         });
@@ -1770,9 +1902,9 @@ fn diagnostics_move_and_clear_without_an_edit_or_total_change() {
     });
     let grid = &current.grid;
     let (x, y) = code_cells(grid, "let value");
-    assert_eq!(grid.cell(x - 3, y).symbol, "1");
+    assert_eq!(grid.cell(x - 4, y).symbol, "1");
     let theme = current.state.window.theme;
-    assert_eq!(grid.cell(x - 3, y).style.fg, theme.error);
+    assert_eq!(grid.cell(x - 4, y).style.fg, theme.error);
     let underlined = |window: &StateClient| {
         (0..17)
             .filter(|col| window.grid.cell(x + col, y).style.underline)
@@ -1796,7 +1928,7 @@ fn diagnostics_move_and_clear_without_an_edit_or_total_change() {
             .all(|c| c.state.replica.shell.problems == (0, 0))
     });
     assert!(underlined(&current).is_empty());
-    assert_eq!(current.grid.cell(x - 3, y).style.fg, theme.number_active);
+    assert_eq!(current.grid.cell(x - 4, y).style.fg, theme.number_active);
     assert!(old.state.problems.is_empty());
 }
 
@@ -1902,7 +2034,7 @@ fn an_f8_reply_cannot_move_a_new_caret_and_a_far_problem_loads_its_line() {
     assert!(a.grid.cell(x, y).style.underline);
     assert!(!a.grid.cell(x + 4, y).style.underline);
     assert_eq!(
-        a.grid.cell(x - 3, y).style.fg,
+        a.grid.cell(x - 4, y).style.fg,
         a.state.window.theme.warning()
     );
     a.typed("HERE ");

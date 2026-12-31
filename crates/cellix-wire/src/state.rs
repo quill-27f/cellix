@@ -71,6 +71,8 @@ pub const OPEN_PROGRAM_SINCE: u16 = 49;
 pub const LAUNCHED_SINCE: u16 = 55;
 /// A window that takes `Change::Brought`.
 pub const BROUGHT_SINCE: u16 = 107;
+/// A window that marks lines changed since the last commit, and colours brackets by depth.
+pub const MARGIN_SINCE: u16 = 107;
 /// The pending plan and the window's answer to that exact request.
 pub const PLAN_SINCE: u16 = 56;
 /// The window can subscribe to its own Ports list.
@@ -293,6 +295,24 @@ pub struct ProblemMark {
     pub line: u32,
     pub column: u32,
     pub severity: u8,
+}
+
+/// Lines `first..first + lines` that differ from the last commit in one way (1.107).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EditedLines {
+    pub first: u32,
+    pub lines: u32,
+    pub how: Edited,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Edited {
+    Added,
+    Modified,
+    /// Lines were removed just above this one.
+    DeletedAbove,
+    #[serde(other)]
+    Unknown,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -965,6 +985,13 @@ pub enum Change {
         revision: u64,
         marks: Vec<ProblemMark>,
     },
+    /// The watched lines that differ from the last commit, in order, in the place of those
+    /// sent before; an empty list clears them (1.107).
+    Edited {
+        id: ObjectId,
+        revision: u64,
+        lines: Vec<EditedLines>,
+    },
     QuickList(QuickList),
     QuickPicked {
         serial: u64,
@@ -1109,6 +1136,10 @@ pub enum Token {
     Constant,
     Attribute,
     Heading,
+    /// A bracket with a partner, by how many pairs it's inside (1.107).
+    Bracket(u16),
+    /// A bracket nothing closes or opens (1.107).
+    Stray,
     #[serde(other)]
     Unknown,
 }

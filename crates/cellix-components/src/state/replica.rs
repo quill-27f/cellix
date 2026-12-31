@@ -6,8 +6,9 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use cellix_wire::state::{
-    Change, Chunk, Delta, Folder, Head, Lines, Match, Object, ObjectId, ProblemMark, Question, Run,
-    Shell, Snapshot, Start, Suggestion, Watch, break_ends, ends_with_break, without_break,
+    Change, Chunk, Delta, Edited, Folder, Head, Lines, Match, Object, ObjectId, ProblemMark,
+    Question, Run, Shell, Snapshot, Start, Suggestion, Watch, break_ends, ends_with_break,
+    without_break,
 };
 
 mod folders;
@@ -110,6 +111,8 @@ pub struct Doc {
     /// lines held, so the server, which knows what it sent, knows what's kept.
     colours: BTreeMap<u32, Vec<Run>>,
     diagnostics: Vec<ProblemMark>,
+    /// How watched lines differ from the last commit (1.107).
+    edited: BTreeMap<u32, Edited>,
     /// Where Find found its words, as the server last said (1.33).
     pub searched: Option<Searched>,
 }
@@ -133,6 +136,7 @@ impl Doc {
             ranges: Vec::new(),
             colours: BTreeMap::new(),
             diagnostics: Vec::new(),
+            edited: BTreeMap::new(),
             searched: None,
         }
     }
@@ -148,6 +152,37 @@ impl Doc {
     /// How line `line` is coloured: runs by byte within it, none until they come.
     pub fn colours(&self, line: u32) -> &[Run] {
         self.colours.get(&line).map_or(&[], Vec::as_slice)
+    }
+
+    /// The colours of a held line, or none where they haven't come: a line with nothing to
+    /// colour has none to say, and is told from one not read yet.
+    pub(super) fn coloured(&self, line: u32) -> Option<&[Run]> {
+        self.colours.get(&line).map(Vec::as_slice)
+    }
+
+    /// How a line differs from the last commit.
+    pub fn edited(&self, line: u32) -> Option<Edited> {
+        self.edited.get(&line).copied()
+    }
+
+    /// Keeps the changed lines' marks beside their lines across a splice at byte `at`, until
+    /// the server says them again: those of the line it starts on stay, those of lines it
+    /// took away go, and those after it move.
+    fn move_edited(&mut self, at: u64, lines: u32, insert: &str) {
+        if self.edited.is_empty() {
+            return;
+        }
+        let Some((first, _)) = self.position_of(at) else {
+            self.edited.clear();
+            return;
+        };
+        let moved = i64::from(lines.max(1)) - i64::from(self.head.lines);
+        let removed = (break_ends(insert).count() as i64 - moved).max(0) as u32;
+        let after = self.edited.split_off(&(first + removed + 1));
+        self.edited.retain(|line, _| *line <= first);
+        for (line, how) in after {
+            self.edited.insert((i64::from(line) + moved) as u32, how);
+        }
     }
 
     /// Takes the colours of lines read at `revision`; ones of another revision are of lines
@@ -452,6 +487,7 @@ impl Doc {
         let bytes = self.head.bytes - remove + insert.len() as u64;
         // An optimistic edit cannot use the previous revision's positions.
         self.diagnostics.clear();
+        self.move_edited(at, lines, insert);
         self.move_colours(at, remove, lines, insert);
         if at == 0 && end == self.head.bytes {
             // The whole document replaced: all of it is known again, as what was put in.
@@ -1331,6 +1367,26 @@ impl Replica {
                     {
                         marks.sort_unstable();
                         doc.diagnostics = marks;
+                        if !applied.docs.contains(&id) {
+                            applied.docs.push(id);
+                        }
+                    }
+                }
+                Change::Edited {
+                    id,
+                    revision,
+                    lines,
+                } => {
+                    if let Some(doc) = staged(&mut work, &self.docs, id)
+                        && doc.head.revision == revision
+                    {
+                        let end = doc.head.lines;
+                        doc.edited = (lines.iter())
+                            .flat_map(|l| {
+                                let last = l.first.saturating_add(l.lines).min(end);
+                                (l.first..last).map(|line| (line, l.how))
+                            })
+                            .collect();
                         if !applied.docs.contains(&id) {
                             applied.docs.push(id);
                         }

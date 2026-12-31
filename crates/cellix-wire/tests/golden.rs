@@ -288,6 +288,7 @@ fn golden_bytes() -> Vec<u8> {
         .chain(golden_outline())
         .chain(golden_source())
         .chain(golden_brought())
+        .chain(golden_margin())
         .chain(golden_badge())
     {
         match msg {
@@ -2532,6 +2533,46 @@ fn golden_brought() -> Vec<Either> {
     }))]
 }
 
+/// Brackets among a line's colours, and the lines changed since the last commit (1.107).
+fn golden_margin() -> Vec<Either> {
+    use cellix_wire::state::{Change, Delta, Edited, EditedLines, Run, Token};
+    let run = |start, token| Run {
+        start,
+        end: start + 1,
+        token,
+    };
+    let lines = |first, lines, how| EditedLines { first, lines, how };
+    vec![Either::Server(ServerMsg::Delta(Delta {
+        epoch: 3,
+        base: 21,
+        seq: 22,
+        through: 9,
+        changes: vec![
+            Change::Colours {
+                id: 8,
+                revision: 4,
+                lines: vec![(
+                    2,
+                    vec![
+                        run(0, Token::Bracket(0)),
+                        run(1, Token::Bracket(1)),
+                        run(2, Token::Stray),
+                    ],
+                )],
+            },
+            Change::Edited {
+                id: 8,
+                revision: 4,
+                lines: vec![
+                    lines(1, 3, Edited::Added),
+                    lines(6, 1, Edited::Modified),
+                    lines(9, 1, Edited::DeletedAbove),
+                ],
+            },
+        ],
+    }))]
+}
+
 fn golden_source() -> Vec<Either> {
     use cellix_wire::source::{Choice, Entry, List, MOST_ROWS, Press};
     use cellix_wire::state::{Act, Action, Change, Delta, SHELL};
@@ -3356,6 +3397,7 @@ fn the_state_conversation_reads_back_as_it_was_written() {
         .chain(golden_outline())
         .chain(golden_source())
         .chain(golden_brought())
+        .chain(golden_margin())
         .chain(golden_badge())
         .chain(restart_refused())
     {

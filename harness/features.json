@@ -29554,5 +29554,26 @@
     "title": "Compass scrolls by the terminal's own rows a notch in a state window (#134)",
     "test": "compass_scrolls_by_the_displays_lines_for_each_notch_in_a_packet",
     "passes": true
+  },
+  {
+    "id": "state-bracket-colours",
+    "milestone": 17,
+    "title": "A state window colours brackets by how deep they stand and marks the caret's pair (#134)",
+    "test": "a_state_window_colours_brackets_and_marks_the_carets_pair",
+    "passes": true
+  },
+  {
+    "id": "state-changed-lines",
+    "milestone": 17,
+    "title": "A state window marks the lines changed since the last commit (#134)",
+    "test": "a_state_window_marks_the_lines_changed_since_the_last_commit",
+    "passes": true
+  },
+  {
+    "id": "state-number-press",
+    "milestone": 17,
+    "title": "A press on a line's number goes to where the line starts (#134)",
+    "test": "a_press_on_a_line_number_goes_to_where_its_line_starts",
+    "passes": true
   }
 ]

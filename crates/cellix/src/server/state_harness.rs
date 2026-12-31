@@ -1114,17 +1114,17 @@ mod route_tests {
         let mut app = App::new(root.clone(), (120, 30));
         app.route.set(true);
         app.open(&root.join("notes.txt")).unwrap();
-        assert!(screen(&app).contains("1  one"));
+        assert!(screen(&app).contains("1   one"));
         app.run(Command::SplitPane);
         app.run(Command::OpenSettings);
-        assert!(!screen(&app).contains("1  one"));
+        assert!(!screen(&app).contains("1   one"));
         let (opened, answer) = std::sync::mpsc::channel();
         let path = root.join("plan.txt");
         app.serve(cellix_agent::Request::Open { path, opened });
         assert_eq!(answer.try_recv().unwrap(), "Opened plan.txt");
         let shown = screen(&app);
         assert!(
-            shown.contains("1  one") && shown.contains("1  first step"),
+            shown.contains("1 one") && shown.contains("1 first step"),
             "{shown}"
         );
         // The person goes back to the other tab, and nothing sent later takes them from it.
@@ -1151,13 +1151,17 @@ mod route_tests {
         app.open(&root.join("notes.txt")).unwrap();
         let details = |screen: &str| screen.contains("UTF-8") && screen.contains("▪ notes.txt");
         let frame = screen(&app);
-        assert!(details(&frame) && frame.contains("Ln 1, Col 1"), "{frame}");
+        // The code stands as far from its number on both routes.
+        assert!(
+            details(&frame) && frame.contains("1   one") && frame.contains("Ln 1, Col 1"),
+            "{frame}"
+        );
         assert!(app.route.window(|w| w.active()).is_none());
 
         app.route.set(true);
         let state = screen(&app);
         assert!(
-            details(&state) && state.contains("1  one") && state.contains("Ln 1, Col 1"),
+            details(&state) && state.contains("1   one") && state.contains("Ln 1, Col 1"),
             "{state}"
         );
         // Both routes show file details now (#195). A caret move in the state
@@ -1178,7 +1182,7 @@ mod route_tests {
         assert_eq!(app.state_buffer(tab).unwrap().text(), "xone\ntwo\n");
         let typed = screen(&app);
         assert!(
-            typed.contains("1  xone") && typed.contains("Ln 1, Col 2"),
+            typed.contains("1   xone") && typed.contains("Ln 1, Col 2"),
             "{typed}"
         );
         assert!(details(&typed), "{typed}");
