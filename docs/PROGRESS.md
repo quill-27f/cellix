@@ -11835,3 +11835,4 @@ this PDF-only series.
 - 226 tests pass over notebooks, kernels, pages and the bar. Four are new.
 - Missing: pictures a cell drew, and a page's own right-click menu, which no page has in a state window. Unverified: over a real SSH link.
 - The whole App suite on the state route, with PDF tabs and without notebooks: 2,660 passed, 1,274 failed (2,254 and 1,505 at 0.41.9). 244 pass that didn't, and 13 fail that passed (#501).
+- Looked at since, on both tiers, in light, dark and narrow with its menu, beside today's renderer's pictures: the page, its tools, the kernel's words, cells, outputs and menu are the same, but for the figure. The ui-expert found nothing wrong in them. The tree's git marks come a moment after the page, so the scenes wait for them. The air marks accepted are ones today's renderer has in the same places. Not pictured: a cell running or selected, and long outputs.
