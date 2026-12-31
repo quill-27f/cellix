@@ -72,6 +72,7 @@ pub struct Pane {
     text_right: u16,
     /// Source character for each painted cell, including wide glyphs.
     hits: Vec<Vec<usize>>,
+    pub(super) ink: Vec<super::selection_bar::CodeRow>,
     caret: Option<(u16, u16)>,
     /// The file it showed before the server restarted, by path, and where it stood in it,
     /// while the new server has no tab of that path: renamed or deleted meanwhile, which it
@@ -513,6 +514,10 @@ impl Pane {
                 (view.caret, a)
             }
         });
+        self.ink.clear();
+        if selection.is_some() && focused && self.additional.is_empty() {
+            self.ink.resize_with(usize::from(area.h), Default::default);
+        }
         let theme = look.theme;
         let text_style = theme.text;
         let chosen_style = Style {
@@ -577,6 +582,7 @@ impl Pane {
                 margin::draw(grid, look.measure, (x, y), how, (number_style, theme));
             }
             let hits = &mut self.hits[row as usize];
+            let mut ink = self.ink.get_mut(usize::from(row));
             hits.resize(usize::from(indent), start);
             match doc.line(line) {
                 Some(text) => {
@@ -661,6 +667,9 @@ impl Pane {
                         }
                         display += cells;
                         hits.resize(usize::from(x - self.text_left), column);
+                        if let Some(ink) = &mut ink {
+                            ink.record(before, x, glyph, chosen);
+                        }
                         if on {
                             ring = Some((ring.map_or(before, |r| r.0), x));
                         }

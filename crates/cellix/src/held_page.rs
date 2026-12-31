@@ -314,6 +314,14 @@ impl Document for HeldPage {
         self.byte(self.editor.position_at(area, x, y))
     }
 
+    fn selection_bar(
+        &self,
+        area: Rect,
+        labels: cellix_components::selection::Labels,
+    ) -> Option<cellix_components::selection::Bar> {
+        self.editor.selection_bar(area, labels)
+    }
+
     fn caret_cell(&self, area: Rect) -> Option<(f32, u16)> {
         self.editor.caret_cell(area)
     }

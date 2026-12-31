@@ -12009,3 +12009,16 @@ After the target changed, the page menu refused Add Comment but said the page ha
   tabs, aren't dragged in a state window yet.
 - Cell scenes of a remote review's and a small card's menu pressed "…" or a set distance from a word. On cells
   the button is "⋯", and they press that.
+## 2026-12-31 · Comment beside selected words (#504)
+
+Both routes place, draw and hit the buttons in cellix-components. Frames keep Comment and Ask. State offers Comment alone, using the existing draft and submission path. Ask still needs a private question and answer on the wire, recorded on #504. No wire or baseline changes.
+
+The window checks the presented pane, document, revision and byte range again on press. Source uses the painted rows, including tabs and wrapping. Held pages and sheets use the frame editor’s layout. Four StateClient tests cover code, Markdown, CSV, TSV, private drafts and a redraw still waiting for its turn on screen.
+
+A paired picture of a Markdown table showed the bar 17 px to the left of the frame’s. Both cells looked selected, but the start and end of the quote were a character early. The window had used the last hover or the left edge of the column. A press and a drag now use their own points within a column on a measured page.
+
+On cells the light theme now uses the same tinted fill as the frame bar, including both margins. Reviewed 20 pictures on both tiers. The Comment button matches the frame in all four paired scenes. On pixels the whole Markdown page in 75-selection-page is 114 px farther right on state, which has no minimap.
+
+Air still flags the page, away from the bar. In 75-selection-page both routes have 7 px under Example on cells and, on pixels, 2 px beside Second and two 0 px marks in the inline styles. Frames also have a mark on the other side of Second, four along the minimap in that scene, one each at the right in 75-selection-code, 73-selection-bar and s1-page-shift-select, and the same Example mark in cells-s1-page-shift-select. No marks accepted.
+
+The unchanged data_takes_comments_the_same_way passed on state and frames. All 581 tests matching state_ in the cellix library and 41 more focused checks passed. The full suites passed for cellix-components (479), cellix-doc (134) and cellix-wire (88). Clippy passed for all targets in those three crates, cellix and cellix-core. Full verification belongs to the merge.

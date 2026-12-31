@@ -328,7 +328,7 @@ EXPECT = {
 # About how many scenes there are, to cut the tour into parts of a size. Count them with
 # TOUR_LIST=1 when scenes are added: too low a count puts every scene past it in the last part,
 # which then runs out of the guard's time (0.11.0's tour lost ten scenes that way).
-SCENES_IN_ALL = 1353 if CELLS else 1377
+SCENES_IN_ALL = 1356 if CELLS else 1380
 # Scenes come to, shot, and those that never reached their surface.
 SEEN, SHOT, FAILED = [0], [], []
 # The scene shot last, with its picture's digest and what it was taken from; and this one's.
@@ -7082,6 +7082,12 @@ with scene_home.tour_root(binary) as made:
     ]:
         shoot(name, source, WRITING, expect="Show Page", **extra)
     shoot("75-data", [], os.path.join(samples, "data.csv"), **light)
+    # The same action by a code word, a paragraph and a number in a sheet.
+    for kind, file, word in (("code", CODE_FILE, "Self {"), ("page", WRITING, "Second"),
+                             ("sheet", os.path.join(samples, "data.csv"), "94.8")):
+        shoot("75-selection-" + kind, [["until", word], ["double", *ON(word, 1)],
+                                      ["until", "Comment (Alt+C)"]], file,
+              expect="Comment (Alt+C)", **light)
     shoot("75-data-menu", [["until", "94.8"], ["right", *ON("94.8")],
                            ["until", "Delete Row"]], os.path.join(samples, "data.csv"),
           expect="Insert Row Below", **light)
