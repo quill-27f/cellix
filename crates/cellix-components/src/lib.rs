@@ -11,6 +11,7 @@ pub mod conflicts;
 pub mod console;
 pub mod diagnostics;
 pub mod dialog;
+pub mod document;
 pub mod emoji;
 pub mod field;
 pub mod find;

@@ -539,15 +539,16 @@ a round trip for every wrap. And the terminal client already lays out comment ca
 
 | Server | Window | Shared code |
 | --- | --- | --- |
-| Text, revisions, undo, saves, decoding, typesetting, the paper's facts, kernels | Rows, wrapping, caret, selection, scrolling, the open formula | Layout, movement, the painter |
+| Text, revisions, undo, saves, decoding pictures, diagrams, LaTeX builds, the paper's facts, kernels | Rows, wrapping, caret, selection, scrolling, the open formula | Layout, movement, the painter |
 
 - A page is laid out from its first line, because list numbers, footnotes and front matter
   depend on what came before. The window asks for the text from line 0 to its view and a
   margin past it. Up to 256 KiB is a page (a first guess, to be measured); past that it stays
   source until blocks can be started from the middle.
-- A figure is asked for by its place in the text at a revision, never by a path. Decoding and
-  typesetting stay on the server: project files aren't trusted. A comment card with a formula
-  is typeset in the client today, and moves to the same lookup.
+- A figure is asked for by its place in the text at a revision, never by a path. Decoding a
+  picture, drawing a diagram and building LaTeX stay on the server: they can open files, and
+  project files aren't trusted. A formula is typeset in the window, as on a comment card: its
+  typesetter reads the words and its own font, and nothing else.
 - Places are kept as line and column. Layout counts characters and the wire counts bytes, so
   one tested converter stands between them.
 - Someone else's edit moves the caret and the blocks it touches. The view stays on a source
@@ -555,8 +556,12 @@ a round trip for every wrap. And the terminal client already lays out comment ca
 
 In order, each merged and verified alone:
 
-1. A page can be read: the painter comes out of `Editor`, `state/window/page.rs` draws with it.
-2. It can be edited: caret, selection, lists, checkboxes, table cells.
+1. A page can be read. The terminal client holds the frames' own `Editor` over the window's
+   text (`held_page.rs`, behind `cellix_components::document`), so the painter needn't come out
+   of it first, frames don't change, and both routes draw with the same code. It's given a
+   file's name, never its path, and opens nothing the text names.
+2. It can be edited: that editor runs the key, as on frames, and the window sends the one
+   change it made as its prediction. Checkboxes, links and the pointer's moves follow.
 3. Blocks are kept between edits, so a long page stays quick.
 4. Figures and formulas from the server.
 5. CSV and TSV.
