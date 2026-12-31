@@ -12,11 +12,13 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 
 pub mod agent;
+pub mod agents_list;
 pub mod ask;
 pub mod browser;
 pub mod comments;
 pub mod compass;
 mod conn;
+pub mod consent;
 pub mod figures;
 pub mod files;
 mod frames;

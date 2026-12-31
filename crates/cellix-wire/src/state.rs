@@ -705,10 +705,16 @@ pub struct Shell {
     pub problems: (u32, u32),
     /// A request for review (1.56), independent of the selected tab.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub plan: Option<Plan>,
+    pub plan: Option<Box<Plan>>,
     /// Present only while this window has the Ports tab (1.57).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ports: Option<Box<[crate::ports::PortRow]>>,
+    /// Present only while this window has the Agents tab (1.107).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agents: Option<Box<crate::agents_list::Panel>>,
+    /// What an agent asks to start, first of those that ask (1.107).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub consent: Option<Box<crate::consent::Consent>>,
     /// Tracked documents and their current suggestion counts (1.63).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tracked: Vec<(ObjectId, u32)>,
@@ -1043,6 +1049,7 @@ pub enum Change {
     },
     Words(Words),
     Starters(Starters),
+    Menu(crate::agents_list::Menu),
     ProjectTasks(TaskList),
     Recent(RecentList),
     Todos(crate::review::todos::Patch),
@@ -1386,6 +1393,24 @@ pub enum Action {
     /// Add or close this window's Ports tab.
     WatchPorts(bool),
     /// Act on the row shown, including the forwarding address it had then.
+    WatchAgents(bool),
+    /// A press in the Agents tab, or one for the menu of what it's on.
+    Agents {
+        press: crate::agents_list::Press,
+        menu: bool,
+    },
+    /// The row picked of the menu this window was last sent, by its place at each level.
+    PickMenu {
+        serial: u64,
+        path: Vec<u16>,
+    },
+    /// The answer to the card `card` (`Shell::consent`), which had stood whole on the
+    /// person's screen for `ms`.
+    Consent {
+        card: String,
+        choice: crate::consent::Choice,
+        ms: u32,
+    },
     Port {
         row: crate::ports::PortRow,
         action: crate::ports::PortAction,

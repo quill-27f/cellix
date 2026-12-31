@@ -22,16 +22,34 @@ pub(super) struct Drawn {
 }
 
 /// The sheets drawn again where the card covers only part of a row.
-struct Edges<'a> {
+pub(super) struct Edges<'a> {
     look: Look<'a>,
     layout: &'a Layout,
     width: u16,
     agents: bool,
+    /// The card is on the side pane's sheet, not the file's.
+    pane: bool,
+}
+
+impl<'a> Edges<'a> {
+    pub(super) fn new(
+        look: Look<'a>,
+        layout: &'a Layout,
+        (width, agents, pane): (u16, bool, bool),
+    ) -> Self {
+        Self {
+            look,
+            layout,
+            width,
+            agents,
+            pane,
+        }
+    }
 }
 
 impl Sheets for Edges<'_> {
     fn over_pane(&self, _: Rect) -> bool {
-        true
+        self.pane
     }
 
     fn edges(&self, grid: &mut Grid) {
@@ -42,7 +60,11 @@ impl Sheets for Edges<'_> {
 }
 
 impl Window {
-    fn stopped_surface<'a>(&self, look: Look<'a>, sheets: Option<&'a dyn Sheets>) -> Surface<'a> {
+    pub(super) fn card_surface<'a>(
+        &self,
+        look: Look<'a>,
+        sheets: Option<&'a dyn Sheets>,
+    ) -> Surface<'a> {
         Surface {
             measure: look.measure,
             theme: look.theme,
@@ -73,13 +95,8 @@ impl Window {
             pane: pane.unwrap_or(sheet),
             screen: self.side.grouped(area).body,
         };
-        let edges = Edges {
-            look,
-            layout: &layout,
-            width: self.size.0,
-            agents: self.agents_layout(),
-        };
-        let surface = self.stopped_surface(look, Some(&edges));
+        let edges = Edges::new(look, &layout, (self.size.0, self.agents_layout(), true));
+        let surface = self.card_surface(look, Some(&edges));
         let card = Card::new(&surface, place, offer);
         card.draw(&surface, place.screen, offer, grid);
         self.stopped = Some(Drawn {

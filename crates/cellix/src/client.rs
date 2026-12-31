@@ -3367,6 +3367,7 @@ impl Remote {
         let now = Instant::now();
         (self.summary.agents.iter())
             .map(|row| Row {
+                ago: None,
                 icon: row.icon,
                 name: row.name.clone(),
                 urgency: match row.urgency {
@@ -3391,7 +3392,7 @@ impl Remote {
                     leads: row.leads,
                     folded: row.folded,
                     heading: row.heading,
-                    asks: None,
+                    question: None,
                 },
             })
             .collect()

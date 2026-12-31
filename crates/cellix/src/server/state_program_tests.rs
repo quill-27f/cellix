@@ -2633,7 +2633,10 @@ fn press_on(core: &mut Core, client: &mut StateClient, words: &str) {
 /// Presses the tab of `id`, which is in the row however narrow the pane is.
 fn go_to(core: &mut Core, client: &mut StateClient, id: cellix_wire::state::ObjectId) {
     client.state.window.side.open = true;
-    settle(core, &mut [client]);
+    settle_until(core, &mut [client], |c| {
+        let programs = &c[0].state.replica.shell.programs;
+        programs.iter().any(|p| p.id == id)
+    });
     client.draw();
     let tab = cellix_components::state::window::Hit::Program(id);
     press_at(core, client, tab);

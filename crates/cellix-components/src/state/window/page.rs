@@ -151,7 +151,7 @@ impl Window {
 
     /// Whether `id` is shown as its page or as its source, where this window can show either.
     pub(super) fn page_or_source(&self, replica: &Replica, id: ObjectId) -> Option<bool> {
-        let plan = replica.shell.plan.as_ref();
+        let plan = replica.shell.plan.as_deref();
         let tab = replica.shell.tabs.iter().find(|t| t.id == id)?;
         let facts = tab.facts.as_ref()?;
         let can = !self.vim.enabled()

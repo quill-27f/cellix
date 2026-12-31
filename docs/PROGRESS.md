@@ -12101,5 +12101,39 @@ Reviewed 68 pictures in target/tour-askb-{frame,state}-{cells,pixels}. Both rout
   first row (`Head::asking`, 1.107), and the line under a program that has ended. One that ended shows no cursor, and
   the Browser icon takes the accent while its page is in front, as on frames.
 - On cells, in both windows, the + and Maximize are now filled while they're lit, where only their ink changed on frames.
-- Left: the Agents tab in the side pane, a helper's lead colour, how full the context is in a tab's tip, and the start
+- Left: a helper's lead colour, how full the context is in a tab's tip, and the start
   page when no file is open (#507).
+
+## 2026-12-31: a state window has the Agents tab (#134)
+
+- The Agents icon opened a short list of names. It opens the frame's own tab now: who needs you, who works, what each
+  has used, the harness, what can be started, the roles, the worktrees and how it works. Its drawing moved whole out of
+  `agents.rs` into `cellix-components/src/agents_list.rs`, and the pill that says what an agent wants into `want.rs`. A
+  test compares the tab on both routes cell by cell at four widths.
+- The window is sent words only (`cellix_wire::agents_list`, 1.107): the commands behind the rows stay with the
+  workspace. A press names its row by place and name and is refused where the list has changed since.
+- The menus of an agent's row, a role's, a worktree's and New Role… are the workspace's own, sent as words and picked by
+  place (`Change::Menu`, `Action::PickMenu`). Rename… is left out of an agent's menu here: a state window has no prompt
+  to type the name in yet.
+- An agent's worktree opened from here shows its changes in Review without the buttons that merge or discard it.
+- A role's file opens in the window that asked for it, and a worktree's Review in that window alone.
+- The Agents icon stays amber over the open list while one needs you, as on frames (the pictures' review).
+- `Shell::plan` is boxed, which writes the same bytes, so the shell is no larger with the new field.
+- In a narrow window the plan-to-another-machine test waited for "box · Claude Code" on a state window's tab, which is
+  now cut short as on frames; it waits for the same words on both.
+- The test for finding an agent by name now plays an older server, where that list is still what the command opens. A
+  test that pressed a program's tab before a busy machine had sent it waits for the tab.
+- Left: the pane under the file in a narrow window (#502), where the tab hides the file for now.
+
+
+## 2026-12-31: a state window asks before an agent starts another (#510)
+
+- "Claude Code wants to start Codex" had no card in a state window, so the agent waited for an answer nobody could give
+  there. It has the frame's own now: its layout and drawing moved out of `team.rs` into
+  `cellix-components/src/consent.rs`, and a test compares the two at three widths and with no side pane.
+- A press answers only the card that window's screen showed, all of it in view with nothing over it, for 300 ms; Deny
+  needs only its own button in view. The answer names the card (`Action::Consent`, 1.107), and the server refuses it for
+  any other question, one that has been answered, or one that hadn't stood long enough.
+- The peek at a helper's screen, from its row in the Agents list, isn't in a state window yet: the row shows its tab.
+- On frames too: with pictures on, the card cut words from the middle of its lines ("in th…nd costs its own tokens")
+  with rows to spare. It wraps by the width its words take in the grid now, and breaks a long path over two rows.

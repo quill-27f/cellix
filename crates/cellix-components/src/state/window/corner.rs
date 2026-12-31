@@ -1,7 +1,6 @@
 //! What's in reach at the window's top right, as on frames: Comments, the terminal and the
 //! browser, each opening the side pane at its own, the agents, and Layouts, which cuts it. After
-//! them, at the far end, what hides the side pane and shows it. The agents' icon lists
-//! them to pick from until they have a tab of their own in the pane.
+//! them, at the far end, what hides the side pane and shows it.
 
 use cellix_input::Command;
 use cellix_render::{Grid, Icon, Measure, Rect};
@@ -169,7 +168,8 @@ impl Window {
             let hot = self.hover.is_some_and(|(x, y)| cell.contains(x, y));
             let on = match command {
                 Command::ShowComments => self.side.shows(Panel::Comments),
-                Command::LayoutMenu | Command::ListAgents => false,
+                Command::LayoutMenu => false,
+                Command::ListAgents => self.side.shows(Panel::Agents),
                 Command::ShowBrowser => {
                     self.side.open
                         && self.side.on_programs()
@@ -177,7 +177,7 @@ impl Window {
                 }
                 _ => self.side.open && self.side.active.is_some_and(|id| shell(replica, id)),
             };
-            // With no tab to say so, the icon does.
+            // With no tab to say so, the icon does. The agents' says so over their list too.
             let waiting = match command {
                 Command::ListAgents => super::views::needs_you(replica),
                 Command::ShowComments => {

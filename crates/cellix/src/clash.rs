@@ -8,7 +8,6 @@
 //!
 //! On macOS `lsof` says what a process has open; on Linux `/proc` does. `ps` gives the tree.
 
-use cellix_render::{Font, Measure};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
@@ -158,47 +157,7 @@ impl Clash {
     }
 }
 
-/// An agent's line that says it meets another (`line_for`, and how many more there are) as it
-/// fits in `room`: the file's name is cut first, then whom it's shared with goes, and how many
-/// more there are is never cut, or one file is all it seems. None for any other words. Read
-/// from the words, which are all a window attached to a workspace is sent.
-pub fn fit(line: &str, room: f32, font: Font, measure: &dyn Measure) -> Option<String> {
-    let counted = line.strip_suffix(" more").and_then(|said| {
-        let (said, count) = said.rsplit_once(" and ")?;
-        (count.parse::<usize>().ok()).map(|_| line.split_at(said.len()))
-    });
-    let (said, more) = counted.unwrap_or((line, ""));
-    let (does, who) = if said.ends_with(" does") {
-        said.split_at(said.rfind(", as ")?)
-    } else if said.ends_with(" wants") || said.ends_with(" holds") {
-        said.split_at(said.rfind(", which ")?)
-    } else {
-        return None;
-    };
-    // A port is said whole; what's written is a file, whose name may be any length.
-    let (does, file) = match does.find("Writes ") {
-        Some(at) => does.split_at(at + "Writes ".len()),
-        None => (does, ""),
-    };
-    let fits = |said: &String| measure.width(said, font) <= room;
-    let cut = |who: &str| {
-        let ends = (file.char_indices().rev().map(|(at, _)| at)).take_while(|at| *at > 0);
-        ends.map(|at| format!("{does}{}…{who}{more}", file[..at].trim_end()))
-            .find(fits)
-    };
-    let least = || {
-        let left = (room - measure.width(more, font)).max(0.0);
-        let does = crate::context::elide_in(does.trim_end(), left, font, measure);
-        format!("{does}{more}")
-    };
-    Some(
-        (Some(line.to_string()).filter(fits))
-            .or_else(|| cut(who))
-            .or_else(|| Some(format!("{does}{file}{more}")).filter(fits))
-            .or_else(|| cut(""))
-            .unwrap_or_else(least),
-    )
-}
+pub use cellix_components::agents_list::fit_clash as fit;
 
 fn file_name(path: &Path) -> String {
     path.file_name().map_or_else(

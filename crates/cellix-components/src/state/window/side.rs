@@ -10,6 +10,7 @@ use super::Hit;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Panel {
+    Agents,
     Ports,
     Comments,
     Preview(ObjectId),
@@ -19,6 +20,7 @@ impl Panel {
     fn tab(self) -> (&'static str, cellix_render::Icon, Hit, Hit) {
         use cellix_render::Icon;
         match self {
+            Self::Agents => ("Agents", Icon::Agents, Hit::Agents, Hit::AgentsClose),
             Self::Ports => ("Ports", Icon::Ports, Hit::Ports, Hit::PortsClose),
             Self::Comments => ("Comments", Icon::Comment, Hit::Comments, Hit::CommentsClose),
             Self::Preview(id) => (
@@ -202,8 +204,9 @@ impl Side {
             // In the order the frame's views come in.
             self.panels.sort_by_key(|panel| match panel {
                 Panel::Comments => 0,
-                Panel::Preview(_) => 1,
-                Panel::Ports => 2,
+                Panel::Agents => 1,
+                Panel::Preview(_) => 2,
+                Panel::Ports => 3,
             });
         }
         self.panel = Some(panel);
@@ -508,6 +511,7 @@ impl Side {
                     }
                 }
                 Panel::Preview(_) => 13,
+                Panel::Agents => 12,
                 Panel::Ports => 11,
             };
             Face {

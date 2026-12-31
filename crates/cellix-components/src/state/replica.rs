@@ -693,6 +693,7 @@ pub struct Applied {
     /// Text programs asked this window to copy (OSC 52), in order (1.30).
     pub copies: Vec<(ObjectId, String)>,
     pub starters: Option<cellix_wire::state::Starters>,
+    pub menu: Option<cellix_wire::agents_list::Menu>,
     pub tasks: Option<cellix_wire::state::TaskList>,
     pub recent: Option<cellix_wire::state::RecentList>,
     pub todos: Option<cellix_wire::review::todos::Patch>,
@@ -1351,6 +1352,7 @@ impl Replica {
                 }
                 Change::Copy { id, text } => applied.copies.push((id, text)),
                 Change::Starters(menu) => applied.starters = Some(menu),
+                Change::Menu(menu) => applied.menu = Some(menu),
                 Change::ProjectTasks(list) => applied.tasks = Some(list),
                 Change::Recent(list) => applied.recent = Some(list),
                 Change::Todos(patch) => applied.todos = Some(patch),
