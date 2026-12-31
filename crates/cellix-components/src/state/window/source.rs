@@ -280,6 +280,18 @@ impl Window {
             return None;
         }
         let area = self.layout().tree?;
+        if let Input::Mouse {
+            kind: MouseKind::Left,
+            x,
+            y,
+            ..
+        } = input
+            && y.floor() == f32::from(area.y)
+            && area.contains(x.max(0.0) as u16, area.y)
+            && crate::source::on_branch(area, replica.shell.branch.as_deref(), *x, measure)
+        {
+            return Some(self.open_branches(replica));
+        }
         let s = &mut self.source;
         let stamp = s.stamp(area, measure, self.size);
         let visible = s.visible == Some(stamp);

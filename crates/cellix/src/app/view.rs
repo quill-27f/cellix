@@ -299,6 +299,7 @@ pub struct View {
     /// there (`ClientMsg::Forwards`).
     pub(crate) forwards: Vec<(u16, u16)>,
     pub(crate) state_ports: bool,
+    pub(crate) state_problems: bool,
     pub(crate) state_agents: bool,
     /// A remote port the person stopped forwarding, for the window to cancel.
     pub(super) stop_forward: Option<u16>,
@@ -501,6 +502,7 @@ impl View {
             page_request: None,
             forwards: Vec::new(),
             state_ports: false,
+            state_problems: false,
             state_agents: false,
             stop_forward: None,
             files_to_client: false,

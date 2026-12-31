@@ -3710,6 +3710,8 @@ mod state_agents_tests;
 #[cfg(test)]
 mod state_ask_tests;
 #[cfg(test)]
+mod state_branches_tests;
+#[cfg(test)]
 mod state_comments_tests;
 #[cfg(test)]
 mod state_compass_tests;
@@ -3733,6 +3735,8 @@ mod state_palette_tests;
 mod state_plan_tests;
 #[cfg(test)]
 mod state_ports_tests;
+#[cfg(test)]
+mod state_problems_tests;
 #[cfg(test)]
 mod state_program_tests;
 #[cfg(test)]

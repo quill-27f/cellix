@@ -10,6 +10,7 @@
 //! The rest open surfaces of the server's own view, which a state window doesn't draw yet, or
 //! act on the server's process, as Quit would.
 
+mod branches;
 mod folders;
 mod quick;
 
@@ -140,6 +141,8 @@ enum Entry {
     Todo(usize),
     Folder(usize),
     FolderNote(usize),
+    Branch(usize),
+    NewBranch,
 }
 
 impl Entry {
@@ -156,6 +159,7 @@ impl Entry {
 #[derive(Debug, Default)]
 struct Open {
     folders: Option<Box<folders::Folders>>,
+    branches: Option<cellix_wire::branches::List>,
     files: Option<Box<quick::Files>>,
     tasks: Option<TaskList>,
     recent: Option<RecentList>,
@@ -193,6 +197,7 @@ pub struct Palette {
     /// A terminal's window: Desktop opens folders itself.
     framed: bool,
     recent: bool,
+    branches: bool,
     walking: bool,
     preview: Option<quick::Origin>,
     pub(super) loading: Option<(cellix_wire::state::ObjectId, super::Place)>,
@@ -299,6 +304,7 @@ impl Palette {
                     ))
                 || (self.start && super::start_page::command(command))
                 || (self.start && self.framed && command == Command::OpenWorkspace)
+                || (self.branches && command == Command::SwitchBranch)
                 || (self.recent && command == Command::OpenRecent)
                 || (self.tasks
                     && matches!(
@@ -352,6 +358,7 @@ impl Palette {
         let keys = keys.filter_map(|s| Some((s.command, s.keys.first()?.clone())));
         let mut open = Open {
             folders: None,
+            branches: None,
             files: None,
             quick_commands: false,
             agents: None,
@@ -381,6 +388,7 @@ impl Palette {
     pub(super) fn browse_pictures(&mut self, serial: u64) {
         self.open = Some(Open {
             folders: None,
+            branches: None,
             files: None,
             quick_commands: false,
             agents: None,
@@ -451,6 +459,11 @@ impl Palette {
                 Entry::Folder(index) | Entry::FolderNote(index) => {
                     open.folders.as_ref().unwrap().row(index, typed, theme)
                 }
+                Entry::Branch(index) => {
+                    let (name, when) = &open.branches.as_ref().unwrap().rows[index];
+                    Row::Pick(command_parts(name, typed, Some(when)))
+                }
+                Entry::NewBranch => Row::Pick(command_parts(palette::NEW_BRANCH, typed, None)),
                 Entry::File(index) => open.files.as_ref().unwrap().row(index, _picked, theme),
                 Entry::Todo(index) => {
                     let row = &open.todo_choices.as_ref().unwrap()[index];
@@ -517,6 +530,8 @@ impl Open {
                 palette::QUICK_HINT
             } else if self.folders.is_some() {
                 palette::FOLDERS_HINT
+            } else if self.branches.is_some() {
+                palette::BRANCHES_HINT
             } else if self.todo_choices.is_some() {
                 "Open a to-do"
             } else if self.recent.is_some() {
@@ -555,6 +570,7 @@ impl Open {
                 _ if self.folders.as_ref().is_some_and(|f| f.list.is_none()) => {
                     "Looking for folders…"
                 }
+                _ if self.branches.is_some() && self.items.is_empty() => "Looking for branches…",
                 _ if self.tasks.as_ref().is_some_and(|t| t.rows.is_empty()) => {
                     "Looking for project commands…"
                 }
@@ -624,6 +640,13 @@ impl Open {
                     | Entry::Folder(_)
                     | Entry::FolderNote(_)
                     | Entry::TaskHeader(_) => None,
+                    Entry::Branch(index) => Some((
+                        palette::fuzzy_score(&typed, &self.branches.as_ref()?.rows[*index].0)?,
+                        i,
+                    )),
+                    Entry::NewBranch => {
+                        Some((palette::fuzzy_score(&typed, palette::NEW_BRANCH)?, i))
+                    }
                     Entry::Todo(index) => Some((
                         palette::fuzzy_score(&typed, &self.todo_choices.as_ref()?[*index].label)?,
                         i,
@@ -754,6 +777,7 @@ impl Window {
             }
             return;
         }
+        self.take_branches(replica, applied);
         let Some(open) = self.palette.open.as_mut() else {
             return;
         };
@@ -808,6 +832,7 @@ impl Window {
 
     pub(super) fn open_commands(&mut self, replica: &Replica) {
         self.palette.recent = replica.minor >= RECENT_SINCE;
+        self.palette.branches = replica.minor >= cellix_wire::branches::SINCE;
         self.palette.framed = self.foot.framed;
         self.palette.start = replica.minor >= cellix_wire::start_page::SINCE;
         self.palette.tasks = replica.minor >= PROJECT_TASKS_SINCE;
@@ -975,6 +1000,9 @@ impl Window {
         if let Some(folders) = self.palette.open.as_mut().and_then(|o| o.folders.as_mut()) {
             folders.enter = true;
             return Vec::new();
+        }
+        if let Some(out) = self.pick_branch(replica) {
+            return out;
         }
         if let Some(open) = self.palette.open.as_ref() {
             if open.waiting.is_some() {
@@ -1178,6 +1206,9 @@ impl Window {
             return Some(self.watch_todos(replica));
         }
         if let Some(out) = self.folder_command(replica, command) {
+            return Some(out);
+        }
+        if let Some(out) = self.branch_command(replica, command) {
             return Some(out);
         }
         if let Some(out) = self.start_command(replica, command) {

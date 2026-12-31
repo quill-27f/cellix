@@ -258,6 +258,46 @@ impl Window {
         )]
     }
 
+    /// A comment that asks the agent about a problem, as frames start one: the server holds
+    /// where it is and the code round it.
+    pub(in crate::state::window) fn ask_about_problem(
+        &mut self,
+        replica: &Replica,
+        file: &str,
+        item: &cellix_wire::problems::Item,
+    ) -> Vec<Out> {
+        if self.comments.writing.is_some() {
+            self.said = Some("Finish your open comment first".into());
+            return Vec::new();
+        }
+        self.show_panel(Panel::Comments);
+        self.side.focused = true;
+        self.comments.lit = None;
+        self.comments.words = None;
+        self.comments.undo_keys = false;
+        self.comments.reveal = true;
+        self.comments.draft_number += 1;
+        self.comments.can_attach = true;
+        let number = self.comments.draft_number;
+        let message = item.message.trim().to_owned();
+        let mut draft = Draft::on_file(file.to_owned(), item.line as usize + 1, String::new());
+        draft.about = Some(About::Problem { message });
+        (draft.ask, draft.code) = (true, true);
+        self.comments.writing = Some(Writing {
+            source: Source::Recommendation(number),
+            draft,
+            pending: None,
+            stale: false,
+        });
+        let press = cellix_wire::problems::Press::Ask {
+            file: file.to_owned(),
+            item: item.clone(),
+            draft: number,
+        };
+        let shell = cellix_wire::state::SHELL;
+        self.act_on(replica, shell, cellix_wire::state::Action::Problems(press))
+    }
+
     pub(crate) fn begin_comment(
         &mut self,
         replica: &Replica,

@@ -124,7 +124,6 @@ pub fn kind_group(kind: u64) -> (u8, &'static str) {
 pub use shared::kind_icon;
 
 impl Item {
-    /// A row that only divides the others, which the keyboard and filtering step over.
     /// A row of the folder finder as it's drawn, None for any other list's.
     fn folder_row(&self) -> Option<FolderRow> {
         use crate::folders::{Making, NewOption};
@@ -154,6 +153,7 @@ impl Item {
         })
     }
 
+    /// A row that only divides the others, which the keyboard and filtering step over.
     pub fn divider(&self) -> bool {
         matches!(self, Self::Gap | Self::Header(_) | Self::Note(_))
     }
@@ -181,7 +181,7 @@ impl Item {
             | Self::Todo(name, _, _)
             | Self::SourceMatch(name, _, _) => name,
             Self::Symbol(symbol) => &symbol.name,
-            Self::NewBranch => "New branch…",
+            Self::NewBranch => cellix_components::palette::NEW_BRANCH,
             Self::Gap => "",
         }
     }

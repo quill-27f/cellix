@@ -6029,16 +6029,12 @@ fn the_foots_bell_says_where_what_waits_is_and_the_rest_say_what_they_lack() {
     );
     let branch = spot_of(&f, FootItem::Branch);
     f.press(branch, 7);
-    assert_eq!(
-        f.window.said.as_deref(),
-        Some("Switching branches isn't in this window yet")
-    );
+    assert!(f.window.palette.is_open(), "the list of branches");
+    f.window.palette.close();
     let problems = spot_of(&f, FootItem::Problems);
     f.press(problems, 7);
-    assert_eq!(
-        f.window.said.as_deref(),
-        Some("The list of problems isn't in this window yet")
-    );
+    assert!(f.window.side.shows(side::Panel::Problems));
+    assert_eq!(f.window.said.as_deref(), None,);
     // A server before the Settings page has none to send.
     let settings = spot_of(&f, FootItem::Settings);
     f.press(settings, 7);

@@ -992,6 +992,7 @@ impl Link {
         if !self.agents {
             shell.agents = None;
             shell.consent = None;
+            shell.problem_list = None;
             shell.start = None;
         }
         if !self.plans {
@@ -2030,6 +2031,45 @@ impl Link {
                 })
                 .map_err(|why| (Outcome::Rejected, why))
             }
+            Action::Problems(press) if self.agents && id == SHELL => {
+                use crate::app::problems::Pressed;
+                let done = app.state_problem_press(press);
+                done.and_then(|done| match done {
+                    Pressed::Nothing => Ok(()),
+                    Pressed::Opened(id, line) => {
+                        let line = Some(line.saturating_add(1));
+                        self.programs.pending.push(Change::Opened { id, line });
+                        Ok(())
+                    }
+                    Pressed::Asked(draft, about) => self.comments.hold(app, draft, about),
+                })
+                .map_err(|why| (Outcome::Rejected, why))
+            }
+            Action::Branches(press)
+                if self.agents && id == SHELL && app.state_question().is_none() =>
+            {
+                use cellix_wire::branches::{List, Press};
+                let before = app.take_said();
+                let done = match press {
+                    Press::List => {
+                        let list = List {
+                            serial: act.serial,
+                            rows: app.branch_rows(),
+                        };
+                        self.programs.pending.push(Change::Branches(list));
+                        Ok(())
+                    }
+                    Press::Switch(name) => app.state_branch(&name, false),
+                    Press::New(name) => app.state_branch(name.trim(), true),
+                    Press::Unknown => Err("Update the server to do that with branches".into()),
+                };
+                let said = app.take_said();
+                app.say(before);
+                if !said.is_empty() {
+                    self.tell(said);
+                }
+                done.map_err(|why| (Outcome::Rejected, why))
+            }
             Action::StartPage(press)
                 if self.agents
                     && id == SHELL
@@ -2954,6 +2994,8 @@ impl Link {
             | Action::Consent { .. }
             | Action::StartPage(_)
             | Action::Folders(_)
+            | Action::Branches(_)
+            | Action::Problems(_)
             | Action::Port { .. }
             | Action::Plan { .. }
             | Action::Setup(_)

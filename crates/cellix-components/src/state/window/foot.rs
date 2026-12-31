@@ -634,14 +634,8 @@ impl Window {
                 self.said = Some(bell_said(self.foot.first.as_ref()));
                 Vec::new()
             }
-            FootItem::Branch => {
-                self.said = Some("Switching branches isn't in this window yet".into());
-                Vec::new()
-            }
-            FootItem::Problems => {
-                self.said = Some("The list of problems isn't in this window yet".into());
-                Vec::new()
-            }
+            FootItem::Branch => self.open_branches(replica),
+            FootItem::Problems => self.toggle_problems(replica),
             // Compass's is its own (`compass_input`); Workspaces and Quit are the client's.
             FootItem::Compass | FootItem::Workspaces | FootItem::Quit => Vec::new(),
         }

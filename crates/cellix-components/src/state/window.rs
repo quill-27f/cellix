@@ -35,6 +35,7 @@ mod plan;
 mod ports;
 mod prediction;
 mod preview;
+mod problem_list;
 mod problems;
 mod program;
 mod project;
@@ -180,6 +181,8 @@ pub enum Hit {
     AgentsClose,
     Ports,
     PortsClose,
+    Problems,
+    ProblemsClose,
     Comments,
     CommentsClose,
     Preview(ObjectId),
@@ -342,6 +345,7 @@ pub struct Window {
     setting_up_reviewers: Option<u64>,
     reviewers: Option<cellix_wire::state::Reviewers>,
     ports: ports::Part,
+    problem_list: problem_list::Part,
     comments: comments::Part,
     setup: Option<Box<setup::Part>>,
     opening_setup: Option<(u64, String)>,
@@ -503,6 +507,7 @@ impl Window {
             setting_up_reviewers: None,
             reviewers: None,
             ports: Default::default(),
+            problem_list: Default::default(),
             comments: Default::default(),
             setup: None,
             opening_setup: None,
@@ -1690,6 +1695,9 @@ impl Window {
                     measure,
                     !floats && self.plan.feedback.is_none(),
                 );
+            } else if self.side.shows(side::Panel::Problems) {
+                let clear = !floats && self.plan.feedback.is_none();
+                self.draw_problems(replica, area, grid, (measure, clear));
             } else if self.side.shows_ports() {
                 self.draw_ports(
                     replica,
@@ -1998,6 +2006,7 @@ impl Window {
             self.memory_tip(grid, look, replica);
             self.corner_tip(grid, look);
             self.side_tab_tip(grid, look, replica);
+            self.problem_tip(replica, grid, measure);
         }
         self.machine_menu(measure, !floats);
         self.reviewer_menu(measure, !floats);
@@ -2197,6 +2206,15 @@ impl Window {
                     Pointer::Pointer
                 } else {
                     Pointer::Default
+                }
+            }
+            None if self.side.shows(side::Panel::Problems)
+                && layout.side.is_some_and(|s| over(s.body)) =>
+            {
+                let area = layout.side.unwrap();
+                match self.problems_points(replica, area, y) {
+                    true => Pointer::Pointer,
+                    false => Pointer::Default,
                 }
             }
             None if self.side.shows_ports() && layout.side.is_some_and(|s| over(s.body)) => {
@@ -3007,6 +3025,7 @@ impl Window {
             if self.side.active.is_none()
                 && self.side.focused
                 && (self.side.shows_ports()
+                    || self.side.shows(side::Panel::Problems)
                     || self.side.shows(side::Panel::Agents)
                     || self.side.shows(side::Panel::Comments)
                     || self.visible_image().is_some())
@@ -3067,6 +3086,13 @@ impl Window {
             && !self.side.dragging
             && let Some(area) = area
             && let Some(out) = self.agents_input(replica, input, area)
+        {
+            return Some(out);
+        }
+        if self.side.has(side::Panel::Problems)
+            && !self.side.dragging
+            && let Some(area) = area
+            && let Some(out) = self.problems_input(replica, input, area, measure)
         {
             return Some(out);
         }
@@ -3798,6 +3824,8 @@ impl Window {
                     | Hit::AgentsClose
                     | Hit::Ports
                     | Hit::PortsClose
+                    | Hit::Problems
+                    | Hit::ProblemsClose
                     | Hit::Comments
                     | Hit::CommentsClose
                     | Hit::Preview(_)

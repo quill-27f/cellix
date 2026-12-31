@@ -709,6 +709,9 @@ pub struct Shell {
     /// Present only while this window has the Ports tab (1.57).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ports: Option<Box<[crate::ports::PortRow]>>,
+    /// Present only while this window has the Problems tab (1.107).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub problem_list: Option<Box<crate::problems::List>>,
     /// Present only while this window has the Agents tab (1.107).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agents: Option<Box<crate::agents_list::Panel>>,
@@ -1046,6 +1049,7 @@ pub enum Change {
     QuickList(QuickList),
     /// What the folder finder lists, for the window that searched (1.107).
     Folders(crate::folders::List),
+    Branches(crate::branches::List),
     QuickPicked {
         serial: u64,
         id: ObjectId,
@@ -1342,6 +1346,8 @@ pub enum Action {
     },
     Quick(Quick),
     Folders(crate::folders::Press),
+    Branches(crate::branches::Press),
+    Problems(crate::problems::Press),
     ReviewWith(ReviewWith),
     Worktree(WorktreePress),
     /// As Edit, for a typed character. Only a preceding character from

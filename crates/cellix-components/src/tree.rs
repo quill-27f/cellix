@@ -56,6 +56,14 @@ impl Header {
             .as_ref()
             .is_some_and(|(at, _, end)| x >= at - BRANCH_LEAD && x < *end)
     }
+
+    /// The cells whose middle is on it, in row `y`.
+    pub fn branch_cells(&self, y: u16) -> Option<Rect> {
+        let (at, _, end) = self.branch.as_ref()?;
+        let from = (at - BRANCH_LEAD).round().max(0.0) as u16;
+        let to = end.round() as u16;
+        (to > from).then(|| Rect::new(from, y, to - from, 1))
+    }
 }
 
 pub fn header_layout(

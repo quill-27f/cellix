@@ -569,6 +569,7 @@ fn golden_tree() -> Vec<Either> {
                     problems: (0, 0),
                     plan: None,
                     ports: None,
+                    problem_list: None,
                     agents: None,
                     consent: None,
                     start: None,
@@ -1061,6 +1062,28 @@ fn golden_program() -> Vec<Either> {
         })),
         Either::Client(ClientMsg::Act(Act {
             epoch: 9,
+            serial: 28,
+            target: cellix_wire::state::SHELL,
+            revision: 0,
+            action: Action::Problems(cellix_wire::problems::Press::Ask {
+                file: "src/lib.rs".into(),
+                item: cellix_wire::problems::Item {
+                    error: true,
+                    line: 2,
+                    message: "expected `;`".into(),
+                },
+                draft: 3,
+            }),
+        })),
+        Either::Client(ClientMsg::Act(Act {
+            epoch: 9,
+            serial: 27,
+            target: cellix_wire::state::SHELL,
+            revision: 0,
+            action: Action::Branches(cellix_wire::branches::Press::New("topic".into())),
+        })),
+        Either::Client(ClientMsg::Act(Act {
+            epoch: 9,
             serial: 26,
             target: cellix_wire::state::SHELL,
             revision: 0,
@@ -1141,6 +1164,17 @@ fn golden_program() -> Vec<Either> {
             through: 20,
             changes: vec![Change::Shell(Shell {
                 ports: Some(Box::new([port.clone()])),
+                problem_list: Some(Box::new(cellix_wire::problems::List {
+                    files: vec![cellix_wire::problems::File {
+                        name: "src/lib.rs".into(),
+                        items: vec![cellix_wire::problems::Item {
+                            error: true,
+                            line: 2,
+                            message: "expected `;`".into(),
+                        }],
+                    }],
+                    more: 1,
+                })),
                 ..Default::default()
             })],
         })),
@@ -3738,6 +3772,14 @@ fn golden_quick() -> Vec<Either> {
         say(
             21,
             8,
+            Change::Branches(cellix_wire::branches::List {
+                serial: 5,
+                rows: vec![("main".into(), "current".into())],
+            }),
+        ),
+        say(
+            21,
+            8,
             Change::Folders(cellix_wire::folders::List {
                 search: 7,
                 rows: vec![
@@ -4428,6 +4470,7 @@ fn a_shell_reads_across_1_13_and_1_16_both_ways() {
         problems: (2, 5),
         plan: None,
         ports: None,
+        problem_list: None,
         consent: None,
         start: None,
         agents: None,

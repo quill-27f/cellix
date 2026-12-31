@@ -30501,6 +30501,41 @@
     "passes": true
   },
   {
+    "id": "state-switch-branch",
+    "milestone": 17,
+    "title": "A state window switches branches from the foot and the Explorer, in the list frames have (#134, #516)",
+    "test": "a_state_window_switches_branches_from_the_list_frames_have",
+    "passes": true
+  },
+  {
+    "id": "state-new-branch",
+    "milestone": 17,
+    "title": "A state window makes a branch, and says in a dialog why one was refused (#134, #516)",
+    "test": "a_state_window_makes_a_branch_and_says_why_one_was_refused",
+    "passes": true
+  },
+  {
+    "id": "state-problems",
+    "milestone": 17,
+    "title": "The count of problems opens the same list on both routes, and a row goes to its place (#134, #517)",
+    "test": "the_problems_list_is_the_same_on_both_routes_and_a_row_goes_there",
+    "passes": true
+  },
+  {
+    "id": "state-problems-ask",
+    "milestone": 17,
+    "title": "Ask Agent on a problem in a state window writes a comment that asks about it (#134, #517)",
+    "test": "ask_agent_on_a_problem_writes_a_comment_that_asks_in_a_state_window",
+    "passes": true
+  },
+  {
+    "id": "state-problems-gone",
+    "milestone": 17,
+    "title": "A problem gone since it was shown opens nothing else (#134, #517)",
+    "test": "a_problem_gone_since_it_was_shown_opens_nothing_else",
+    "passes": true
+  },
+  {
     "id": "state-panel-button",
     "milestone": 17,
     "title": "A button at a narrow state window's top right hides the pane under the file and shows it (#134, #502)",

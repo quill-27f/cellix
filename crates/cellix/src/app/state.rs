@@ -347,6 +347,7 @@ impl App {
                 .view
                 .state_ports
                 .then(|| self.port_rows().into_boxed_slice()),
+            problem_list: self.state_problems(problems),
             agents: self.state_agents(),
             remote: None,
             disabled_starters: Default::default(),

@@ -12176,3 +12176,19 @@ Reviewed 68 pictures in target/tour-askb-{frame,state}-{cells,pixels}. Both rout
   now, once that word has gone.
 - Code keeps a column clear of the scrollbar on the state route, which frames don't: that stays, for the 8 px rule (#509).
 - Not checked: importing VS Code's settings from a state window over a real SSH connection.
+
+## 2027-01-01: a state window switches branches (#516)
+
+- The branch at the foot, over the Explorer and over Source Control opens the list frames have, and so does Git: Switch
+  Branch. The workspace lists its branches and moves only to one it still has; New branch… asks for a name. What git
+  refuses is said in the dialog frames have.
+
+## 2027-01-01: a state window lists problems (#517)
+
+- The count of problems at the foot opens the Problems tab. `cellix_components::problems` draws it on both routes; the
+  workspace sends the list while a window has it open, up to 1,000 problems, with how many more there are. A press names
+  the problem as it was shown, so one that has gone opens nothing else.
+- Ask Agent holds where the problem is and the code round it on the server, as Compass's Discuss does, and the comment
+  written on it asks the agent.
+- Still different: on frames a project command that ends with problems also puts the Problems tab in the pane, behind the
+  one in front. A state window has the count at the foot alone.

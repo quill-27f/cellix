@@ -18,6 +18,8 @@ pub(super) enum Prompt {
     Remote,
     /// The name of a new document.
     Document,
+    /// The name of a new branch.
+    Branch,
     /// The address a page's words are to link to.
     Link,
     /// The path of a picture for a page.
@@ -101,6 +103,12 @@ impl Window {
                         }
                         Prompt::Link => return self.page_link(replica, &typed),
                         Prompt::Document => return self.new_document(replica, typed),
+                        Prompt::Branch if typed.is_empty() => {}
+                        Prompt::Branch => {
+                            let press = cellix_wire::branches::Press::New(typed);
+                            let action = cellix_wire::state::Action::Branches(press);
+                            return self.act_on(replica, cellix_wire::state::SHELL, action);
+                        }
                         Prompt::Remote => {
                             return self
                                 .remote_press(replica, cellix_wire::remote::Press::Read(typed));
@@ -220,6 +228,7 @@ impl Window {
             Prompt::Line => self.preview_prompt().unwrap_or(ASKED),
             Prompt::Link => "Link address",
             Prompt::Image => "Image file",
+            Prompt::Branch => "New branch",
             Prompt::Document => "New document, such as notes.md",
             Prompt::Remote if area.w >= 41 => "Link to the doc  ·  Enter to continue",
             Prompt::Remote => "Link to the doc",

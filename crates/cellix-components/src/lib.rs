@@ -44,6 +44,7 @@ pub mod panels;
 pub mod ports;
 pub mod preview;
 pub mod private;
+pub mod problems;
 pub mod program_tabs;
 pub mod remote;
 pub mod review;
