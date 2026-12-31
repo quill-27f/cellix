@@ -30065,5 +30065,26 @@
     "title": "Ctrl+L keeps its prompt and destination in a text file (#495)",
     "test": "go_to_line_keeps_its_label_and_destination_on_a_text_file",
     "passes": true
+  },
+  {
+    "id": "state-page-switch",
+    "milestone": 17,
+    "title": "A page's source has the button that shows the page again (#501)",
+    "test": "a_state_pages_source_has_the_button_that_shows_the_page",
+    "passes": true
+  },
+  {
+    "id": "state-typed-colours",
+    "milestone": 17,
+    "title": "A line keeps its colours on its words as it is typed in, until the server's come (#501)",
+    "test": "a_lines_colours_move_with_its_words_as_it_is_typed_in",
+    "passes": true
+  },
+  {
+    "id": "state-colours-gone",
+    "milestone": 17,
+    "title": "A line an edit leaves with no colours is told so (#501)",
+    "test": "a_line_left_without_colours_by_an_edit_is_told_so",
+    "passes": true
   }
 ]

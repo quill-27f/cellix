@@ -164,7 +164,15 @@ fn a_file_dragged_as_the_cells_change_size_goes_to_no_agent() {
     app.set_measure(Rc::new(cellix_render::FontMeasure::new(19, 40)));
     let place = |app: &App| {
         if app.route.enabled() {
-            return shown(app, "alpha.txt");
+            // In the tree: the press opened the file, so its tab says its name now too.
+            let mut grid = Grid::new(app.size().0, app.size().1, app.background());
+            app.draw(&mut grid);
+            let row = (1..grid.height()).find_map(|y| {
+                let row = grid.row_text(y);
+                let at = row[..row.find("alpha.txt")?].chars().count() as u16;
+                (at < cellix_components::tree::WIDTH / 2).then_some((at, y))
+            });
+            return row.expect("the file's row in the tree");
         }
         let area = app.sidebar_area().expect("the explorer");
         let at = (app.explorer.entries.iter())

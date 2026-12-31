@@ -70,6 +70,22 @@ impl Window {
             .then(|| Rect::new(tabs.x, 1, tabs.w, 1))
     }
 
+    /// The button between a page and its source, where the row under the tabs has no tools: over
+    /// a page's source, and over a page too narrow for them.
+    pub(super) fn page_switch(&self, replica: &Replica) -> Option<(Rect, &'static str)> {
+        let free = self.strip_row() != 0
+            && self.remote_tab().is_none()
+            && self.over().is_none()
+            && self.page_tools_row(replica).is_none()
+            && replica.minor >= cellix_wire::state::WRAP_SINCE;
+        let id = self.file().filter(|_| free)?;
+        let name = match self.page_or_source(replica, id)? {
+            true => "Show Source",
+            false => "Show Page",
+        };
+        Some((toolbar::page_switch(self.layout().tabs, name)?, name))
+    }
+
     pub(super) fn draw_page_tools(&self, replica: &Replica, grid: &mut Grid, row: Rect) {
         let theme = &self.theme;
         let Some(page) = self.page_shown() else {
@@ -143,8 +159,13 @@ impl Window {
         else {
             return None;
         };
-        let row = self.page_tools_row(replica)?;
         let (x, y) = (x.max(0.0) as u16, y.max(0.0) as u16);
+        if (self.page_switch(replica)).is_some_and(|(cell, _)| cell.contains(x, y)) {
+            self.side.focused = false;
+            let show = cellix_wire::state::Action::Command("markdown_preview".into());
+            return Some(self.act(replica, show));
+        }
+        let row = self.page_tools_row(replica)?;
         if !row.contains(x, y) {
             return None;
         }

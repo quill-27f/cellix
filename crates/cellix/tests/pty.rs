@@ -14325,7 +14325,9 @@ exec sleep 30
             // painted sooner than its cells: found where it's painted (#190).
             r#"["click",["Cancel", 1, 0, -1, true]]"#.into(),
             r#"["until","You control this page"]"#.into(),
-            request("browser read", "blocked"),
+            // Waited for, as a refusal comes at once: started behind the presses after it, it
+            // could come when agents have the browser again, and wasn't refused.
+            r#"["run","\"$TEST_CLI\" browser read >\"$HOME/blocked\" 2>&1 </dev/null"]"#.into(),
             r#"["click",["Site access", 1, 0, -1, true]]"#.into(),
             r#"["until","You control the browser"]"#.into(),
             r#"["click",["Let agent drive", 4, 0, 0, true]]"#.into(),

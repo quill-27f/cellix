@@ -2319,6 +2319,8 @@ fn a_descriptions_wheel_steps_as_a_pages_does() {
     app.open(&root.join("notes.md")).unwrap();
     assert!(app.editors[0].rendered, "a rendered page");
     app.run(Command::ShowTodos);
+    // Laid out, as a person has it before the wheel turns.
+    screen(&app);
 
     // How far each event moved the page, at a gap between events, and then the description.
     let gap = |app: &App, ms: u64| app.clock.advance(std::time::Duration::from_millis(ms));
@@ -2328,7 +2330,7 @@ fn a_descriptions_wheel_steps_as_a_pages_does() {
             .map(|_| {
                 let top = |app: &App| {
                     app.route
-                        .window(|w| w.panes[w.focus].view().top as usize)
+                        .window(|w| w.page_top().expect("the page"))
                         .unwrap_or_else(|| app.editors[0].top())
                 };
                 let before = top(app);

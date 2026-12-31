@@ -21963,10 +21963,7 @@ impl App {
         } else {
             "Show Page"
         };
-        let main = self.main_area();
-        let width = name.chars().count() as u16 + 2;
-        let x = main.right().checked_sub(width + 1)?;
-        Some((Rect::new(x, 1, width, 1), name))
+        Some((toolbar::page_switch(self.main_area(), name)?, name))
     }
 
     fn show_explorer(&mut self) {
@@ -34797,59 +34794,23 @@ impl App {
             measures::PATH_TEXT,
         );
         if let Some((cell, name)) = self.page_switch() {
-            // A quiet button, lighter when pointed at, as every one that isn't the main one.
-            let behind = grid.cell(cell.x, cell.y).style.bg;
-            let quiet = self.view.theme.quiet_button(behind);
-            let fill = if self.view.hover.is_some_and(|h| cell.contains(h.0, h.1)) {
-                self.view.theme.quiet_button(quiet)
-            } else {
-                quiet
-            };
-            let cells = format!("{name:^width$}", width = cell.w as usize);
-            // Painted, the cells keep their ground and the chip alone is filled.
-            let label = Style {
-                fg: self.view.theme.text.fg,
-                bg: if self.view.measure.in_cells() {
-                    fill
-                } else {
-                    behind
-                },
-                ..style
-            };
-            // Shorter than the row's control where a row has room: as tall as one, it stood
-            // 4 px under the tab line over it. Lowered to stand as far under that line as
-            // its end is from the sheet's side, a column from it: in its row's middle it was
-            // 7 px under the line and 16 from the side.
-            let from = grid.painted_so_far();
-            grid.row_button((cell.x, cell.y), &cells, name, fill, label);
-            if let Some((drop, _)) = self.page_switch_stands().filter(|(drop, _)| *drop > 0.0) {
-                grid.lift_since(from, -drop);
-            }
+            toolbar::draw_page_switch(
+                grid,
+                (cell, name),
+                self.view.hover,
+                (&self.view.theme, &*self.view.measure),
+            );
         }
-    }
-
-    /// How far the page's Show Source button is lowered in its row, and where its foot
-    /// stands, in rows from its row's top, where rows have room to lower it in. The line's
-    /// own pixels and then the air the side has, which is a column less the side's line.
-    fn page_switch_stands(&self) -> Option<(f32, f32)> {
-        let (wide, tall) =
-            self.view.measure.cell_pixels().filter(|_| {
-                measures::roomy(&*self.view.measure) && !self.view.measure.in_cells()
-            })?;
-        let tall = tall as f32;
-        let line = tall / self.view.measure.row_air().max(1.0);
-        let (top, foot) = cellix_render::row_button_in_row(tall, line);
-        let unit = cellix_render::UNIT as f32;
-        let drop = (((wide as f32 - top) / tall * unit).ceil() / unit).max(0.0);
-        Some((drop, foot / tall + drop))
     }
 
     /// How far into the top of a pane's scrollbar the page's Show Source button reaches, with
     /// `LINE_AIR` under it, in rows: the thumb starts under that. At the top of its track it
     /// stood 2 px under the button's foot and 5 px right of it (65, 66).
     fn scrollbar_clear(&self, area: Rect) -> f32 {
-        let (Some((cell, _)), Some((_, foot))) = (self.page_switch(), self.page_switch_stands())
-        else {
+        let (Some((cell, _)), Some((_, foot))) = (
+            self.page_switch(),
+            toolbar::page_switch_stands(&*self.view.measure),
+        ) else {
             return 0.0;
         };
         // Only the scrollbar under the button: the pane at the main area's right.
@@ -73447,6 +73408,7 @@ def held():
         app.open(&intro).unwrap();
         typed(&mut app, "Zero ");
         app.open(&root).unwrap();
+        app.handle(Event::Tick);
         let text = screen(&app).text();
         assert!(text.contains("6 words in the paper"), "{text}");
 

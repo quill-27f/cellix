@@ -3,8 +3,9 @@
 //! agent keeps the same tools.
 
 use cellix_input::Format;
-use cellix_render::{Bounds, Font, Grid, Icon, Paint, Rect, Rgb, Style, units};
+use cellix_render::{Bounds, Font, Grid, Icon, Measure, Paint, Rect, Rgb, Style, units};
 
+use crate::measures;
 use crate::theme::Theme;
 
 /// Size of the count over a view button.
@@ -265,6 +266,61 @@ pub fn kernel_words_fit(row: Rect, bar: Bar) -> bool {
     ];
     let wanted: usize = parts.into_iter().chain(all).map(usize::from).sum();
     wanted <= usize::from(row.w)
+}
+
+/// Where the button between a page and its source stands, at the end of the row under the tabs
+/// in `main`.
+pub fn page_switch(main: Rect, name: &str) -> Option<Rect> {
+    let width = name.chars().count() as u16 + 2;
+    let x = main.right().checked_sub(width + 1)?;
+    Some(Rect::new(x, 1, width, 1))
+}
+
+/// How far that button is lowered in its row, and where its foot stands, in rows from its row's
+/// top, where rows have room to lower it in. The line's own pixels and then the air the side
+/// has, which is a column less the side's line.
+pub fn page_switch_stands(measure: &dyn Measure) -> Option<(f32, f32)> {
+    let roomy = measures::roomy(measure) && !measure.in_cells();
+    let (wide, tall) = measure.cell_pixels().filter(|_| roomy)?;
+    let tall = tall as f32;
+    let line = tall / measure.row_air().max(1.0);
+    let (top, foot) = cellix_render::row_button_in_row(tall, line);
+    let unit = units(1.0) as f32;
+    let drop = (((wide as f32 - top) / tall * unit).ceil() / unit).max(0.0);
+    Some((drop, foot / tall + drop))
+}
+
+/// That button, called `name`: quiet, and lighter when pointed at, as every one that isn't the
+/// main one.
+pub fn draw_page_switch(
+    grid: &mut Grid,
+    (cell, name): (Rect, &str),
+    hover: Option<(u16, u16)>,
+    (theme, measure): (&Theme, &dyn Measure),
+) {
+    let behind = grid.cell(cell.x, cell.y).style.bg;
+    let quiet = theme.quiet_button(behind);
+    let fill = if hover.is_some_and(|h| cell.contains(h.0, h.1)) {
+        theme.quiet_button(quiet)
+    } else {
+        quiet
+    };
+    let cells = format!("{name:^width$}", width = cell.w as usize);
+    // Painted, the cells keep their ground and the chip alone is filled.
+    let label = Style {
+        fg: theme.text.fg,
+        bg: if measure.in_cells() { fill } else { behind },
+        ..theme.breadcrumb
+    };
+    // Shorter than the row's control where a row has room: as tall as one, it stood 4 px under
+    // the tab line over it. Lowered to stand as far under that line as its end is from the
+    // sheet's side, a column from it: in its row's middle it was 7 px under the line and 16
+    // from the side.
+    let from = grid.painted_so_far();
+    grid.row_button((cell.x, cell.y), &cells, name, fill, label);
+    if let Some((drop, _)) = page_switch_stands(measure).filter(|(drop, _)| *drop > 0.0) {
+        grid.lift_since(from, -drop);
+    }
 }
 
 /// The buttons that fit in `row`, styles first and Export at the far end.

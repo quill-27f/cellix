@@ -66,15 +66,21 @@ impl Window {
     /// Whether `id` is shown as its page here: a file the server has as one, short enough, in
     /// a client that can. Its suggestions and Vim's keys are its source's for now.
     pub(super) fn as_page(&self, replica: &Replica, id: ObjectId) -> bool {
+        self.page_or_source(replica, id) == Some(true)
+    }
+
+    /// Whether `id` is shown as its page or as its source, where this window can show either.
+    pub(super) fn page_or_source(&self, replica: &Replica, id: ObjectId) -> Option<bool> {
         let plan = replica.shell.plan.as_ref();
-        !self.vim.enabled()
+        let tab = replica.shell.tabs.iter().find(|t| t.id == id)?;
+        let facts = tab.facts.as_ref()?;
+        let can = !self.vim.enabled()
             && !self.remote.wraps(id)
             && plan.is_none_or(|p| p.document != id)
-            && (replica.shell.tabs.iter().find(|t| t.id == id)).is_some_and(|tab| {
-                (self.page.documents).is_some_and(|with| with.opens(&tab.path))
-                    && (tab.facts.as_ref()).is_some_and(|f| f.writing && !f.tracking)
-            })
-            && (replica.doc(id)).is_some_and(|d| d.known && d.head.bytes <= MOST)
+            && (self.page.documents).is_some_and(|with| with.opens(&tab.path))
+            && !facts.tracking
+            && (replica.doc(id)).is_some_and(|d| d.known && d.head.bytes <= MOST);
+        can.then_some(facts.writing)
     }
 
     /// The lines a page needs: all of them.
@@ -189,6 +195,11 @@ impl Window {
     pub(super) fn page_shown(&self) -> Option<&dyn Document> {
         let open = self.page.open.get(&(self.focus, self.file()?))?;
         Some(&*open.page)
+    }
+
+    /// The first row in view of the page in the pane in use, where it shows one.
+    pub fn page_top(&self) -> Option<usize> {
+        self.page_shown().map(|page| page.top())
     }
 
     /// The page the keyboard is on.

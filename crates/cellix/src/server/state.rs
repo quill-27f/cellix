@@ -643,18 +643,27 @@ pub(super) fn hash_of(runs: &impl std::hash::Hash) -> u64 {
     hasher.finish()
 }
 
+/// Stands for the hash of colours a window has that may not be the line's: it's told again,
+/// even that there are none.
+const UNSURE: u64 = 0;
+
 /// Moves the colours a window holds across a splice at byte `at`, at line `first`, that
 /// takes a document of `before` lines to `after`, inserting `insert`, as its replica moves
-/// them: those of the lines it touched go, those after it move.
+/// them: those of the lines it touched go, those after it move. Of an edit within one line the
+/// window keeps what it had there till it's told, so it's told even if that's nothing.
 fn move_colours(held: &mut BTreeMap<u32, u64>, first: u32, before: u32, after: u32, insert: &str) {
     let added = break_ends(insert).count() as i64;
     let moved = i64::from(after.max(1)) - i64::from(before.max(1));
     let removed = (added - moved).max(0) as u32;
     let mut kept = std::mem::take(held);
+    let own = added == 0 && removed == 0 && kept.contains_key(&first);
     let rest = kept.split_off(&(first + removed + 1));
     kept.retain(|line, _| *line < first);
     for (line, hash) in rest {
         kept.insert((i64::from(line) + moved) as u32, hash);
+    }
+    if own {
+        kept.insert(first, UNSURE);
     }
     *held = kept;
 }
@@ -1448,7 +1457,13 @@ impl Link {
                                 );
                                 Some((now, colours))
                             }
-                            _ => None,
+                            (Some(_), _) => {
+                                let lines = watched.interest.iter().flat_map(|r| r.start..r.end);
+                                let last = rope.len_lines() as u32;
+                                let lines = lines.filter(|line| *line < last);
+                                Some((now, lines.map(|line| (line, UNSURE)).collect()))
+                            }
+                            (None, _) => None,
                         };
                         let mut from = held;
                         for s in splices {

@@ -355,9 +355,11 @@ mod tests {
 
     #[test]
     fn a_window_whose_socket_file_went_takes_it_back_and_leaves_another_windows() {
-        // Beside the sockets, the only place one is answered (0.40.1).
+        // Beside the sockets, the only place one is answered (0.40.1), in a folder of its own: a
+        // window only tries for the folder's lock, and every other test's window takes it too.
         let dir = tempfile::tempdir().unwrap();
-        let path = path_for(dir.path());
+        let folder = path_for(dir.path()).with_extension("own");
+        let path = folder.join("b.sock");
         let hello = |path: &Path| -> bool {
             let Ok(mut stream) = UnixStream::connect(path) else {
                 return false;
@@ -383,6 +385,7 @@ mod tests {
         assert_eq!(mode & 0o777, 0o600, "for this user alone (0.40.1)");
         drop(first);
         assert!(!path.exists());
+        std::fs::remove_dir(folder).unwrap();
     }
 
     #[test]

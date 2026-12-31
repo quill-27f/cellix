@@ -11820,3 +11820,13 @@ tests passed. The seven shared App checks passed on state too. Clippy
 passed on five crates. The three Desktop tests passed on the earlier
 9be58bcf2 tip and are queued again. Images in the side pane follow
 this PDF-only series.
+
+## 2026-12-31 · What the state route had lost since 0.41.9 (#501)
+
+- Thirteen App tests that passed on the state route at 0.41.9 failed in the audit of 31 December. Five are Neovim's, a known gap. Of the other eight, two were faults in the window, and they're fixed:
+  - A page's source had no Show Page button. It's back, drawn and placed by the code frames use (`toolbar::page_switch`), and it stands over a page too narrow for its tools too.
+  - A line went plain as a letter was typed in it and got its colours back when the server had read it. Its colours now move with its words, by bytes, until the server's come. The server tells a window of a line that has none left, which it kept before where no highlighter reads the file.
+- Four were the tests: the paper's word count came a turn after the screen was taken; a dragged file's second press found the file's new tab rather than its row; the wheel's test read the source's place, not the page's; and the browser socket's test shared its folder's lock with every other test's window, so on a busy run its only try could lose. That one draws nothing. It has a folder of its own now.
+- Two are gaps that were there: comment cards beside a page (`a_cards_edit_and_delete_are_quiet_in_both_themes`), and several selections on one (`ctrl_d_gathers_the_same_word_and_typing_replaces_them_all`).
+- Another test race, met in the full run: `pty_terminal_browser_refuses_and_cancels_agent_requests` started a read behind the press that gives agents the browser back, so a read that came late wasn't refused. It waits for the refusal now.
+- Unverified: pictures of the button, and typing over a real SSH link.
