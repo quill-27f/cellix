@@ -92,10 +92,10 @@ pub(super) fn empty_pair(doc: &Doc, at: u64) -> Option<(u64, u64)> {
 }
 
 /// The closing ones a press steps over where they already stand.
-const CLOSING: [char; 6] = [')', ']', '}', '"', '`', '\''];
+pub(super) const CLOSING: [char; 6] = [')', ']', '}', '"', '`', '\''];
 
 /// What closes `c`, where `c` opens a pair.
-fn closing(c: char) -> Option<char> {
+pub(super) fn closing(c: char) -> Option<char> {
     match c {
         '(' => Some(')'),
         '[' => Some(']'),

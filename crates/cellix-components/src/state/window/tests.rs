@@ -5823,6 +5823,7 @@ fn a_state_windows_foot_says_the_files_facts_as_the_frames_does() {
         final_newline: true,
         tracking: false,
         writing: false,
+        wrap: false,
     };
     let mut f = with_foot();
     // From a server before 1.89 there are none: the caret's place alone, as before.

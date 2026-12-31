@@ -73,6 +73,7 @@ impl Window {
             return Vec::new();
         }
         self.clear_carets();
+        self.panes[self.focus].reveal_match();
         self.project.panel.focus = None;
         let selected = (self.panes[self.focus].selection())
             .and_then(|(from, to)| Self::text_of(&self.shown(replica, id)?, from, to))
@@ -302,6 +303,7 @@ impl Window {
             return;
         };
         let pane = &mut self.panes[self.focus];
+        pane.reveal_match();
         pane.place((m.from.0, m.from.1 as usize), false);
         pane.place((m.to.0, m.to.1 as usize), true);
         let rows = pane.rows();
@@ -367,6 +369,14 @@ impl Window {
         let focused = finding.focused;
         match input {
             Input::Key { key: Key::Esc, .. } => Some(self.close_find(replica)),
+            Input::Key {
+                key: Key::F(3),
+                mods,
+                ..
+            } if !mods.ctrl && !mods.cmd && !mods.alt => {
+                self.step_find(if mods.shift { -1 } else { 1 });
+                Some(Vec::new())
+            }
             Input::Key { key, mods, .. } if focused => self.find_key(replica, *key, *mods),
             Input::Text(text) if focused => {
                 // Match pasted line endings exactly, including CRLF. This

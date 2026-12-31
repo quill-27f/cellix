@@ -48,6 +48,7 @@ mod todos;
 mod tree;
 mod typing;
 mod views;
+mod vim;
 mod worktree;
 mod wrapped;
 
@@ -217,6 +218,7 @@ pub struct Window {
     /// The editor in front has the window, until restored (`panes.rs`).
     editor_maximized: bool,
     pub prediction: Prediction,
+    vim: vim::Part,
     /// What was last asked for of each document.
     watched: HashMap<ObjectId, Vec<Lines>>,
     /// Where each press lands, from the last draw.
@@ -394,6 +396,7 @@ impl Window {
             focus: 0,
             editor_maximized: false,
             prediction: Prediction::default(),
+            vim: vim::Part::default(),
             watched: HashMap::new(),
             hits: Vec::new(),
             said: None,
@@ -776,7 +779,7 @@ impl Window {
     }
 
     fn take_applied(&mut self, replica: &mut Replica, applied: &Applied) -> Vec<Out> {
-        self.prediction.applied(replica, applied);
+        self.vim_applied(replica, applied);
         if let Some(writing) = self.comments.writing.as_mut() {
             let detached = writing.detached();
             writing.follow_source(replica, self.comments.draft_number);
@@ -787,6 +790,7 @@ impl Window {
         self.tree_on = replica.kinds.iter().any(|kind| kind == "Folder");
         self.take_machines(replica, applied);
         if applied.shell {
+            self.vim_setting(replica);
             self.plan.take(replica.shell.plan.as_ref(), replica.minor);
             let open: Vec<ObjectId> = replica.shell.tabs.iter().map(|t| t.id).collect();
             self.close_panes(&open);
@@ -921,7 +925,10 @@ impl Window {
             });
         }
         // What a program copied after this window's key or press (1.30).
-        out.extend((applied.copies.iter()).map(|(_, text)| Out::Clipboard(text.clone())));
+        for (_, text) in &applied.copies {
+            self.vim.register.clone_from(text);
+            out.push(Out::Clipboard(text.clone()));
+        }
         if applied.shell {
             out.extend(self.take_remote(replica, applied.snapshot));
         }
@@ -931,6 +938,8 @@ impl Window {
             self.comments.target = None;
         }
         self.follow_comment(replica);
+        self.vim_target();
+        out.extend(self.vim_history(replica));
         out.extend(self.replay(replica));
         out.extend(self.continue_setup(replica));
         out.extend(self.finish_launch(replica, applied));
@@ -958,6 +967,7 @@ impl Window {
         }
         let text = Self::text_of(&doc, copying.from, copying.to)?;
         self.done_copying();
+        self.vim.register.clone_from(&text);
         self.palette.copied_line = text
             .lines()
             .find(|line| !line.trim().is_empty())
@@ -982,6 +992,7 @@ impl Window {
 
     /// Asks for what the panes lack of the documents they show, and lets go of the others.
     pub fn watch(&mut self, replica: &mut Replica) -> Vec<Out> {
+        self.vim_mark(replica);
         self.lay_out();
         self.preview_quick(replica);
         self.finish_quick_jump(replica);
@@ -1030,6 +1041,16 @@ impl Window {
             }
         }
         if let Some((id, lines)) = self.comments.want
+            && let Some((_, wants)) = shown.iter_mut().find(|(d, _)| *d == id)
+        {
+            wants.push((lines, lines));
+        }
+        if let Some((id, lines, _)) = self.vim.pin
+            && let Some((_, wants)) = shown.iter_mut().find(|(d, _)| *d == id)
+        {
+            wants.push((lines, lines));
+        }
+        if let Some((id, lines)) = self.vim.need
             && let Some((_, wants)) = shown.iter_mut().find(|(d, _)| *d == id)
         {
             wants.push((lines, lines));
@@ -1197,9 +1218,13 @@ impl Window {
             && std::iter::once(view.caret.0)
                 .chain(view.anchor.map(|a| a.0))
                 .any(|line| meets(line.saturating_sub(1), line.saturating_add(1)));
-        if waits_there {
-            self.waiting.clear();
-            self.waiting_for = None;
+        if waits_there
+            || self
+                .vim
+                .need
+                .is_some_and(|(on, lines)| on == id && meets(lines.start, lines.end - 1))
+        {
+            self.cancel_vim_wait();
         }
         if (self.copying).is_some_and(|c| c.id == id && meets(c.from.0, c.to.0)) {
             self.done_copying();
@@ -1210,8 +1235,7 @@ impl Window {
     /// waiting for lines is dropped, and the window says so.
     fn refused_anything(&mut self, replica: &Replica) {
         let dropped = !self.waiting.is_empty() || self.copying.is_some();
-        self.waiting.clear();
-        self.waiting_for = None;
+        self.cancel_vim_wait();
         self.done_copying();
         self.refused = (self.panes.iter())
             .filter_map(|p| p.doc)
@@ -1402,7 +1426,6 @@ impl Window {
                     .finding
                     .as_ref()
                     .filter(|f| f.id == id && i == self.focus);
-                let marks = finding.map(|f| (f.matches.as_slice(), f.current));
                 // Plans and remote documents both need their whole paragraphs in view.
                 let prose = self.remote.wraps(id)
                     || replica
@@ -1411,12 +1434,15 @@ impl Window {
                         .as_ref()
                         .is_some_and(|p| p.document == id);
                 let stable = self.pending() == 0;
-                self.panes[i].wrap_prose(prose, stable);
                 let facts = (replica.shell.tabs.iter())
                     .find(|t| t.id == id)
                     .and_then(|t| t.facts.as_ref());
+                let wrap = prose
+                    || (replica.minor >= cellix_wire::state::WRAP_SINCE
+                        && facts.is_some_and(|f| f.wrap));
+                self.panes[i].set_wrap(wrap, stable);
                 self.panes[i].indent = facts.map_or(0, |f| f.indent as usize);
-                self.panes[i].draw(look, &doc, *area, (focused, keys, marks), grid);
+                self.panes[i].draw(look, &doc, *area, (focused, keys, finding), grid);
                 if replica.minor >= cellix_wire::source::SINCE && stable && !prose {
                     self.source
                         .draw_cards(grid, look, &doc, (i, &self.panes[i]), hover);
@@ -1514,6 +1540,7 @@ impl Window {
             if !self.prediction.is_empty() {
                 caret.push_str("·  ");
             }
+            caret.push_str(self.vim.mode());
             caret.push_str(&format!(
                 "Ln {}, Col {}",
                 line + 1,
@@ -1524,7 +1551,10 @@ impl Window {
         }
         let mut said = Vec::new();
         let count;
-        if let Some(words) = &self.said {
+        let command = self.vim.line();
+        if let Some(line) = command.as_deref().filter(|_| !page && !self.side.focused) {
+            said.push(line);
+        } else if let Some(words) = &self.said {
             let warning = replica
                 .comments
                 .as_ref()
@@ -1562,7 +1592,9 @@ impl Window {
             };
             said.push(&tracking);
         }
-        if !self.waiting.is_empty() {
+        if self.vim.need.is_some() {
+            said.insert(0, "Waiting for lines… Esc to cancel");
+        } else if !self.waiting.is_empty() && !self.vim.busy() {
             said.push("Waiting for the file's lines…");
         }
         // A picture replaces the editor but leaves the workspace bar and
@@ -2028,6 +2060,7 @@ impl Window {
     ) -> Vec<Out> {
         let before = self.in_view(replica);
         let out = self.input_within(replica, input, measure, now);
+        self.vim_target();
         self.keep_in_view(&before, replica);
         out
     }
@@ -2376,6 +2409,13 @@ impl Window {
 
     fn document_input(&mut self, replica: &mut Replica, input: &Input, names: bool) -> Vec<Out> {
         self.let_go_waiting(replica);
+        if self.vim.need.is_some()
+            && self.waiting.len() == 1
+            && matches!(input, Input::Key { key: Key::Esc, .. })
+        {
+            self.cancel_vim_wait();
+            return self.watch(replica);
+        }
         let mut out = Vec::new();
         if self.waiting.is_empty() {
             self.blocked = false;
@@ -2435,8 +2475,7 @@ impl Window {
                 self.said = Some(format!(
                     "{label} {went} before its lines came: what was typed there was dropped"
                 ));
-                self.waiting.clear();
-                self.waiting_for = None;
+                self.cancel_vim_wait();
             }
         }
     }
@@ -2457,6 +2496,9 @@ impl Window {
     /// since. Not where it's on its way, since asking again makes the answer coming an older
     /// watch's, which is dropped.
     fn ask_for_caret(&mut self, replica: &Replica) {
+        if self.vim.need.is_some() || self.vim.busy() {
+            return;
+        }
         let Some(id) = self.active() else {
             return;
         };
@@ -2698,11 +2740,24 @@ impl Window {
     fn take_input(&mut self, replica: &mut Replica, input: &Input, names: bool) -> Vec<Out> {
         // Waiting input can be replayed as a batch after its lines arrive.
         self.break_typing(input);
+        if self.vim.busy() {
+            self.blocked = true;
+            return Vec::new();
+        }
+        // In Vim, let the list take its own keys before the parser. Only
+        // passthrough keys, including Insert typing, reach the caret handlers.
+        let vim_key = self.vim.enabled() && matches!(input, Input::Key { .. });
+        if vim_key
+            && let Some(out) = self
+                .suggest_input(replica, input)
+                .or_else(|| self.vim_input(replica, input))
+        {
+            return out;
+        }
         if let Some(out) = self.caret_input(replica, input) {
             return out;
         }
-        // The list at the caret takes its keys and presses first (1.33).
-        if let Some(out) = self.suggest_input(replica, input) {
+        if !vim_key && let Some(out) = self.suggest_input(replica, input) {
             return out;
         }
         let mut out = match input {
@@ -3205,6 +3260,7 @@ impl Window {
         let (from, to) = self.panes[self.focus].selection()?;
         if let Some(text) = Self::text_of(&doc, from, to) {
             self.done_copying();
+            self.vim.register.clone_from(&text);
             self.palette.copied_line = text
                 .lines()
                 .find(|line| !line.trim().is_empty())

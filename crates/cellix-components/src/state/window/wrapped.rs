@@ -1,4 +1,4 @@
-//! Visual rows of plans and remote documents. Only continuation rows of lines already
+//! Visual rows of files, plans and remote documents. Only continuation rows of lines already
 //! held need entries. A missing line still has one row, so watches, edits
 //! and a saved scroll position always name places in the original file.
 use super::pane::{DocView, Place};
@@ -24,7 +24,7 @@ impl Row {
     pub fn last(self) -> usize {
         self.end.saturating_sub(1)
     }
-    fn position(self, doc: &Doc, target: usize) -> usize {
+    fn position(self, doc: &Doc, target: usize, tab: usize) -> usize {
         let Some(text) = doc.line(self.line).and_then(|s| s.get(self.byte..)) else {
             return self.start;
         };
@@ -35,7 +35,7 @@ impl Row {
             if at >= self.end {
                 break;
             }
-            let width = cells(glyph, column, TAB);
+            let width = cells(glyph, column, tab);
             if x + width > target {
                 break;
             }
@@ -46,7 +46,7 @@ impl Row {
         at.min(self.last())
     }
 
-    fn x(self, doc: &Doc, at: usize) -> usize {
+    pub(super) fn x(self, doc: &Doc, at: usize, tab: usize) -> usize {
         let text = doc
             .line(self.line)
             .and_then(|s| s.get(self.byte..))
@@ -58,7 +58,7 @@ impl Row {
             if pos > at {
                 break;
             }
-            column += cells(g, column, TAB);
+            column += cells(g, column, tab);
         }
         self.indent as usize + column - self.column
     }
@@ -72,13 +72,15 @@ pub(super) struct Wrapped {
     goal: Option<usize>,
     /// Predicted text can change without advancing the server revision.
     pub stable: bool,
+    tab: usize,
     laid: Option<(ObjectId, u64, u16, Vec<Lines>)>,
 }
 
 impl Wrapped {
-    pub fn lay_out(&mut self, id: ObjectId, doc: &Doc, width: u16) {
+    pub fn lay_out(&mut self, id: ObjectId, doc: &Doc, width: u16, tab: usize) {
         let held = doc.held();
         if self.stable
+            && self.tab == tab
             && self
                 .laid
                 .as_ref()
@@ -91,6 +93,7 @@ impl Wrapped {
         {
             return;
         }
+        self.tab = tab;
         self.laid = self
             .stable
             .then(|| (id, doc.head.revision, width, held.clone()));
@@ -104,13 +107,13 @@ impl Wrapped {
                     continue;
                 }
                 rows.clear();
-                wrap_line(text, line as usize, width, TAB, &mut rows);
+                wrap_line(text, line as usize, width, tab, &mut rows);
                 let mut glyphs = text.graphemes(true);
                 let (mut column, mut byte, mut at) = (0, 0, 0);
                 for part in rows.iter().skip(1) {
                     while at < part.start {
                         let glyph = glyphs.next().expect("a break within the line");
-                        column += cells(glyph, column, TAB);
+                        column += cells(glyph, column, tab);
                         byte += glyph.len();
                         at += glyph.chars().count();
                     }
@@ -188,13 +191,28 @@ impl Wrapped {
         })
     }
 
+    /// The column is measured on screen, including continuation indents.
+    /// Keep it even when a short intermediate row cannot reach it.
+    pub fn at_column(
+        &self,
+        doc: &Doc,
+        from: Place,
+        target: Row,
+        goal: &mut Option<usize>,
+    ) -> Place {
+        let x = *goal.get_or_insert_with(|| self.row(self.index(from)).x(doc, from.1, self.tab));
+        (target.line, target.position(doc, x, self.tab))
+    }
+
     pub fn step(&mut self, doc: &Doc, from: Place, key: Key) -> Option<Place> {
         let index = self.index(from);
         let row = self.row(index);
         if matches!(key, Key::Up | Key::Down) {
-            let goal = *self.goal.get_or_insert_with(|| row.x(doc, from.1));
             let target = self.vertical(doc, index, key);
-            return Some((target.line, target.position(doc, goal)));
+            let mut goal = self.goal;
+            let to = self.at_column(doc, from, target, &mut goal);
+            self.goal = goal;
+            return Some(to);
         }
         self.reset_goal();
         match key {
