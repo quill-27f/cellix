@@ -104,6 +104,8 @@ pub trait Document: Debug {
     fn place_at(&self, area: Rect, spot: (f32, u16)) -> u64;
     fn caret_cell(&self, area: Rect) -> Option<(f32, u16)>;
     /// The menu at the caret and whether a press keeps the selection.
+    /// A link at a byte, true for a file and false for a browser address.
+    fn file_link(&self, byte: u64) -> Option<bool>;
     fn menu_about(&self) -> crate::page_menu::About;
     fn holds(&self, byte: u64) -> bool;
     /// Moves, or changes the text, as the page does, and says what changed for the window to

@@ -1896,6 +1896,9 @@ impl Window {
         }
         let over = |r: Rect| r.contains(x, y);
         // With Ctrl or Cmd held, a hand over what a press there opens, as on frames.
+        if self.opens_links && self.link_at_page(self.pointer.0, y).is_some() {
+            return Pointer::Pointer;
+        }
         if self.opens_links
             && layout.side.is_some_and(|s| over(s.body))
             && (self.named_at(replica, self.pointer.0, self.pointer.1))
@@ -2496,6 +2499,20 @@ impl Window {
         // The Find bar's, over the file (1.33).
         if let Some(mut out) = self.find_input(replica, input, measure) {
             self.clamp(replica);
+            out.extend(self.watch(replica));
+            return out;
+        }
+        if let Input::Mouse {
+            kind: MouseKind::Left,
+            x,
+            y,
+            mods,
+            ..
+        } = input
+            && (mods.ctrl || mods.cmd)
+            && let Some(link) = self.link_at_page(*x, *y as u16)
+        {
+            let mut out = self.follow_page_link(replica, link, false);
             out.extend(self.watch(replica));
             return out;
         }

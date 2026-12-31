@@ -5258,6 +5258,21 @@ impl Editor {
         (first..=last).find(names)
     }
 
+    /// The text under a press, without opening anything on the machine that draws it.
+    pub fn page_link(&self, at: usize) -> Option<cellix_components::links::PageLink> {
+        use cellix_components::links::PageLink;
+        let rope = self.buffer.rope();
+        let at = at.min(rope.len_chars());
+        let line = rope.char_to_line(at);
+        let text = rope.line(line).to_string();
+        let column = at - rope.line_to_char(line);
+        if let Some(address) = crate::rendered::link_at(text.trim_end(), column) {
+            return Some(PageLink::from_address(address));
+        }
+        let (file, line) = cellix_components::links::place_in(text.trim_end(), column)?;
+        Some(PageLink::Path(file, line))
+    }
+
     pub fn menu_about(&self, notebook: bool) -> cellix_components::page_menu::About {
         cellix_components::page_menu::About {
             selected: self.selected_text().is_some(),

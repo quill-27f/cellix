@@ -2856,6 +2856,13 @@ fn golden_notebook() -> Vec<Either> {
             revision: 4,
             action: Action::Mention { from: 6, to: 55 },
         })),
+        Either::Client(ClientMsg::Act(Act {
+            epoch: 3,
+            serial: 30,
+            target: 33,
+            revision: 4,
+            action: Action::PageLink { at: 6, copy: false },
+        })),
         press(30, run),
         press(31, Press::Interrupt),
         Either::Server(ServerMsg::Delta(Delta {

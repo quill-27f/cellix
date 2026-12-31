@@ -40,6 +40,24 @@ pub struct About {
     pub latex: bool,
 }
 
+/// The two rows that come first when the page names a file or an address.
+pub fn link<A: Choice>(file: bool, open: A, copy: A) -> Vec<Item<A>> {
+    let (go, take) = if file {
+        ("Open File", "Copy Path")
+    } else {
+        ("Open Link", "Copy Link")
+    };
+    vec![Item::new(go, open), Item::new(take, copy)]
+}
+
+pub fn before<A: Choice>(mut link: Vec<Item<A>>, mut rest: Vec<Item<A>>) -> Vec<Item<A>> {
+    if let Some(first) = rest.first_mut() {
+        first.rule = true;
+    }
+    link.append(&mut rest);
+    link
+}
+
 pub fn items<A: Choice>(about: About, docked: bool, pick: impl Fn(Pick) -> A) -> Vec<Item<A>> {
     let item = |name: &'static str, action| Item::new(name, pick(action));
     let run = |name, command| item(name, Pick::Run(command));

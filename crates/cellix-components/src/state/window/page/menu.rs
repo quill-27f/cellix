@@ -32,7 +32,74 @@ impl Target {
     }
 }
 
+/// A press identifies a source byte. Neither the file name nor the
+/// browser address comes from the window.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Follow {
+    pane: usize,
+    id: ObjectId,
+    revision: u64,
+    at: u64,
+    file: bool,
+    predicted: bool,
+}
+
 impl Window {
+    pub(in crate::state::window) fn link_at_page(&self, x: f32, y: u16) -> Option<Follow> {
+        if self.over().is_some() {
+            return None;
+        }
+        let pane = self
+            .layout()
+            .panes
+            .iter()
+            .position(|a| a.contains(x as u16, y))?;
+        let id = self.panes[pane].doc?;
+        let open = self.page.open.get(&(pane, id))?;
+        let at = open.page.place_at(open.area, (x, y));
+        let file = open.page.file_link(at)?;
+        Some(Follow {
+            pane,
+            id,
+            revision: open.doc.head.revision,
+            at,
+            file,
+            predicted: self.pending() != 0,
+        })
+    }
+
+    pub(in crate::state::window) fn follow_page_link(
+        &mut self,
+        replica: &Replica,
+        link: Follow,
+        copy: bool,
+    ) -> Vec<Out> {
+        let Follow {
+            pane,
+            id,
+            revision,
+            at,
+            ..
+        } = link;
+        if replica.minor < cellix_wire::state::WRAP_SINCE {
+            self.said = Some("Update Cellix to follow links from this page".into());
+            return Vec::new();
+        }
+        if link.predicted
+            || self.pending() != 0
+            || !self.page_presented(pane, id)
+            || !self.as_page(replica, id)
+            || self.panes.get(pane).and_then(|p| p.doc) != Some(id)
+            || replica.doc(id).is_none_or(|d| d.head.revision != revision)
+        {
+            self.said = Some("The page changed. Press the link again".into());
+            return Vec::new();
+        }
+        self.focus = pane;
+        self.side.focused = false;
+        self.act_on(replica, id, Action::PageLink { at, copy })
+    }
+
     pub(in crate::state::window) fn page_presented(&self, pane: usize, id: ObjectId) -> bool {
         self.page
             .painting
@@ -75,6 +142,7 @@ impl Window {
             self.said = Some("The page changed. Open the menu again".into());
             return true;
         }
+        let link = self.link_at_page(x, at.1);
         let byte = open.page.place_at(open.area, (x, at.1));
         if !open.page.holds(byte)
             && let Some(place) = doc.position_of(byte)
@@ -103,6 +171,19 @@ impl Window {
                 })
             },
         );
+        let (items, at) = if let Some(link) = link {
+            let leading = page_menu::link(
+                link.file,
+                LinkPick::PageLink(link, false),
+                LinkPick::PageLink(link, true),
+            );
+            (
+                page_menu::before(leading, items),
+                (at.0, at.1.saturating_add(1)),
+            )
+        } else {
+            (items, at)
+        };
         let screen = Rect::new(0, 0, self.size.0, self.size.1);
         let mut menu = Menu::new(at, items, measure, screen);
         if menu.top() == 1 {
@@ -167,6 +248,8 @@ impl Window {
             Pick::Run(Command::MentionSelection) => {
                 if replica.minor < cellix_wire::state::WRAP_SINCE {
                     self.said = Some("Update Cellix to send this selection".into());
+                } else if self.pending() != 0 {
+                    self.said = Some("Wait for this edit before sending the selection".into());
                 } else if let Some((from, to)) = replica
                     .doc(target.id)
                     .and_then(|d| self.panes[target.pane].range(d))

@@ -311,6 +311,10 @@ impl Document for HeldPage {
         self.editor.caret_cell(area)
     }
 
+    fn file_link(&self, byte: u64) -> Option<bool> {
+        self.editor.page_link(self.char(byte))?.file()
+    }
+
     fn menu_about(&self) -> cellix_components::page_menu::About {
         self.editor.menu_about(self.notebook.is_some())
     }

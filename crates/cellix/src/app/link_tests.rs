@@ -744,7 +744,7 @@ fn word_on(app: &App, row: &str, word: &str) -> (u16, u16) {
     (text[..at].chars().count() as u16, y)
 }
 
-/// Waits until the side pane's terminal shows `want`.
+/// Waits for the words on the screen, including pages still receiving lines.
 fn shows(app: &mut App, want: &str) {
     let deadline = Instant::now() + BACKGROUND;
     while !screen(app).text().contains(want) {
@@ -840,4 +840,62 @@ fn a_document_named_from_an_agents_own_folder_opens() {
         "moved.md",
         &away.join("later/moved.md"),
     );
+}
+
+/// The target is off screen. A jump has to scroll the page to expose it,
+/// and opening another file must also put its text in this window.
+#[test]
+fn a_page_link_goes_to_its_heading_and_a_file_in_both_routes() {
+    for menu in [false, true] {
+        let (dir, mut app, _log) = project();
+        let source = format!(
+            "Read [the appendix](#more-notes).\n\n{}\nSee [the chart](chart.txt:2).\n\n## More Notes\n",
+            "Other lines.\n\n".repeat(55)
+        );
+        let page = dir.path().join("page.md");
+        fs::write(&page, &source).unwrap();
+        fs::write(dir.path().join("chart.txt"), "First\nThe chart is here\n").unwrap();
+        app.open(&page).unwrap();
+        let follow = |app: &mut App, words: &str| {
+            let at = find(&screen(app), words);
+            if menu {
+                right(app, at);
+                choose(app, "Open File");
+            } else {
+                ctrl_click(app, at);
+            }
+        };
+        shows(&mut app, "appendix");
+        assert!(!screen(&app).text().contains("More Notes"));
+        follow(&mut app, "appendix");
+        assert!(
+            screen(&app).text().contains("More Notes"),
+            "{}",
+            screen(&app).text()
+        );
+        follow(&mut app, "the chart");
+        assert!(
+            screen(&app).text().contains("The chart is here"),
+            "{}",
+            screen(&app).text()
+        );
+    }
+}
+
+#[test]
+fn a_page_uses_the_hosts_browser_for_a_web_link() {
+    for menu in [false, true] {
+        let (dir, mut app, log) = project();
+        let page = dir.path().join("page.md");
+        fs::write(&page, "Read [the docs](https://example.org/guide).\n").unwrap();
+        app.open(&page).unwrap();
+        let at = find(&screen(&app), "the docs");
+        if menu {
+            right(&mut app, at);
+            choose(&mut app, "Open Link");
+        } else {
+            ctrl_click(&mut app, at);
+        }
+        assert_eq!(opened(&log), "https://example.org/guide");
+    }
 }

@@ -25,6 +25,55 @@ pub fn place_in(line: &str, at: usize) -> Option<(String, Option<usize>)> {
     place_of(word.trim_end_matches(['.', ';', '!', '?']))
 }
 
+/// What a page's words name, before the host looks the file up.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PageLink {
+    Address(String),
+    Beside(String),
+    Path(String, Option<usize>),
+}
+
+impl PageLink {
+    pub fn from_address(address: String) -> Self {
+        // A scheme starts with a letter. A suffix such as guide.md:12 is a line.
+        if address.split_once(':').is_some_and(|(scheme, rest)| {
+            scheme.starts_with(|c: char| c.is_ascii_alphabetic())
+                && scheme
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || "+-.".contains(c))
+                && !rest
+                    .split(':')
+                    .next()
+                    .is_some_and(|n| n.parse::<u32>().is_ok())
+                && !(scheme.len() == 1 && rest.starts_with(['/', '\\']))
+        }) {
+            Self::Address(address)
+        } else {
+            Self::Beside(address)
+        }
+    }
+
+    /// A client can recognise a likely path. Only the host knows whether it exists.
+    pub fn file(&self) -> Option<bool> {
+        match self {
+            Self::Address(_) => Some(false),
+            Self::Beside(_) => Some(true),
+            Self::Path(file, line) => (line.is_some()
+                || file.contains(['/', '\\'])
+                || file
+                    .rsplit_once('.')
+                    .is_some_and(|(stem, end)| !stem.is_empty() && !end.is_empty()))
+            .then_some(true),
+        }
+    }
+}
+
+pub fn web_address(address: &str) -> bool {
+    (address.starts_with("https://") || address.starts_with("http://"))
+        && !address.chars().any(|c| c.is_control() || c.is_whitespace())
+        && url::Url::parse(address).is_ok_and(|url| url.has_host())
+}
+
 /// A word as a file and the line it names, as in `src/main.rs:12:5`.
 fn place_of(word: &str) -> Option<(String, Option<usize>)> {
     let word = word.trim_end_matches(':');

@@ -706,3 +706,109 @@ fn the_page_menu_cuts_copies_and_pastes_the_same_words() {
     settle(&mut core, &mut [&mut a]);
     assert_eq!(buffer_text(&core, "README.md"), source);
 }
+
+#[test]
+fn a_page_link_opens_from_the_documents_folder_in_only_the_asking_window() {
+    let source = "Read [these notes](notes.md#L3) or see the file notes.md:3.\n";
+    for (word, menu) in [("these", true), ("these", false), ("notes.md", false)] {
+        let (dir, mut core, mut a) = opened(source, (120, 44));
+        let notes = dir.path().join("notes.md");
+        std::fs::write(&notes, "# Notes\n\nMore here.\n").unwrap();
+        let mut b = StateClient::attach(&mut core, (120, 44));
+        settle(&mut core, &mut [&mut a, &mut b]);
+        if menu {
+            page_mouse(&mut a, word, MouseKind::Right, Default::default());
+            press_word(&mut a, "Copy Path");
+            settle(&mut core, &mut [&mut a, &mut b]);
+            let copied = a.copied.last().expect("the file's name");
+            assert_eq!(
+                dunce::canonicalize(copied).unwrap(),
+                dunce::canonicalize(&notes).unwrap()
+            );
+            assert!(b.copied.is_empty());
+            page_mouse(&mut a, word, MouseKind::Right, Default::default());
+            press_word(&mut a, "Open File");
+        } else {
+            page_mouse(
+                &mut a,
+                word,
+                MouseKind::Left,
+                Mods {
+                    ctrl: true,
+                    ..Default::default()
+                },
+            );
+        }
+        settle(&mut core, &mut [&mut a, &mut b]);
+        assert!(a.grid.text().contains("More here"), "{}", a.grid.text());
+        assert_eq!(caret(&a), (2, 0));
+        assert!(b.grid.text().contains("these notes"), "{}", b.grid.text());
+    }
+}
+
+#[test]
+fn a_state_page_link_may_open_a_regular_file_outside_the_workspace_but_never_a_custom_scheme() {
+    let outside = tempfile::tempdir().unwrap();
+    let path = outside.path().join("manual.txt");
+    std::fs::write(&path, "Other project guide\n").unwrap();
+    let text = format!(
+        "[application](custom://one) or [manual]({})\n",
+        path.display()
+    );
+    let (_dir, mut core, mut a) = opened(&text, (120, 44));
+    let ctrl = Mods {
+        ctrl: true,
+        ..Default::default()
+    };
+    page_mouse(&mut a, "application", MouseKind::Left, ctrl);
+    settle(&mut core, &mut [&mut a]);
+    assert!(
+        a.grid.text().contains("only opens http and https"),
+        "{}",
+        a.grid.text()
+    );
+    page_mouse(&mut a, "manual", MouseKind::Left, ctrl);
+    settle(&mut core, &mut [&mut a]);
+    assert!(
+        a.grid.text().contains("Other project guide"),
+        "{}",
+        a.grid.text()
+    );
+}
+
+#[test]
+fn a_page_link_is_resolved_against_the_pressed_revision_on_the_host() {
+    let source = "See [these notes](notes.txt)\n";
+    let (dir, mut core, mut a) = opened(source, (120, 44));
+    std::fs::write(dir.path().join("notes.txt"), "Unseen target\n").unwrap();
+    let id = a.state.window.active().unwrap();
+    let revision = a.state.replica.doc(id).unwrap().head.revision;
+    core.app_mut().state_edit(id, 0, 0, " ").unwrap();
+    assert!(
+        core.app_mut()
+            .state_page_link(id, revision, 7, false)
+            .unwrap_err()
+            .contains("changed")
+    );
+    settle(&mut core, &mut [&mut a]);
+    assert!(!a.grid.text().contains("Unseen target"));
+}
+
+#[test]
+fn the_web_address_on_a_state_pages_menu_is_the_link_behind_the_words() {
+    let source = "Read [the notes](https://example.org/notes) first.\n";
+    let (_dir, mut core, mut a) = opened(source, (130, 44));
+    page_mouse(&mut a, "notes", MouseKind::Right, Default::default());
+    let row = |word: &str| {
+        (0..a.grid.height())
+            .find(|&y| a.grid.row_text(y).contains(word))
+            .unwrap()
+    };
+    assert!(row("Open Link") < row("Copy Link") && row("Copy Link") < row("Show Source"));
+    press_word(&mut a, "Copy Link");
+    settle(&mut core, &mut [&mut a]);
+    assert_eq!(
+        a.copied.last().map(String::as_str),
+        Some("https://example.org/notes")
+    );
+}

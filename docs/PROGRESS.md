@@ -11942,3 +11942,9 @@ air with no new marks. No baseline changes. Full verify is for the merge.
 Both routes build the page menu in cellix-components. Cell colours and the selection types moved to core so the menu and the editor share them. The menu names the pane, displayed text and selection. The same guard protects the HTML conversion question and replacing an image. Send Selection to Agent names a checked byte range in unshipped 1.107. The clipboard stays in the client.
 
 35 focused checks, four shared App checks on state and all 15 wire goldens passed. The older a_right_click_anywhere_in_the_cells_taken_keeps_them_and_merges stays unchanged. Its paper.tex case still shows source on state and it reads the frame overlay. The Markdown counterpart above checks the selection and presses Merge Cells. Spelling suggestions and tracked changes still depend on a page having those facts. Tour and whole crate suites follow with the other page actions.
+
+## 2026-12-31 · Follow a link on the page (#486)
+
+Ctrl+press and the two menu rows name a byte in the displayed revision on unshipped 1.107. The host resolves the link from that text and folder. A pressed regular file may be outside the project, as on frames. Automatic figure loads keep the project boundary. State deliberately opens only HTTP and HTTPS in a browser and explains why it refuses other schemes. Frames keep their existing browser behaviour. Both routes now follow #heading through the live Markdown outline and recognise numbered lines in file links.
+
+All 15 wire goldens passed, along with 40 focused checks and three App tests forced to state. The new shared test waits for the long page to arrive and presses “the chart” to distinguish the link from chart.txt in the tree. Tour and Clippy follow.

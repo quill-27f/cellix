@@ -328,7 +328,7 @@ EXPECT = {
 # About how many scenes there are, to cut the tour into parts of a size. Count them with
 # TOUR_LIST=1 when scenes are added: too low a count puts every scene past it in the last part,
 # which then runs out of the guard's time (0.11.0's tour lost ten scenes that way).
-SCENES_IN_ALL = 1341 if CELLS else 1365
+SCENES_IN_ALL = 1342 if CELLS else 1366
 # Scenes come to, shot, and those that never reached their surface.
 SEEN, SHOT, FAILED = [0], [], []
 # The scene shot last, with its picture's digest and what it was taken from; and this one's.
@@ -6951,6 +6951,8 @@ with scene_home.tour_root(binary) as made:
     start_shell = [*command("New Terminal"), ["wait", 1.5]]
     shoot("58-welcome-with-shell", start_shell, **light)
     shoot("59-sample-top", [], WRITING, **light)
+    shoot("59-page-link", [["until", "Example"], ["right", *ON("Example")],
+                           ["until", "Copy Link"]], WRITING, expect="Open Link", **light)
 
     def line_of(path, start, after=0):
         """The line of a file that starts with `start`, counting from one, and `after` more."""
