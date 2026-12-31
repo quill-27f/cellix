@@ -302,6 +302,10 @@ impl App {
                 })
             }),
             programs: self.state_programs(),
+            layouts: Box::new(cellix_wire::layouts::List {
+                saved: self.state_layouts(),
+                opened: u16::try_from(self.dock.splits.layout).unwrap_or(0),
+            }),
             // The view's, which Desktop's keyboard replaces (`use_keyboard`), in an order that
             // encodes the same each time.
             keybindings: (self.settings.keybindings.iter())

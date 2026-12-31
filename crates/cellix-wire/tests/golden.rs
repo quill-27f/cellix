@@ -305,6 +305,7 @@ fn golden_bytes() -> Vec<u8> {
         .chain(golden_preview())
         .chain(golden_notebook())
         .chain(golden_figures())
+        .chain(golden_layouts())
         .chain(golden_badge())
     {
         match msg {
@@ -568,6 +569,7 @@ fn golden_tree() -> Vec<Either> {
                     ports: None,
                     tracked: Vec::new(),
                     remote: None,
+                    layouts: Default::default(),
                 }),
                 Change::Folder(Folder {
                     id: TREE,
@@ -2745,6 +2747,69 @@ fn golden_preview() -> Vec<Either> {
     ]
 }
 
+/// The person's own layouts of the side pane: listed, one saved and one's sessions started (1.107).
+fn golden_layouts() -> Vec<Either> {
+    use cellix_wire::layouts::{List, Press, Save, Saved};
+    use cellix_wire::state::{Act, Action, Change, Delta, SHELL, Shell};
+    let act = |serial, press| {
+        Either::Client(ClientMsg::Act(Act {
+            epoch: 3,
+            serial,
+            target: SHELL,
+            revision: 0,
+            action: Action::Layouts(press),
+        }))
+    };
+    vec![
+        act(
+            6,
+            Press::Save(Box::new(Save {
+                name: "Review day".into(),
+                start: true,
+                default: false,
+                cuts: vec![(0, true, 60), (1, false, 50)],
+                width: Some(74),
+                agents: false,
+                groups: vec![(50, 0), (51, 2)],
+            })),
+        ),
+        Either::Server(ServerMsg::Delta(Delta {
+            epoch: 3,
+            base: 5,
+            seq: 6,
+            through: 6,
+            changes: vec![Change::Shell(Shell {
+                revision: 7,
+                layouts: Box::new(List {
+                    saved: vec![
+                        Saved {
+                            name: "Review day".into(),
+                            cuts: vec![(0, true, 60), (1, false, 50)],
+                            width: Some(74),
+                            agents: false,
+                            starts: vec![0, 2],
+                        },
+                        Saved {
+                            name: "All agents".into(),
+                            agents: true,
+                            ..Default::default()
+                        },
+                    ],
+                    opened: 3,
+                }),
+                ..Default::default()
+            })],
+        })),
+        act(
+            7,
+            Press::Start {
+                name: "Review day".into(),
+                groups: vec![2],
+            },
+        ),
+    ]
+}
+
 // 1.107 is still unshipped. Include the visible page watch and the
 // bitmap references beside the notebook's words in this minor.
 fn golden_figures() -> Vec<Either> {
@@ -3708,6 +3773,7 @@ fn the_state_conversation_reads_back_as_it_was_written() {
         .chain(golden_preview())
         .chain(golden_notebook())
         .chain(golden_figures())
+        .chain(golden_layouts())
         .chain(golden_badge())
         .chain(restart_refused())
     {
@@ -4069,6 +4135,13 @@ fn a_shell_reads_across_1_13_and_1_16_both_ways() {
         ports: None,
         tracked: Vec::new(),
         remote: None,
+        layouts: Box::new(cellix_wire::layouts::List {
+            saved: vec![cellix_wire::layouts::Saved {
+                name: "Review day".into(),
+                ..Default::default()
+            }],
+            opened: 3,
+        }),
     };
     let old: OldShell = rmp_serde::from_slice(&rmp_serde::to_vec_named(&new).unwrap()).unwrap();
     assert_eq!(
@@ -4102,6 +4175,7 @@ fn a_shell_reads_across_1_13_and_1_16_both_ways() {
             programs: Vec::new(),
             keybindings: Default::default(),
             problems: (0, 0),
+            layouts: Default::default(),
             ..new
         }
     );

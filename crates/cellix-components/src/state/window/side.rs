@@ -95,6 +95,8 @@ pub struct Side {
     /// How it's cut into groups of programs (`side_groups`), and the cut whose line is dragged.
     pub(super) splits: crate::splits::Splits,
     pub(super) cut: Option<usize>,
+    /// What's asked of the server about its layouts (`side_groups`).
+    pub(super) layouts: super::side_groups::Asked,
     strip: tabs::Strip,
     turned: Option<(usize, usize)>,
 }

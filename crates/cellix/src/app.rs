@@ -3,7 +3,7 @@ pub(crate) mod tasks;
 mod workflow;
 
 use cellix_components::support::{Client as UiClient, Feature, Support};
-use cellix_components::{dialog, tabs};
+use cellix_components::{dialog, layout_form, tabs};
 use cellix_wire::files::Open;
 use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
@@ -2461,6 +2461,8 @@ impl Begun {
 }
 
 pub struct App {
+    /// The person's layouts as windows drawn from data list them, and the file's stamp then.
+    layouts_read: RefCell<layouts::Read>,
     /// What this window has of its own: its size, pointer, gestures, overlay and the
     /// hand-offs to its client (`app/view.rs`). Shared state stays on `App`.
     pub view: View,
@@ -3195,6 +3197,7 @@ impl App {
             emoji_used: Vec::new(),
             looked_at: Vec::new(),
             commands_used: Vec::new(),
+            layouts_read: RefCell::default(),
             comment_pictures: threads::Pictures::new(),
             picture_stamps: HashMap::new(),
             pictures_looked: 0,
@@ -17009,6 +17012,12 @@ impl App {
         self.start_session(name, &argv, &[], &root);
     }
 
+    /// Closes the program at `index` with no question.
+    #[cfg(test)]
+    pub(crate) fn close_stand_in(&mut self, index: usize) {
+        self.dock.close(index);
+    }
+
     /// How full the fullest agent's context is here, for the workspace's tile.
     pub fn context_percent(&self) -> Option<u8> {
         let sessions = self.dock.sessions.iter().filter(|s| !s.exited);
@@ -29798,23 +29807,16 @@ impl App {
                 let (area, line) = self.prompt_area_for(&prompt);
                 if let PromptAction::SaveLayout(start, default) = &mut prompt.action
                     && mouse.kind == MouseKind::Left
-                    && mouse.x >= area.x
-                    && mouse.x < area.right()
                 {
-                    let [first, second, buttons] = Self::layout_prompt_rows(area);
-                    if mouse.y == first {
-                        *start = !*start;
-                    } else if mouse.y == second {
-                        *default = !*default;
-                    } else if mouse.y == buttons && area.w >= 20 {
-                        let from_right = area.right() - mouse.x;
-                        if (3..=9).contains(&from_right) {
+                    match layout_form::press(area, (mouse.x, mouse.y)) {
+                        Some(layout_form::Press::Start) => *start = !*start,
+                        Some(layout_form::Press::Default) => *default = !*default,
+                        Some(layout_form::Press::Save) => {
                             self.finish_prompt(prompt);
                             return;
                         }
-                        if (12..=19).contains(&from_right) {
-                            return;
-                        }
+                        Some(layout_form::Press::Cancel) => return,
+                        None => {}
                     }
                 }
                 if line.contains(mouse.x, mouse.y) {
@@ -33967,19 +33969,11 @@ impl App {
     }
 
     fn prompt_area_for(&self, prompt: &Prompt) -> (Rect, Rect) {
-        let (mut area, mut line) = self.prompt_area();
         if matches!(prompt.action, PromptAction::SaveLayout(..)) {
-            let roomy = self.view.size.1 >= 15;
-            area.h = if roomy { 11 } else { 7 };
-            area.y = area.y.min(self.view.size.1.saturating_sub(area.h));
-            line.y = area.y + if roomy { 4 } else { 1 };
+            layout_form::place(self.prompt_area(), self.view.size.1)
+        } else {
+            self.prompt_area()
         }
-        (area, line)
-    }
-
-    fn layout_prompt_rows(area: Rect) -> [u16; 3] {
-        let rows = if area.h == 11 { [6, 8, 10] } else { [3, 4, 6] };
-        rows.map(|row| area.y + row)
     }
 
     /// What the prompt's box shows.
@@ -34009,108 +34003,20 @@ impl App {
             );
             return;
         }
-        let parts = cellix_components::palette::prompt_bar(grid, area, &self.view.theme);
-        let base = Style {
-            fg: self.view.theme.text.fg,
-            bg: self.view.theme.popup,
-            ..self.view.theme.bar
-        };
-        let dim = Style {
-            fg: self.view.theme.popup_dim,
-            ..base
-        };
         if let PromptAction::SaveLayout(start, default) = prompt.action {
-            let [first, second, buttons] = Self::layout_prompt_rows(area);
-            let roomy = area.h == 11;
-            let x = line.x;
-            let right = line.right();
-            grid.label_at(
-                x as f32,
-                x,
-                area.y,
-                &prompt.label,
-                Style { bold: true, ..base },
-                right,
-                110,
+            let sessions = self.layout_sessions();
+            layout_form::draw(
+                grid,
+                (area, line),
+                layout_form::Form { start, default },
+                &sessions,
+                &self.prompt_field(prompt),
+                (&*self.view.measure, &self.view.theme),
             );
-            grid.label_at(
-                x as f32,
-                x,
-                area.y + if roomy { 1 } else { 2 },
-                "The splits, their sizes, and the file’s share of the window.",
-                dim,
-                right,
-                90,
-            );
-            if roomy {
-                grid.label_at(x as f32, x, line.y - 1, "Name", dim, right, 90);
-                let sessions: Vec<_> = self
-                    .dock
-                    .sessions
-                    .iter()
-                    .filter(|s| s.tabbed && !s.browser)
-                    .filter_map(|s| {
-                        if s.shell {
-                            Some("Terminal")
-                        } else if crate::agents::program_of(&s.name).is_some()
-                            || self
-                                .agents
-                                .installed_agents()
-                                .iter()
-                                .any(|a| a.name == s.name)
-                        {
-                            Some(s.name.as_str())
-                        } else {
-                            None
-                        }
-                    })
-                    .collect();
-                let note = if sessions.is_empty() {
-                    "No agents or terminals to restart".to_owned()
-                } else {
-                    format!("{} · in their saved splits", sessions.join(", "))
-                };
-                grid.label_at((x + 5) as f32, x + 5, first + 1, &note, dim, right, 90);
-            }
-            for (row, on, label) in [
-                (first, start, "Start the same agents in it"),
-                (second, default, "Use for new workspaces"),
-            ] {
-                crate::settings_page::switch_knob(
-                    grid,
-                    row,
-                    x + 3,
-                    on,
-                    (&self.view.theme, &*self.view.measure),
-                );
-                grid.label(x + 5, row, label, base, right);
-            }
-            if area.w >= 20 {
-                grid.button(
-                    area.right() - 19,
-                    buttons,
-                    " Cancel ",
-                    "Cancel",
-                    self.view.theme.popup_hover,
-                    base,
-                );
-                grid.button(
-                    area.right() - 9,
-                    buttons,
-                    " Save  ",
-                    "Save",
-                    self.view.theme.accent,
-                    Style {
-                        fg: self.view.theme.button_text,
-                        ..base
-                    },
-                );
-            } else {
-                grid.label(x, buttons, "Enter to save", dim, right);
-            }
-        } else {
-            cellix_components::palette::prompt_label(grid, area, &prompt.label, &self.view.theme);
+            return;
         }
+        let parts = cellix_components::palette::prompt_bar(grid, area, &self.view.theme);
+        cellix_components::palette::prompt_label(grid, area, &prompt.label, &self.view.theme);
         let field = self.prompt_field(prompt);
         let look = (&*self.view.measure, &self.view.theme);
         cellix_components::palette::prompt_field(grid, line, &field, parts, look);

@@ -11946,3 +11946,21 @@ right. The fifth is the narrow menu edge at (1524,352)–(1529,362),
 0 px, identical to the accepted frame crop. The three earlier marks
 on “Loss by step” are gone. All four frame and five state cell scenes passed
 air with no new marks. No baseline changes. Full verify is for the merge.
+
+## 2026-12-31 · The layout button, its menu and the person's own layouts in a window drawn from data (#134)
+
+- The button stands at the top right after Terminal, with the menu frames show: the built-in layouts, the
+  person's own under YOURS, Save Current Layout… and Manage Layouts…. The menu, the save form and what a
+  layout may hold are one piece of code for both routes (`splits::menu`, `layout_form`, `splits::sound`).
+- Wire 1.107: the shell lists the layouts saved on the workspace's machine and the one it opened in, and a
+  window sends `Action::Layouts` to save its splits or start a layout's sessions. The server checks both
+  as it checks its own: a name that's taken, cuts that can't be cut and a program not known here are refused.
+- Choosing a layout starts its sessions only in the groups that window has empty.
+- Found in the pictures: on cells the save form's buttons had no fill, so "Save" was dark on dark. Frames draw
+  the whole screen with `Grid::with_cells`; a state window did so for Review and Source Control alone, and
+  now does for all of it.
+- `a_state_windows_top_right_opens_its_comments_and_terminal` expected Terminal's icon last at the right.
+  Layouts' is now, so it asks that of Layouts'.
+- The cell scene `247-layout-menu` pressed the button by letters that no longer stand together; it presses W A L.
+- Left: the Agents layout isn't in the menu or the palette here yet, nor dragging a tab between groups. A
+  layout whose agent was since removed can put the next session it starts in the wrong group.

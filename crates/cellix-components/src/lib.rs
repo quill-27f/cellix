@@ -21,6 +21,7 @@ mod graph;
 pub mod groups;
 pub mod icons;
 pub mod keys;
+pub mod layout_form;
 pub mod links;
 pub mod look;
 pub mod machine;

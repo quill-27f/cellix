@@ -328,7 +328,7 @@ EXPECT = {
 # About how many scenes there are, to cut the tour into parts of a size. Count them with
 # TOUR_LIST=1 when scenes are added: too low a count puts every scene past it in the last part,
 # which then runs out of the guard's time (0.11.0's tour lost ten scenes that way).
-SCENES_IN_ALL = 1347 if CELLS else 1371
+SCENES_IN_ALL = 1349 if CELLS else 1373
 # Scenes come to, shot, and those that never reached their surface.
 SEEN, SHOT, FAILED = [0], [], []
 # The scene shot last, with its picture's digest and what it was taken from; and this one's.
@@ -7194,7 +7194,7 @@ with scene_home.tour_root(binary) as made:
             env=in_shell(cache)
             if state:
                 env["CELLIX_STATE"] = "on"
-            if name in ("247-layout-menu","252-layout-settings"):
+            if name in ("247-layout-menu","247-state-layout-menu","252-layout-settings"):
                 env["HOME"]=cache
                 steps=[*command("Save Current Layout"), ["until","Save layout"],
                        ["keys","Review day\r"], ["gone","Save layout"], *steps]
@@ -7203,13 +7203,17 @@ with scene_home.tour_root(binary) as made:
     layout_scene("245-layout-drop", [*two_shells, ["press", ["Terminal"]], ["hold", 130, 35], ["until","Split Down"], ["wait", 0.4]], size="160x44")
     pair = [*two_shells, *command("Layout: Code and agents"), ["wait", 0.4]]
     layout_scene("246-layout-code", pair, size="180x48")
-    layout_scene("247-layout-menu", [*pair, ["click", ["AI L", 3] if CELLS else ["▥", 0]], ["until","LAYOUTS"]], size="160x44")
+    layout_scene("247-layout-menu", [*pair, ["click", ["W A L", 4] if CELLS else ["▥", 0]], ["until","LAYOUTS"]], size="160x44")
     layout_scene("248-layout-light", pair, size="180x48",background="eff1f5")
     layout_scene("249-layout-narrow", pair, size="88x34")
     # The same panes in a window drawn from data.
     layout_scene("246-state-layout-code", pair, size="180x48", state=True)
     layout_scene("248-state-layout-light", pair, size="180x48", background="eff1f5", state=True)
     layout_scene("249-state-layout-narrow", pair, size="88x34", state=True)
+    layout_scene("247-state-layout-menu", [*pair, ["click", ["View", 1] if CELLS else ["▥", 0]],
+                                           ["until", "LAYOUTS"]], size="160x44", state=True)
+    layout_scene("251-state-layout-save", [*pair, *command("Save Current Layout"), ["keys", "Review day"],
+                                           ["until", "Start the same agents"]], size="180x48", state=True)
     with tempfile.TemporaryDirectory(prefix="cx") as cache:
         shoot("250-layout-header", [*two_shells, *command("Layout: Agents"),
                                     ["until", "WORKSPACES"], ["until", "Changes"],

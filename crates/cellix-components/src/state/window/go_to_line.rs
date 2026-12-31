@@ -20,9 +20,11 @@ pub(super) enum Prompt {
     Link,
     /// The path of a picture for a page.
     Image,
+    /// The name of a layout to save.
+    Layout(layout_form::Form),
 }
-use crate::palette;
 use crate::state::replica::Replica;
+use crate::{layout_form, palette};
 
 /// What it asks, as the frame route's prompt does.
 pub const ASKED: &str = "Go to line";
@@ -45,8 +47,7 @@ impl Window {
                 })
                 .collect(),
             Input::Mouse { kind, x, y, .. } => {
-                self.prompt_press(*kind, (*x, *y), measure);
-                return Vec::new();
+                return self.prompt_press(replica, *kind, (*x, *y), measure);
             }
         };
         for key in keys {
@@ -90,6 +91,7 @@ impl Window {
                                 self.go_to_line(replica, &typed);
                             }
                         }
+                        Prompt::Layout(form) => return self.save_layout(replica, typed, form),
                         Prompt::Link | Prompt::Image if typed.is_empty() => {}
                         Prompt::Image => {
                             let picture = crate::document::Insert::Image(typed);
@@ -111,15 +113,37 @@ impl Window {
     }
 
     /// A press on the field puts its caret there; one outside the box puts it away.
-    fn prompt_press(&mut self, kind: MouseKind, (x, y): (f32, f32), measure: &dyn Measure) {
+    fn prompt_press(
+        &mut self,
+        replica: &Replica,
+        kind: MouseKind,
+        (x, y): (f32, f32),
+        measure: &dyn Measure,
+    ) -> Vec<Out> {
         if kind != MouseKind::Left {
-            return;
+            return Vec::new();
         }
-        let (area, line) = palette::prompt_area(self.palette_screen(measure));
+        let (area, line) = self.prompt_place(self.palette_screen(measure));
         let at = (x.max(0.0) as u16, y.max(0.0) as u16);
         if !area.contains(at.0, at.1) {
             self.prompt = None;
-            return;
+            return Vec::new();
+        }
+        if let Some((Prompt::Layout(form), field)) = &mut self.prompt {
+            match layout_form::press(area, at) {
+                Some(layout_form::Press::Start) => form.start = !form.start,
+                Some(layout_form::Press::Default) => form.default = !form.default,
+                Some(layout_form::Press::Save) => {
+                    let (name, form) = (field.text().trim().to_string(), *form);
+                    self.prompt = None;
+                    return self.save_layout(replica, name, form);
+                }
+                Some(layout_form::Press::Cancel) => {
+                    self.prompt = None;
+                    return Vec::new();
+                }
+                None => {}
+            }
         }
         if let Some((_, field)) = &mut self.prompt
             && line.contains(at.0, at.1)
@@ -127,6 +151,16 @@ impl Window {
             let shown = Self::prompt_field_view(field, self.theme.popup);
             let place = palette::input_press(line, &shown, x, measure);
             field.set_caret(place);
+        }
+        Vec::new()
+    }
+
+    /// The question's box and its field's line, over `screen`.
+    fn prompt_place(&self, screen: Rect) -> (Rect, Rect) {
+        let place = palette::prompt_area(screen);
+        match &self.prompt {
+            Some((Prompt::Layout(_), _)) => layout_form::place(place, self.size.1),
+            _ => place,
         }
     }
 
@@ -158,13 +192,26 @@ impl Window {
     }
 
     /// Draws the question, while it's asked, at the palette's place over `screen`.
-    pub(super) fn draw_prompt(&self, grid: &mut Grid, screen: Rect, measure: &dyn Measure) {
+    pub(super) fn draw_prompt(
+        &self,
+        replica: &Replica,
+        grid: &mut Grid,
+        screen: Rect,
+        measure: &dyn Measure,
+    ) {
         let Some((prompt, field)) = &self.prompt else {
             return;
         };
         let theme = &self.theme;
-        let (area, line) = palette::prompt_area(screen);
+        let (area, line) = self.prompt_place(screen);
         let label = match prompt {
+            Prompt::Layout(form) => {
+                let shown = Self::prompt_field_view(field, theme.popup);
+                let sessions = Self::layout_sessions(replica);
+                let look = (measure, theme);
+                layout_form::draw(grid, (area, line), *form, &sessions, &shown, look);
+                return;
+            }
             Prompt::Commit(_) => "Commit message",
             Prompt::Stash(..) => "Stash message (optional)",
             Prompt::Line => self.preview_prompt().unwrap_or(ASKED),

@@ -30268,5 +30268,19 @@
     "title": "A notebook shows the chart the kernel printed in place of its text alternative (#486)",
     "test": "the_notebook_page_draws_its_printed_chart_in_place_of_the_text_alternative",
     "passes": true
+  },
+  {
+    "id": "state-layout-menu-save",
+    "milestone": 17,
+    "title": "A state window saves its layout from the layout menu, and another window opens it with its sessions in the groups it has empty (#134)",
+    "test": "a_state_window_saves_a_layout_and_another_opens_it_with_its_sessions",
+    "passes": true
+  },
+  {
+    "id": "state-layout-manage",
+    "milestone": 17,
+    "title": "Manage Layouts opens Settings with the layouts alone in a state window, and an older window is sent none (#134)",
+    "test": "a_state_window_manages_its_layouts_and_an_older_one_gets_none",
+    "passes": true
   }
 ]

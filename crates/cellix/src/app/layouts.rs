@@ -5,7 +5,7 @@ use cellix_components::look::Look;
 use serde::{Deserialize, Serialize};
 
 pub(crate) use cellix_components::splits::{
-    BUILTINS, Cut, Splits, builtin_cuts, drop_label, miniature,
+    self, BUILTINS, Cut, Listed, Splits, builtin_cuts, drop_label, miniature,
 };
 
 /// What a session's tab is called in the splits, over a restart too where it's kept.
@@ -642,40 +642,16 @@ impl App {
             .collect()
     }
     pub(super) fn layout_menu(&mut self) {
-        let mut items = vec![MenuItem::heading("LAYOUTS")];
-        let builtins = BUILTINS.iter().enumerate().map(|(i, name)| {
-            let detail = match i {
-                1 => Some("2 splits".to_owned()),
-                2 => Some("the grid, as herdr".to_owned()),
-                _ => None,
-            };
-            (name.to_string(), miniature(builtin_cuts(i), i == 2), detail)
+        let saved = self.library().saved.into_iter().enumerate();
+        let saved = saved.map(|(i, s)| Listed {
+            index: BUILTINS.len() + i,
+            detail: splits::sessions(s.launches.len()),
+            name: s.name,
+            cuts: s.cuts,
+            agents: s.agents_view,
         });
-        let saved = self.library().saved.into_iter().map(|s| {
-            let detail = match s.launches.len() {
-                0 => None,
-                1 => Some("1 session".to_owned()),
-                n => Some(format!("{n} sessions")),
-            };
-            (s.name, miniature(s.cuts, s.agents_view), detail)
-        });
-        for (i, (name, mini, detail)) in builtins.chain(saved).enumerate() {
-            if i == BUILTINS.len() {
-                items.push(MenuItem::heading("YOURS").after_rule())
-            }
-            let mut item = MenuItem::new(name, MenuAction::Run(Command::Layout(i)));
-            item.layout_preview = Some((mini, self.dock.splits.layout == i));
-            item.detail = detail.map(Into::into);
-            items.push(item);
-        }
-        items.push(
-            MenuItem::new("Save Current Layout…", MenuAction::Run(Command::SaveLayout))
-                .after_rule(),
-        );
-        items.push(MenuItem::new(
-            "Manage Layouts…",
-            MenuAction::Run(Command::ManageLayouts),
-        ));
+        let layouts = splits::builtins().chain(saved);
+        let items = splits::menu(layouts, self.dock.splits.layout, MenuAction::Run);
         self.show_menu((self.view.size.0.saturating_sub(42), 1), items);
     }
     pub(super) fn cycle_layout(&mut self, back: bool) {
@@ -696,8 +672,7 @@ impl App {
                 let Some(saved) = self.library().saved.into_iter().nth(i - 3) else {
                     return;
                 };
-                if saved.cuts.len() > 3 || saved.cuts.iter().enumerate().any(|(i, c)| c.parent > i)
-                {
+                if !splits::sound(&saved.cuts) {
                     self.say("Invalid saved layout");
                     return;
                 }
@@ -726,15 +701,7 @@ impl App {
             .filter(|g| self.members(*g).is_empty())
             .collect();
         for (g, program) in launches {
-            if empty.contains(&g)
-                && (program == crate::agents::SHELL.1
-                    || crate::agents::AGENTS.iter().any(|a| a.1 == program)
-                    || self
-                        .agents
-                        .installed_agents()
-                        .iter()
-                        .any(|o| o.program == program))
-            {
+            if empty.contains(&g) && self.layout_starts(&program) {
                 self.dock.splits.target = Some(g);
                 self.open_agent(&program);
                 self.dock.splits.target = None;
@@ -1004,6 +971,12 @@ impl App {
     }
 }
 
+/// The layouts as last read, and when their file was last written.
+pub(super) type Read = Option<(
+    (std::time::SystemTime, u64),
+    Vec<cellix_wire::layouts::Saved>,
+)>;
+
 #[derive(Default, Serialize, Deserialize)]
 pub(super) struct Library {
     pub(super) default: usize,
@@ -1033,7 +1006,7 @@ impl App {
             .and_then(|bytes| serde_json::from_slice(&bytes).ok())
             .unwrap_or_default()
     }
-    pub(super) fn write_library(&mut self, lib: &Library) -> bool {
+    fn write_library(&self, lib: &Library) -> Result<(), String> {
         let write = || -> std::io::Result<()> {
             let path = self.library_file().ok_or(std::io::ErrorKind::NotFound)?;
             // Preserve a damaged or newer file for recovery instead of replacing it with defaults.
@@ -1045,62 +1018,181 @@ impl App {
             serde_json::to_writer_pretty(crate::private::create(&tmp)?, lib)?;
             std::fs::rename(tmp, path)
         };
-        if let Err(e) = write() {
-            self.say(format!("Could not save layouts: {e}"));
-            false
-        } else {
-            true
+        write().map_err(|e| format!("Could not save layouts: {e}"))
+    }
+
+    /// Writes it, saying why where it can't.
+    fn keep_library(&mut self, lib: &Library) -> bool {
+        let wrote = self.write_library(lib);
+        let ok = wrote.is_ok();
+        if let Err(why) = wrote {
+            self.say(why);
+        }
+        ok
+    }
+
+    /// Whether a saved layout may start `program`: a terminal, or an agent known here.
+    fn layout_starts(&self, program: &str) -> bool {
+        let installed = self.agents.installed_agents();
+        program == crate::agents::SHELL.1
+            || crate::agents::AGENTS.iter().any(|a| a.1 == program)
+            || installed.iter().any(|o| o.program == program)
+    }
+
+    /// The program a layout starts again for session `s`, and what the save form calls it.
+    /// None for one it can't.
+    fn layout_launch<'a>(&'a self, s: &'a Session) -> Option<(&'a str, &'a str)> {
+        if !s.tabbed || s.browser {
+            return None;
+        }
+        if s.shell {
+            return Some((crate::agents::SHELL.1, "Terminal"));
+        }
+        if let Some(program) = crate::agents::program_of(&s.name) {
+            return Some((program, &s.name));
+        }
+        let installed = self.agents.installed_agents();
+        let offered = installed.iter().find(|o| o.name == s.name)?;
+        Some((&offered.program, &s.name))
+    }
+
+    /// What the save form says it would start again.
+    pub(super) fn layout_sessions(&self) -> Vec<&str> {
+        (self.dock.sessions.iter())
+            .filter_map(|s| Some(self.layout_launch(s)?.1))
+            .collect()
+    }
+
+    pub(crate) fn save_layout(&mut self, name: &str, start: bool, default: bool) {
+        let dock = &self.dock;
+        let size = (dock.width, dock.height, dock.under);
+        let splits = dock.splits.clone();
+        match self.add_layout(name, (start, default), &splits, size) {
+            Ok(index) => {
+                self.dock.splits.layout = index;
+                self.refresh_layouts();
+            }
+            Err(why) => self.say(why),
         }
     }
-    pub(crate) fn save_layout(&mut self, name: &str, start: bool, default: bool) {
-        if name.is_empty()
-            || self
-                .layout_names()
-                .iter()
-                .any(|n| n.eq_ignore_ascii_case(name))
-        {
-            self.say("Choose a new layout name");
-            return;
+
+    /// Adds `s` to the person's layouts as `name`, and says its number: a frame window's own
+    /// splits, or those of a window drawn from data. `start` keeps what runs in it to be started
+    /// again, `default` opens new workspaces in it.
+    pub(crate) fn add_layout(
+        &mut self,
+        name: &str,
+        (start, default): (bool, bool),
+        s: &Splits,
+        (width, height, under): (Option<u16>, Option<u16>, bool),
+    ) -> Result<usize, String> {
+        let taken = |n: &String| n.eq_ignore_ascii_case(name);
+        if name.is_empty() || self.layout_names().iter().any(taken) {
+            return Err("Choose a new layout name".into());
         }
         let mut lib = self.library();
-        let index = 3 + lib.saved.len();
-        let s = &self.dock.splits;
-        let launches = self
-            .dock
-            .sessions
-            .iter()
-            .filter(|v| start && v.tabbed && !v.browser)
+        let index = BUILTINS.len() + lib.saved.len();
+        let launches = (self.dock.sessions.iter())
+            .filter(|_| start)
             .filter_map(|v| {
-                let program = if v.shell {
-                    crate::agents::SHELL.1
-                } else if let Some(p) = crate::agents::program_of(&v.name) {
-                    p
-                } else {
-                    &self
-                        .agents
-                        .installed_agents()
-                        .iter()
-                        .find(|o| o.name == v.name)?
-                        .program
-                };
+                let (program, _) = self.layout_launch(v)?;
                 Some((s.group(&key(v)), program.to_string()))
             })
             .collect();
         lib.saved.push(Saved {
             name: name.into(),
             cuts: s.cuts.clone(),
-            width: self.dock.width,
-            height: self.dock.height,
-            under: self.dock.under,
+            width,
+            height,
+            under,
             agents_view: s.agents_view,
             launches,
         });
         if default {
             lib.default = index
         }
-        if self.write_library(&lib) {
-            self.dock.splits.layout = index;
-            self.refresh_layouts();
+        self.write_library(&lib)?;
+        Ok(index)
+    }
+
+    /// The person's own layouts, as a window drawn from data lists and cuts them. Read again
+    /// only when the file has changed: this is asked with every shell.
+    pub(crate) fn state_layouts(&self) -> Vec<cellix_wire::layouts::Saved> {
+        let stamp = self.library_file().and_then(|path| {
+            let meta = std::fs::metadata(path).ok()?;
+            Some((meta.modified().ok()?, meta.len()))
+        });
+        let Some(stamp) = stamp else {
+            return Vec::new();
+        };
+        let mut read = self.layouts_read.borrow_mut();
+        if let Some((at, layouts)) = &*read
+            && *at == stamp
+        {
+            return layouts.clone();
+        }
+        let small = |n: usize| u16::try_from(n).unwrap_or(u16::MAX);
+        let layouts: Vec<_> = (self.library().saved.into_iter())
+            .map(|s| cellix_wire::layouts::Saved {
+                cuts: (s.cuts.iter())
+                    .map(|c| (small(c.parent), c.right, c.percent))
+                    .collect(),
+                width: s.width,
+                agents: s.agents_view,
+                starts: s.launches.iter().map(|(g, _)| small(*g)).collect(),
+                name: s.name,
+            })
+            .collect();
+        *read = Some((stamp, layouts.clone()));
+        layouts
+    }
+
+    /// A press on the layouts from a window drawn from data.
+    pub(crate) fn state_layouts_press(
+        &mut self,
+        press: cellix_wire::layouts::Press,
+    ) -> Result<(), String> {
+        use cellix_wire::layouts::Press;
+        match press {
+            Press::Save(save) => {
+                let mut s = Splits {
+                    cuts: (save.cuts.iter())
+                        .map(|&(parent, right, percent)| Cut {
+                            parent: parent.into(),
+                            right,
+                            percent: percent.clamp(5, 95),
+                        })
+                        .collect(),
+                    agents_view: save.agents,
+                    ..Default::default()
+                };
+                if !splits::sound(&s.cuts) || save.name.chars().count() > 200 {
+                    return Err("This layout can't be saved".into());
+                }
+                for (id, g) in save.groups {
+                    let g = usize::from(g).min(s.cuts.len());
+                    if let Some(session) = self.state_session(id) {
+                        s.tabs.insert(key(session), g);
+                    }
+                }
+                let size = (save.width, None, false);
+                self.add_layout(save.name.trim(), (save.start, save.default), &s, size)?;
+                self.refresh_layouts();
+                Ok(())
+            }
+            Press::Start { name, groups } => {
+                let saved = self.library().saved;
+                let layout = (saved.into_iter().find(|s| s.name == name))
+                    .ok_or("That layout was deleted or renamed meanwhile")?;
+                for (g, program) in layout.launches {
+                    let empty = groups.iter().any(|&wanted| usize::from(wanted) == g);
+                    if empty && self.layout_starts(&program) {
+                        self.as_person(|app| app.open_agent(&program));
+                    }
+                }
+                Ok(())
+            }
+            Press::Unknown => Err("Not something this server does".into()),
         }
     }
 }
@@ -1163,12 +1255,12 @@ impl App {
             lib.saved.remove(i - 3);
             let after = |n: usize| if n == i { 0 } else { n - usize::from(n > i) };
             lib.default = after(lib.default);
-            if self.write_library(&lib) {
+            if self.keep_library(&lib) {
                 self.dock.splits.layout = after(self.dock.splits.layout);
             }
         } else {
             lib.default = i;
-            self.write_library(&lib);
+            self.keep_library(&lib);
         }
         self.refresh_layouts();
     }
@@ -1187,7 +1279,7 @@ impl App {
         let mut lib = self.library();
         if let Some(saved) = lib.saved.get_mut(i - 3) {
             saved.name = name.into();
-            self.write_library(&lib);
+            self.keep_library(&lib);
             self.refresh_layouts();
         }
     }

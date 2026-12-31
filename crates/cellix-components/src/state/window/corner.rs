@@ -1,6 +1,6 @@
 //! What's in reach at the window's top right, as on frames: Comments and the terminal, each
-//! opening the side pane at its own. Browser, Agents and Layouts join them there as a state
-//! window gets them; Agents stands with the views meanwhile.
+//! opening the side pane at its own, and Layouts, which cuts it. Browser and Agents join them
+//! there as a state window gets them; Agents stands with the views meanwhile.
 
 use cellix_input::Command;
 use cellix_render::{Grid, Icon, Measure, Rect};
@@ -11,9 +11,14 @@ use super::{Hit, Out, Window};
 use crate::look::Look;
 use crate::state::replica::Replica;
 
-const ACTIONS: [(Icon, Command, &str); 2] = [
+const ACTIONS: [(Icon, Command, &str); 3] = [
     (Icon::Comment, Command::ShowComments, "Comments"),
     (Icon::Terminal, Command::ToggleTerminal, "Terminal"),
+    (
+        Icon::Layout,
+        Command::LayoutMenu,
+        "Layouts (Ctrl+Alt+L · Ctrl+Alt+Shift+L)",
+    ),
 ];
 /// Columns a tab strip keeps before them: the side pane's, and the files'.
 const PANE_TABS: u16 = 14;
@@ -40,8 +45,8 @@ impl Window {
             None => return Vec::new(),
         };
         let spans: [u16; ACTIONS.len()] = match (measure.in_cells(), self.size.0 >= ROOMY) {
-            (true, true) => [6, 5],
-            (true, false) => [2, 2],
+            (true, true) => [6, 5, 5],
+            (true, false) => [2, 2, 4],
             (false, true) => [4; ACTIONS.len()],
             (false, false) => [3; ACTIONS.len()],
         };
@@ -90,6 +95,7 @@ impl Window {
             let hot = self.hover.is_some_and(|(x, y)| cell.contains(x, y));
             let on = match command {
                 Command::ShowComments => self.side.shows(Panel::Comments),
+                Command::LayoutMenu => false,
                 _ => self.side.open && self.side.active.is_some_and(|id| shell(replica, id)),
             };
             // With no tab to say so, the icon does.

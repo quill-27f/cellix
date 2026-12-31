@@ -60,6 +60,8 @@ pub enum LinkPick {
     },
     /// A program whose tab its group's strip has no room for.
     ShowProgram(cellix_wire::state::ObjectId),
+    /// Runs one of the window's own commands.
+    Run(cellix_input::Command),
     NewWorktree,
     Reviewer(cellix_wire::state::ReviewWith),
     Machine {
@@ -340,6 +342,7 @@ impl Window {
                 self.picture_for = self.page_in_use(replica);
                 out
             }
+            LinkPick::Run(command) => self.pane_command(replica, command).unwrap_or_default(),
             LinkPick::ShowProgram(id) => {
                 self.show_program(replica, id);
                 Vec::new()

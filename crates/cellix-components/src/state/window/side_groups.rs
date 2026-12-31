@@ -1,9 +1,12 @@
 //! The side pane cut into groups, so several programs show at once. A window's groups are its
 //! own, laid out and drawn as frames' (`splits`, `groups`); each program in front of one is
 //! watched and sized to its own area.
+use std::collections::VecDeque;
+
 use cellix_input::Command;
 use cellix_render::{Grid, Measure, Rect};
-use cellix_wire::state::{Action, ObjectId, ProgramTab};
+use cellix_wire::layouts::{self, Press, Save};
+use cellix_wire::state::{Action, ObjectId, Outcome, ProgramTab, Reply, SHELL};
 use cellix_wire::{MouseKind, Pointer};
 
 use super::side::{Side, SideArea};
@@ -12,11 +15,35 @@ use crate::groups::{self, Group, GroupTab};
 use crate::look::Look;
 use crate::menu::{Item, Menu};
 use crate::program_tabs::TabMark;
-use crate::splits::{Splits, builtin_cuts};
+use crate::splits::{self, BUILTINS, Cut, Listed, Splits};
 use crate::state::replica::Replica;
 
-/// The layouts this window can show of `splits::BUILTINS`: the agents' own page isn't here yet.
-const LAYOUTS: usize = 2;
+/// What a window has asked the server about the person's layouts, and what it last had of them.
+#[derive(Clone, Debug, Default)]
+pub(super) struct Asked {
+    /// The menu opens as the window is next drawn.
+    menu: bool,
+    /// Settings, once it comes, shows the layouts alone.
+    pub(super) manage: bool,
+    /// The layout being saved, which becomes the one in use.
+    saving: Option<(u64, String)>,
+    /// The groups the sessions being started go in, in the order they start.
+    starting: Option<(u64, VecDeque<usize>)>,
+    names: Vec<String>,
+    /// Whether the layout the workspace opened in was taken.
+    opened: bool,
+}
+
+impl Asked {
+    /// What was started by act `through` has come: anything after it is another's.
+    pub(super) fn answered(&mut self, through: u64) {
+        self.starting.take_if(|(serial, _)| *serial <= through);
+    }
+
+    fn next_group(&mut self) -> Option<usize> {
+        self.starting.as_mut()?.1.pop_front()
+    }
+}
 
 fn key(id: ObjectId) -> String {
     id.to_string()
@@ -135,7 +162,11 @@ impl Side {
         }
         for tab in &keys {
             if !self.splits.tabs.contains_key(tab) {
-                let g = (self.splits.target.take()).unwrap_or_else(|| self.focus_group());
+                let asked = self
+                    .layouts
+                    .next_group()
+                    .or_else(|| self.splits.target.take());
+                let g = asked.unwrap_or_else(|| self.focus_group());
                 self.splits.tabs.insert(tab.clone(), g);
                 self.splits.front.insert(g, tab.clone());
             }
@@ -391,14 +422,39 @@ impl Window {
                     self.side.splits.zoom = !self.side.splits.zoom;
                 }
             }
-            Command::Layout(i) if i < LAYOUTS => self.choose_layout(replica, i),
+            Command::Layout(i) => {
+                let out = self.choose_layout(replica, i);
+                self.lay_out();
+                return Some(out);
+            }
             Command::NextLayout | Command::PreviousLayout => {
+                let all: Vec<usize> = self.layouts(replica).map(|l| l.index).collect();
+                let now = (all.iter().position(|i| *i == self.side.splits.layout)).unwrap_or(0);
                 let step = if command == Command::NextLayout {
                     1
                 } else {
-                    LAYOUTS - 1
+                    all.len() - 1
                 };
-                self.choose_layout(replica, (self.side.splits.layout + step) % LAYOUTS);
+                let out = self.choose_layout(replica, all[(now + step) % all.len()]);
+                self.lay_out();
+                return Some(out);
+            }
+            Command::LayoutMenu => self.side.layouts.menu = true,
+            Command::SaveLayout if replica.minor < layouts::SINCE => {
+                self.said = Some("Update the server to save layouts".into());
+            }
+            Command::SaveLayout => {
+                let form = crate::layout_form::Form {
+                    start: true,
+                    default: false,
+                };
+                self.prompt = Some((super::go_to_line::Prompt::Layout(form), Default::default()));
+            }
+            Command::ManageLayouts => {
+                self.side.maximized = false;
+                self.side.layouts.manage = true;
+                let open = crate::commands::id_of(Command::OpenSettings)?;
+                return Some(self.act_on(replica, SHELL, Action::Command(open.into())));
             }
             _ => return None,
         }
@@ -423,10 +479,28 @@ impl Window {
         }
     }
 
-    fn choose_layout(&mut self, replica: &Replica, i: usize) {
+    /// The layouts this window can show, built in and the person's own. The agents' own page
+    /// isn't here yet.
+    pub(super) fn layouts<'a>(&self, replica: &'a Replica) -> impl Iterator<Item = Listed> + 'a {
+        let own = replica.shell.layouts.saved.iter().enumerate();
+        let own = own.map(|(at, saved)| Listed {
+            index: BUILTINS.len() + at,
+            name: saved.name.clone(),
+            cuts: cuts(saved),
+            agents: saved.agents,
+            detail: splits::sessions(saved.starts.len()),
+        });
+        (splits::builtins().chain(own)).filter(|l| !l.agents && splits::sound(&l.cuts))
+    }
+
+    fn choose_layout(&mut self, replica: &Replica, i: usize) -> Vec<Out> {
+        let Some(chosen) = self.layouts(replica).find(|l| l.index == i) else {
+            self.said = Some("This window can't show that layout yet".into());
+            return Vec::new();
+        };
         let mut splits = Splits {
             layout: i,
-            cuts: builtin_cuts(i),
+            cuts: chosen.cuts,
             ..Default::default()
         };
         splits.deal(&keys(&replica.shell.programs));
@@ -435,5 +509,157 @@ impl Window {
         self.sidebar_drawer = false;
         self.side.maximized = false;
         self.editor_maximized = false;
+        let saved = i.checked_sub(BUILTINS.len());
+        let Some(saved) = saved.and_then(|at| replica.shell.layouts.saved.get(at)) else {
+            return Vec::new();
+        };
+        self.side.width = saved.width;
+        // What it starts, in the groups left with nothing in them.
+        let groups = &self.side.splits;
+        let empty =
+            |g: &usize| *g <= groups.cuts.len() && !groups.tabs.values().any(|taken| taken == g);
+        let starting: VecDeque<usize> = (saved.starts.iter())
+            .map(|g| usize::from(*g))
+            .filter(empty)
+            .collect();
+        if starting.is_empty() {
+            return Vec::new();
+        }
+        let mut into: Vec<u16> = starting.iter().map(|g| *g as u16).collect();
+        into.sort_unstable();
+        into.dedup();
+        let press = Press::Start {
+            name: saved.name.clone(),
+            groups: into,
+        };
+        let out = self.act_on(replica, SHELL, Action::Layouts(press));
+        self.side.layouts.starting = Some((self.serial, starting));
+        out
     }
+
+    /// Opens the layout button's menu where it was asked for, unless something floats.
+    pub(super) fn layout_menu(&mut self, replica: &Replica, measure: &dyn Measure, clear: bool) {
+        if !std::mem::take(&mut self.side.layouts.menu) || !clear || self.menu.is_some() {
+            return;
+        }
+        let items = splits::menu(
+            self.layouts(replica),
+            self.side.splits.layout,
+            LinkPick::Run,
+        );
+        let screen = Rect::new(0, 0, self.size.0, self.size.1);
+        let mut menu = Menu::new((self.size.0.saturating_sub(42), 1), items, measure, screen);
+        if menu.top() == 1 {
+            menu.hang(measure, screen);
+        }
+        self.menu = Some(menu);
+    }
+
+    /// What the save form says the layout would start again.
+    pub(super) fn layout_sessions(replica: &Replica) -> Vec<&str> {
+        (replica.shell.programs.iter())
+            .filter(|p| !p.browser && !p.task)
+            .filter_map(|p| match (p.shell, &p.agent) {
+                (true, _) => Some("Terminal"),
+                (false, Some(_)) => Some(p.name.as_str()),
+                (false, None) => None,
+            })
+            .collect()
+    }
+
+    pub(super) fn save_layout(
+        &mut self,
+        replica: &Replica,
+        name: String,
+        form: crate::layout_form::Form,
+    ) -> Vec<Out> {
+        let small = |n: usize| u16::try_from(n).unwrap_or(u16::MAX);
+        let splits = &self.side.splits;
+        let save = Save {
+            name: name.clone(),
+            start: form.start,
+            default: form.default,
+            cuts: (splits.cuts.iter())
+                .map(|c| (small(c.parent), c.right, c.percent))
+                .collect(),
+            width: self.side.width,
+            agents: false,
+            groups: (replica.shell.programs.iter())
+                .map(|p| (p.id, small(splits.group(&key(p.id)))))
+                .collect(),
+        };
+        let out = self.act_on(replica, SHELL, Action::Layouts(Press::Save(Box::new(save))));
+        self.side.layouts.saving = Some((self.serial, name));
+        out
+    }
+
+    /// A refusal: nothing was saved, and nothing starts.
+    pub(super) fn layout_reply(&mut self, reply: &Reply) {
+        if !matches!(reply.outcome, Outcome::Done) {
+            let asked = &mut self.side.layouts;
+            asked.saving.take_if(|(serial, _)| *serial == reply.serial);
+            asked
+                .starting
+                .take_if(|(serial, _)| *serial == reply.serial);
+        }
+    }
+
+    /// The person's layouts as the workspace has them now: the one in use keeps its place in
+    /// the list as others come and go, and one just saved is the one in use.
+    pub(super) fn take_layouts(&mut self, replica: &Replica) {
+        let own = &replica.shell.layouts.saved;
+        let first = BUILTINS.len();
+        let names: Vec<String> = own.iter().map(|l| l.name.clone()).collect();
+        let asked = &mut self.side.layouts;
+        let before = std::mem::replace(&mut asked.names, names);
+        let names = &asked.names;
+        let at = |name: &String| names.iter().position(|n| n == name);
+        if let Some(used) = self.side.splits.layout.checked_sub(first) {
+            let now = before.get(used).and_then(at);
+            // Renamed where it stands, as many as before: still the same one.
+            let same = before.len() == names.len();
+            self.side.splits.layout = match now {
+                Some(now) => now + first,
+                None if same => used + first,
+                None => 0,
+            };
+        }
+        if let Some(saved) = asked.saving.as_ref().and_then(|(_, name)| at(name)) {
+            self.side.splits.layout = saved + first;
+            asked.saving = None;
+        }
+        if !std::mem::replace(&mut asked.opened, true) && replica.shell.layouts.opened > 0 {
+            self.open_in(replica, usize::from(replica.shell.layouts.opened));
+        }
+    }
+
+    /// The layout the workspace opened in, as the window opens: the keyboard stays where it is,
+    /// and the workspace has started what it starts.
+    fn open_in(&mut self, replica: &Replica, i: usize) {
+        let Some(chosen) = self.layouts(replica).find(|l| l.index == i) else {
+            return;
+        };
+        let mut splits = Splits {
+            layout: i,
+            cuts: chosen.cuts,
+            ..Default::default()
+        };
+        splits.deal(&keys(&replica.shell.programs));
+        self.side.splits = splits;
+        self.side.open = true;
+        let own = i.checked_sub(BUILTINS.len());
+        if let Some(saved) = own.and_then(|at| replica.shell.layouts.saved.get(at)) {
+            self.side.width = saved.width;
+        }
+    }
+}
+
+fn cuts(saved: &layouts::Saved) -> Vec<Cut> {
+    (saved.cuts.iter())
+        .map(|&(parent, right, percent)| Cut {
+            parent: parent.into(),
+            right,
+            percent: percent.clamp(5, 95),
+        })
+        .collect()
 }

@@ -856,7 +856,9 @@ impl Window {
                     && replica.minor >= cellix_wire::state::ACP_CONVERSATION_SINCE
                     && replica.shell.tabs.is_empty(),
             );
+            self.take_layouts(replica);
             self.side.regroup(&replica.shell.programs);
+            self.side.layouts.answered(replica.through);
             self.take_image(replica);
             let programs = &replica.shell.programs;
             self.programs
@@ -1212,6 +1214,7 @@ impl Window {
         self.comment_reply(reply);
         self.compass.reply(reply);
         self.launch_reply(reply);
+        self.layout_reply(reply);
         if self
             .definition
             .as_ref()
@@ -1328,6 +1331,20 @@ impl Window {
         measure: &dyn Measure,
         now: std::time::Instant,
     ) {
+        *grid = Grid::new(self.size.0, self.size.1, self.theme.text);
+        // Where only cells show, what's painted for pixels is in them too: a button's fill.
+        grid.with_cells(measure.in_cells(), |grid| {
+            self.draw_whole(replica, grid, measure, now);
+        });
+    }
+
+    fn draw_whole(
+        &mut self,
+        replica: &Replica,
+        grid: &mut Grid,
+        measure: &dyn Measure,
+        now: std::time::Instant,
+    ) {
         self.page.drawn.clear();
         if self.drawn_cell != measure.cell_pixels() {
             self.drawn_cell = measure.cell_pixels();
@@ -1344,7 +1361,6 @@ impl Window {
             measure,
         };
         let (w, h) = self.size;
-        *grid = Grid::new(w, h, theme.text);
         // Rows of Cellix's own, taller than the terminal's line, as the frame route's grid
         // says: a field or a button then stands in the middle of its row.
         grid.roomy = crate::measures::roomy(measure);
@@ -1797,6 +1813,7 @@ impl Window {
         self.machine_menu(measure, !floats);
         self.reviewer_menu(measure, !floats);
         self.starter_menu(measure, !floats);
+        self.layout_menu(replica, measure, !floats);
         self.comment_agent_menu(measure);
         self.remote_menu(measure);
         self.todos.deletion_drawn = self.deleting_todo();
@@ -1829,7 +1846,7 @@ impl Window {
             popup_theme.pick = crate::theme::mix(popup_theme.popup, popup_theme.accent, 0.18);
         }
         (self.palette).draw(grid, screen, hover, (measure, &popup_theme));
-        self.draw_prompt(grid, screen, measure);
+        self.draw_prompt(replica, grid, screen, measure);
         self.draw_discard(grid, measure, question::asked(replica).is_none());
         self.draw_plan_feedback(grid, measure, question::asked(replica).is_none());
         self.draw_runner(grid, measure);

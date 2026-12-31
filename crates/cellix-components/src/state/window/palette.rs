@@ -49,9 +49,12 @@ pub(super) fn on_panes(command: Command) -> bool {
             | SplitSideRight
             | SplitSideDown
             | ZoomSplit
-            | Layout(0 | 1)
+            | Layout(_)
             | NextLayout
             | PreviousLayout
+            | LayoutMenu
+            | SaveLayout
+            | ManageLayouts
     )
 }
 
@@ -62,6 +65,15 @@ fn on_notebook(command: Command) -> bool {
         command,
         RunCell | RunAllCells | ClearOutputs | InterruptKernel | RestartKernel
     )
+}
+
+/// The side pane's own, which stands beside a page as beside a file.
+fn on_side(command: Command) -> bool {
+    on_panes(command)
+        && !matches!(
+            command,
+            Command::SplitPane | Command::FocusNextPane | Command::MaximizeEditor
+        )
 }
 
 /// How a file is laid out in the window, which an older server doesn't say (1.107).
@@ -115,6 +127,8 @@ enum Entry {
     Gap,
     Header(&'static str),
     Command(&'static str, Command),
+    /// One of the person's own layouts, by its place in `Open::layouts`.
+    Layout(usize),
     Picture(usize),
     File(usize),
     Agent(usize),
@@ -138,6 +152,8 @@ struct Open {
     tasks: Option<TaskList>,
     recent: Option<RecentList>,
     todo_choices: Option<Vec<super::todos::Choice>>,
+    /// The person's own layouts, each with its number.
+    layouts: Vec<(String, usize)>,
     quick_commands: bool,
     agents: Option<Vec<(cellix_wire::state::ObjectId, String)>>,
     pictures: Option<cellix_wire::comments::PictureFiles>,
@@ -177,6 +193,8 @@ pub struct Palette {
     pub settings: bool,
     pub setup: bool,
     wrap: bool,
+    /// The person's own layouts it lists, each with its number.
+    pub(super) layouts: Vec<(String, usize)>,
     /// Whether the server sends Review's diff pages (1.49), so Review Changes is offered.
     pub review: bool,
     pub(super) plan: bool,
@@ -242,6 +260,10 @@ impl Palette {
             if on_layout(command) && !self.wrap {
                 return false;
             }
+            // The agents' own page isn't here yet, and an older server keeps no layouts.
+            if command == Command::Layout(2) || (command == Command::SaveLayout && !self.wrap) {
+                return false;
+            }
             offered(command, self.settings, self.review, self.setup)
                 || (self.quick
                     && matches!(
@@ -300,6 +322,7 @@ impl Palette {
             items.push(Entry::Header(OTHER_COMMANDS));
         }
         items.extend(rest.into_iter().map(|(l, c)| Entry::Command(l, *c)));
+        items.extend((0..self.layouts.len()).map(Entry::Layout));
         let keys = crate::keys::shortcuts(&self.keybindings).into_iter();
         let keys = keys.filter_map(|s| Some((s.command, s.keys.first()?.clone())));
         let mut open = Open {
@@ -309,6 +332,7 @@ impl Palette {
             tasks: None,
             recent: None,
             todo_choices: None,
+            layouts: self.layouts.clone(),
             pictures: None,
             waiting: None,
             query: TextBox::default(),
@@ -336,6 +360,7 @@ impl Palette {
             tasks: None,
             recent: None,
             todo_choices: None,
+            layouts: Vec::new(),
             pictures: None,
             waiting: Some(serial),
             query: TextBox::default(),
@@ -368,8 +393,10 @@ impl Palette {
     /// The command picked, counted among those picked lately.
     fn picked(&mut self) -> Option<Command> {
         let open = self.open.take()?;
-        let Entry::Command(_, command) = open.current()? else {
-            return None;
+        let command = match open.current()? {
+            Entry::Command(_, command) => command,
+            Entry::Layout(at) => return Some(Command::Layout(open.layouts[at].1)),
+            _ => return None,
         };
         self.used.retain(|used| *used != command);
         self.used.insert(0, command);
@@ -430,6 +457,7 @@ impl Palette {
                     parts.path = true;
                     Row::Pick(parts)
                 }
+                Entry::Layout(at) => Row::Pick(command_parts(&open.layouts[at].0, typed, None)),
                 Entry::Command(label, command) => {
                     let keys = open.keys.get(&command).map(String::as_str);
                     Row::Pick(command_parts(label, typed, keys))
@@ -542,6 +570,9 @@ impl Open {
                 .filter_map(|(i, item)| match item {
                     Entry::Command(label, command) => {
                         Some((command_rank(&typed, label, *command)?, i))
+                    }
+                    Entry::Layout(at) => {
+                        Some((palette::fuzzy_score(&typed, &self.layouts[*at].0)?, i))
                     }
                     Entry::Gap | Entry::Header(_) | Entry::File(_) | Entry::TaskHeader(_) => None,
                     Entry::Todo(index) => Some((
@@ -735,6 +766,10 @@ impl Window {
         self.palette.settings = replica.minor >= SETTINGS_MINOR;
         self.palette.setup = replica.minor >= cellix_wire::state::SETUP_SINCE;
         self.palette.wrap = replica.minor >= cellix_wire::state::WRAP_SINCE;
+        self.palette.layouts = (self.layouts(replica))
+            .filter(|l| l.index >= crate::splits::BUILTINS.len())
+            .map(|l| (format!("Layout: {}", l.name), l.index))
+            .collect();
         self.palette.review = replica.minor >= cellix_wire::state::REVIEW_SINCE;
         self.palette.plan = self.plan.palette();
         self.palette.tracking = replica.minor >= cellix_wire::state::TRACKING_SINCE;
@@ -998,8 +1033,7 @@ impl Window {
             return Some(out);
         }
         if on_panes(command) {
-            // The side pane stands beside a page as beside a file.
-            if command != Command::MaximizePane
+            if !on_side(command)
                 && let Some(out) = self.kept_from_file(replica, command)
             {
                 return Some(out);
