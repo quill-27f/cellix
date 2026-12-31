@@ -130,15 +130,12 @@ const HUG_CLOSE: f32 = crate::measures::TAB_CLOSE_END;
 /// Columns a program's mark takes before its name on its tab, as a file's icon does on its
 /// own, and how tall it is in rows: 13 pt. On cells it's one letter and a space.
 const ICON_ROOM: u16 = 2;
-const ICON_SIZE: f32 = cellix_render::SMALL_GLYPH;
 /// How far the mark's middle stands past where a tab's name would start without it, and how
 /// far the name moves for it, in cells: where a file's tab has them.
 const ICON_MIDDLE: f32 = 0.5;
 pub(crate) const ICON_SHIFT: f32 = crate::measures::TAB_NAME - TAB_TEXT;
 /// Columns an agent's tab has before its × on cells for what it's doing, while it shows it.
 const MARK_ROOM: u16 = 2;
-/// How tall that mark is, in the terminal's lines: a spinner of 12 pt, and a dot half that.
-pub const MARK_SIZE: f32 = 0.65;
 /// How far after the name, or its context, the state starts: half a cell, 8 px, so it reads as
 /// the name's and never as the next tab's.
 const STATE_AIR: f32 = 0.5;
@@ -171,11 +168,6 @@ const CLOSE_INK: f32 = 5.6 / 24.0;
 const MAXIMIZE_INK: f32 = 2.1 / 24.0;
 /// The button that closes the pane.
 const HIDE_WIDTH: u16 = 3;
-/// Toolbar actions share Desktop's 16pt box. Small inline marks stay at text size.
-pub const ACTION_ICON: f32 = cellix_render::GLYPH;
-/// The chip behind one of them that's showing or hovered, in columns and rows: as tall as a
-/// button, with the icon's box 8 px inside it at the sides.
-pub const ACTION_PILL: (f32, f32) = (2.75, 0.89);
 /// The hover chip of the button that hides the pane, and of the one that shows it: as tall
 /// and round as the icons' chips, narrower, so a column stays clear between it and the
 /// sheet's edge.
@@ -670,35 +662,6 @@ pub enum Doing {
     NeedsYou,
 }
 
-/// The mark at the end of a tab's name, and before its ×: what the agent in it is doing, as
-/// far as it wants anyone to know.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum TabMark {
-    /// Turning, in the accent.
-    Working,
-    /// It's asking: for leave, a ring round a dot in amber, or a question to answer, a
-    /// question mark in the accent (#127).
-    NeedsYou { question: bool },
-    /// A tick in green: it finished while its tab wasn't in front.
-    Done,
-    /// A cross in red: its last turn was cut short, until it goes on.
-    Failed,
-}
-
-impl TabMark {
-    /// What the mark says the agent wants of the person, as every notification says it (#127).
-    pub fn want(self) -> Option<cellix_components::want::Want> {
-        use cellix_components::want::Want;
-        match self {
-            TabMark::Working => None,
-            TabMark::NeedsYou { question: false } => Some(Want::Approval),
-            TabMark::NeedsYou { question: true } => Some(Want::Question),
-            TabMark::Done => Some(Want::Done),
-            TabMark::Failed => Some(Want::Failed),
-        }
-    }
-}
-
 /// Glyphs an agent puts before its title to show it's busy, as Claude Code's turning star
 /// and Codex's braille do: one of them, and the spaces after it, aren't part of its name.
 const TITLE_MARKS: [char; 10] = ['·', '✢', '✳', '✶', '✻', '✽', '◐', '◓', '◑', '◒'];
@@ -790,6 +753,10 @@ const LEADING_WORDS: [&str; 18] = [
 pub use cellix_components::icons::{
     ProgramMark, icon_colour, initial, paint_program_mark, program_icon,
 };
+pub(crate) use cellix_components::program_tabs::{
+    ACTION_ICON, ACTION_PILL, ICON_SIZE, MARK_SIZE, TabMark, cut_to, draw_mark_in, elide_name,
+    front_tab, numbered_name, tab_icon,
+};
 
 /// The mark a view's tab has before its name.
 fn view_icon(view: Front) -> Icon {
@@ -801,12 +768,6 @@ fn view_icon(view: Front) -> Icon {
         Front::Ports => Icon::Ports,
         _ => Icon::Log,
     }
-}
-
-/// The colour of a tab's mark: the accent while it works, the attention colour when it asks,
-/// and green when it's done.
-pub fn mark_colour(mark: TabMark, theme: &Theme) -> Rgb {
-    mark.want().map_or(theme.accent, |want| want.colour(theme))
 }
 
 /// Numbers sessions, for those with no host to name them.
@@ -5563,28 +5524,6 @@ impl Dock {
     }
 }
 
-/// The pane's tab in front, in the shape a file's has: the colour of the pane under it, the
-/// accent's line along its top, and its top corners rounded into the strip. In cells the
-/// colour alone says it.
-pub(crate) fn front_tab(grid: &mut Grid, tab: Rect, theme: &Theme, in_cells: bool) {
-    let style = Style {
-        bg: theme.sidebar.bg,
-        underline: false,
-        ..theme.tab
-    };
-    grid.fill(tab, style);
-    if in_cells {
-        return;
-    }
-    let (x, y, w) = (f32::from(tab.x), f32::from(tab.y), f32::from(tab.w));
-    grid.panel(
-        Bounds::cells(x, y + 1.0 - FRONT_LINE, w, FRONT_LINE),
-        0,
-        Some(theme.accent),
-        None,
-    );
-}
-
 /// What a tab of the pane shows: its words, the mark before them, how full its agent's context
 /// is, and what its program is doing.
 struct Face {
@@ -5613,33 +5552,6 @@ struct Parts {
     close: (f32, u16),
     /// The column its × has on the cell tier.
     close_cell: u16,
-}
-
-/// A program's mark on its tab: a shape whose middle is at `middle` where there are pictures,
-/// and its letter in `cell` on cells. Any other program's square has its initial cut out of
-/// it, and on cells is that letter.
-pub(crate) fn tab_icon(
-    grid: &mut Grid,
-    (icon, color, letter): ProgramMark,
-    (middle, cell): (f32, u16),
-    y: u16,
-    style: Style,
-) {
-    let across = ICON_SIZE * 2.0;
-    let top = y as f32 + (1.0 - ICON_SIZE) / 2.0;
-    let bounds = Bounds::cells(middle - across / 2.0, top, across, ICON_SIZE);
-    paint_program_mark(grid, bounds, (icon, color, letter), style.bg);
-    let shown = Style {
-        fg: color,
-        painted: true,
-        ..style
-    };
-    let mut buffer = [0; 4];
-    let fallback = match letter {
-        Some(letter) => &*letter.encode_utf8(&mut buffer),
-        None => crate::toolbar::fallback(icon),
-    };
-    grid.put_str(cell, y, fallback, shown, cell + 1);
 }
 
 /// A tab behind the one in front, in a row too short for every tab whole: its mark and what
@@ -5831,42 +5743,6 @@ fn marks_alone(
     (ink, state_ink(state, at, measure).1)
 }
 
-/// The least of a name a tab cut short shows: `CUT_LETTERS` and the "…".
-/// A name a number tells apart from another that reads alike: what's before its " (2)", and
-/// the number.
-fn numbered_name(text: &str) -> Option<(&str, &str)> {
-    let (head, number) = text.strip_suffix(')')?.rsplit_once(" (")?;
-    let digits = !number.is_empty() && number.chars().all(|c| c.is_ascii_digit());
-    (digits && !head.is_empty()).then_some((head, number))
-}
-
-/// `letters` of a tab's name and the "…", with its number after them where it has one.
-fn cut_to(text: &str, letters: usize) -> String {
-    let (head, number) = numbered_name(text).map_or((text, None), |(h, n)| (h, Some(n)));
-    let kept: String = head.chars().take(letters).collect();
-    match number {
-        Some(number) => format!("{}… ({number})", kept.trim_end()),
-        None => format!("{}…", kept.trim_end()),
-    }
-}
-
-/// A tab's name cut with "…" until it fits `room`. One told apart by a number keeps its
-/// " (2)" after the "…": cut at its end, two tabs read alike again ("Claude Co…").
-pub(crate) fn elide_name(text: &str, room: f32, measure: &dyn cellix_render::Measure) -> String {
-    let cut = crate::context::elide(text, room, measure);
-    let Some((head, _)) = numbered_name(text).filter(|_| cut != text) else {
-        return cut;
-    };
-    let font = cellix_render::Font::default();
-    for letters in (1..head.chars().count()).rev() {
-        let tried = cut_to(text, letters);
-        if measure.width(&tried, font) <= room {
-            return tried;
-        }
-    }
-    cut
-}
-
 /// How many letters of `text` its cut form `shown` has, before its "…".
 fn shown_letters(text: &str, shown: &str) -> usize {
     if shown == text {
@@ -5878,6 +5754,7 @@ fn shown_letters(text: &str, shown: &str) -> usize {
         .map_or(0, |kept| kept.chars().count())
 }
 
+/// The least of a name a tab cut short shows: `CUT_LETTERS` and the "…".
 fn least_cut(text: &str) -> String {
     let letters: String = text.chars().take(CUT_LETTERS).collect();
     format!("{}…", letters.trim_end())
@@ -5928,40 +5805,6 @@ fn state_ink(state: TabMark, at: f32, measure: &dyn cellix_render::Measure) -> (
     let parts = if state == TabMark::Working { 1.4 } else { 6.0 };
     (at + side * parts / 24.0, at + side * (24.0 - parts) / 24.0)
 }
-
-/// What an agent is doing, at `x`: turning while it works, a dot when it asks or is done. Its
-/// letter on the cell tier is in a column of its own.
-pub(crate) fn draw_mark_in(
-    grid: &mut Grid,
-    (at, y): ((f32, u16), u16),
-    mark: TabMark,
-    style: Style,
-    theme: &Theme,
-) {
-    let color = mark_colour(mark, theme);
-    match mark.want() {
-        None => grid.spinner_in(at, y, MARK_SIZE, color, style),
-        // The shape of what it wants, where the dot was: a ring round a dot, a question mark,
-        // a tick, a cross (#127).
-        Some(want) => {
-            let (x, cell) = at;
-            let style = Style {
-                fg: color,
-                painted: true,
-                ..style
-            };
-            grid.glyph_in((x, cell), y, (want.mark_icon(), color), want.mark(), style);
-            if let Some(cellix_render::Paint::Icon { bounds, .. }) = grid.paint.last_mut() {
-                let size = MARK_SIZE;
-                // The dot's own square: the mark is no wider than the dot it stands in for.
-                *bounds = cellix_render::Bounds::cells(x, y as f32 + (1.0 - size) / 2.0, 2.0, size);
-            }
-        }
-    }
-}
-
-/// How tall the accent's line on the tab in front is, in rows: the file tabs' own.
-const FRONT_LINE: f32 = 0.06;
 
 const TAB_CHIP_RADIUS: u8 = 22;
 

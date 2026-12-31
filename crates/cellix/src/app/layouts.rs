@@ -1,5 +1,7 @@
 //! Side pane partitions. Each cut divides an existing rectangle and appends its new half.
 use super::*;
+use cellix_components::groups::{self, Group, GroupTab};
+use cellix_components::look::Look;
 use serde::{Deserialize, Serialize};
 
 pub(crate) use cellix_components::splits::{
@@ -231,20 +233,6 @@ impl App {
         }
         cellix_components::side_pane::sheet_air(r.w, col, measures::line_pixels(measure))
     }
-    /// Rows past a pane's last that its sheet takes: what the line between it and the pane
-    /// under it has beyond one column's width in pixels, so the gap is the same down as across.
-    fn gap_below(&self, r: Rect, groups: &[(usize, Rect)]) -> f32 {
-        let Some((col, row)) = self.view.measure.cell_pixels() else {
-            return 0.;
-        };
-        let under = groups
-            .iter()
-            .any(|(_, o)| o.y == r.bottom() + 1 && o.x < r.right() && r.x < o.right());
-        if !under || row == 0 {
-            return 0.;
-        }
-        (1. - col as f32 / row as f32).max(0.)
-    }
     pub(super) fn active_group_area(&self) -> Option<Rect> {
         self.group_rects()
             .into_iter()
@@ -362,20 +350,8 @@ impl App {
             y == r.y && cell.is_some_and(|c| c.contains(x, y)) && self.visible_tab(*g).is_some()
         })
     }
-    /// The + and, with a session shown, the button that maximizes its pane, each a
-    /// three-column cell. They stand from the row's right end, as the side pane's
-    /// buttons do, so an empty pane's + takes the last place.
     fn pane_buttons(&self, g: usize, r: Rect) -> (Rect, Option<Rect>) {
-        // The icon at the right end stands where the header's layouts icon does.
-        let last = self.strip_end(r).saturating_sub(ACTION_WIDTH + 2);
-        if self.visible_tab(g).is_some() {
-            (
-                Rect::new(last - 3, r.y, 3, 1),
-                Some(Rect::new(last, r.y, 3, 1)),
-            )
-        } else {
-            (Rect::new(last, r.y, 3, 1), None)
-        }
+        groups::buttons(r, self.strip_end(r), self.visible_tab(g).is_some())
     }
     fn strip_end(&self, r: Rect) -> u16 {
         self.pane_actions()
@@ -384,184 +360,45 @@ impl App {
             .find(|cell| cell.y == r.y && cell.x >= r.x + 12 && cell.x < r.right())
             .map_or(r.right(), |cell| cell.x)
     }
-    fn group_tabs(&self, g: usize, r: Rect) -> Vec<(usize, Rect)> {
-        let mut tabs = self.members(g);
-        // The tabs end a column short of the +, and a chevron's two columns before that.
-        let mut room = self.pane_buttons(g, r).0.x.saturating_sub(r.x + 2);
-        if tabs.len() > 1 && room / (tabs.len() as u16) < 8 {
-            tabs = self.visible_tab(g).into_iter().collect();
-            room = room.saturating_sub(2);
-        }
-        let limit = room / tabs.len().max(1) as u16;
-        let mut x = r.x + 1;
-        // Reserve room for the state and close marks even when idle, so the
-        // hit regions stay put as a session gains focus or starts working.
+    /// Group `g` in `r` as both routes draw it: its tabs, and the session each one is.
+    fn group(&self, g: usize, r: Rect) -> (Group, Vec<usize>) {
+        let members = self.members(g);
         let names = self.dock.session_names();
-        tabs.into_iter()
-            .map(|i| {
-                let text = self.view.measure.width(&names[i].0, Font::default());
-                let context = if self.dock.sessions[i].context().is_some() {
-                    5
-                } else {
-                    0
-                };
-                let width = (text.ceil() as u16)
-                    .saturating_add(11 + context)
-                    .clamp(18, 28)
-                    .min(limit);
-                let tab = Rect::new(x, r.y, width, 1);
-                x += width;
-                (i, tab)
+        let tabs = (members.iter())
+            .map(|&i| {
+                let session = &self.dock.sessions[i];
+                GroupTab {
+                    label: names[i].0.clone(),
+                    icon: session.icon(),
+                    exited: session.exited,
+                    mark: session.mark(),
+                    context: session.context(),
+                    lead: crate::team_core::lead_over(&self.dock.sessions, i),
+                }
             })
+            .collect();
+        let shown = self.visible_tab(g);
+        let group = Group {
+            area: r,
+            end: self.strip_end(r),
+            tabs,
+            shown: shown.and_then(|i| members.iter().position(|m| *m == i)),
+            focused: g == self.focus_group() && self.dock.focused,
+        };
+        (group, members)
+    }
+    fn group_tabs(&self, g: usize, r: Rect) -> Vec<(usize, Rect)> {
+        let (group, members) = self.group(g, r);
+        (group.places(&*self.view.measure).into_iter())
+            .map(|(at, cell)| (members[at], cell))
             .collect()
     }
     // A close button belongs only to the focused tab. Keep the same hit area
     // while drawing and handling the press, before the click changes focus.
     fn split_close(&self, i: usize, t: Rect) -> Option<Rect> {
-        (t.w >= 18 && self.dock.focused && self.dock.active == Some(i))
-            .then(|| Rect::new(t.right() - 3, t.y, 2, 1))
-    }
-
-    fn draw_group_tab(
-        &self,
-        grid: &mut Grid,
-        i: usize,
-        t: Rect,
-        shown: bool,
-        focused: bool,
-        alone: bool,
-    ) {
-        use crate::dock::{draw_mark_in, elide_name, icon_colour, initial, tab_icon};
-        if t.w == 0 {
-            return;
-        }
-        let theme = &self.view.theme;
-        let measure = self.view.measure.as_ref();
-        let front = focused && shown;
-        let hovered = self.view.hover.is_some_and(|(x, y)| t.contains(x, y));
-        let style = Style {
-            fg: if front || hovered {
-                theme.text.fg
-            } else {
-                theme.tab_behind()
-            },
-            ..theme.sidebar
-        };
-        let style = if front && measure.in_cells() {
-            cellix_components::console::selected(style, theme.accent)
-        } else {
-            style
-        };
-        if front {
-            crate::dock::front_tab(grid, t, theme, measure.in_cells());
-        }
-        let session = &self.dock.sessions[i];
-        let label = self.dock.session_label(i);
-        let icon = session.icon();
-        let color = if session.exited {
-            theme.disabled
-        } else {
-            icon_colour(icon, theme)
-        };
-        let mark = session.mark().filter(|_| t.w >= 6);
-        let close = self.split_close(i, t);
-        let end = close.map_or(t.right() - 1, |r| r.x);
-        let start = t.x + if t.w >= 8 { 4 } else { 1 };
-        let icon_cell = t.x + u16::from(t.w > 2);
-        tab_icon(
-            grid,
-            (icon, color, initial(icon, &label)),
-            (icon_cell as f32 + 0.9, icon_cell),
-            t.y,
-            style,
-        );
-        // A helper's tab starts with its lead's colour.
-        if let Some(slot) = crate::team_core::lead_over(&self.dock.sessions, i).filter(|_| t.w >= 6)
-        {
-            let at = (t.x as f32 + 0.5, t.x);
-            crate::agents::lead_bar(grid, at, t.y, slot, (measure, theme), style);
-        }
-        let idle = mark.is_none()
-            && t.w >= 6
-            && !session.exited
-            && matches!(
-                icon,
-                Icon::AgentClaude
-                    | Icon::AgentCodex
-                    | Icon::AgentGemini
-                    | Icon::AgentOpenCode
-                    | Icon::AgentCopilot
-                    | Icon::AgentCursor
-                    | Icon::AgentKiro
-            );
-        // An idle agent's dot keeps its room on every tier, as a state's mark does: kept on
-        // cells alone, a title cut to its tab ran under the dot, "Release 0.39 and 0.40 au●.."
-        // (to-do #251).
-        let mut stop = end.saturating_sub(if mark.is_some() || idle { 3 } else { 0 });
-        let mut next = icon_cell as f32 + 2.;
-        let mut next_cell = icon_cell + 2;
-        if t.w >= 8 && stop > start {
-            // Context is useful only where it doesn't displace the name.
-            let small = Font {
-                size: 86,
-                ..Font::default()
-            };
-            let context = session.context().filter(|s| {
-                measure.width(&label, Font::default()) + measure.width(s, small) + 1.5
-                    <= f32::from(stop - start)
-            });
-            if let Some(percent) = context.as_deref() {
-                stop = stop.saturating_sub(measure.width(percent, small).ceil() as u16 + 1);
-            }
-            let title = elide_name(&label, (stop - start) as f32, measure);
-            next_cell = grid.label(start, t.y, &title, style, stop) + 1;
-            next = start as f32 + measure.width(&title, Font::default()) + 0.85;
-            if let Some(percent) = context {
-                next_cell = grid.label_at(
-                    next,
-                    next_cell,
-                    t.y,
-                    &percent,
-                    Style {
-                        fg: theme.gutter.fg,
-                        ..style
-                    },
-                    end,
-                    small.size,
-                ) + 1;
-                next += measure.width(&percent, small) + 0.65;
-            }
-        }
-        if idle {
-            let at = next.min((end - 2) as f32);
-            grid.dot_in(
-                (at, next_cell.min(end - 2)),
-                t.y,
-                crate::dock::MARK_SIZE,
-                theme.disabled,
-                style,
-            );
-        }
-        if let Some(mark) = mark {
-            let at = next.min((end - 2) as f32);
-            draw_mark_in(
-                grid,
-                ((at, next_cell.min(end - 2)), t.y),
-                mark,
-                style,
-                theme,
-            );
-        }
-        if let Some(close) = close {
-            grid.small_glyph(close.x as f32, t.y, Icon::Close, theme.tab.fg, "×", style);
-        }
-        // A lone tab has no neighbour to be told from.
-        if !alone {
-            grid.hairline(
-                Bounds::cells(t.right() as f32, t.y as f32 + 0.25, 0., 0.5),
-                theme.border,
-            );
-        }
+        (self.dock.focused && self.dock.active == Some(i))
+            .then(|| groups::close(t))
+            .flatten()
     }
 
     pub(super) fn draw_groups(&self, grid: &mut Grid, record: crate::rows_shown::Record) -> bool {
@@ -572,11 +409,11 @@ impl App {
         let theme = &self.view.theme;
         let area = self.dock_area().unwrap();
         let agents = self.agents_layout();
+        let rects: Vec<Rect> = groups.iter().map(|(_, r)| *r).collect();
         grid.fill(area, theme.activity);
         for &(g, r) in &groups {
             grid.fill(r, theme.sidebar);
             let shown = self.visible_tab(g);
-            let focused = g == self.focus_group() && self.dock.focused;
             let screen = self.program_rect(r);
             if let Some(i) = shown {
                 if self.dock.active == Some(i) {
@@ -594,176 +431,17 @@ impl App {
                 }
             }
 
-            // Terminal redraws can cover paint at the boundary of the first row.
-            // Put the strip rule, active underline and sheet edges on top of them.
-            grid.hairline(
-                Bounds::cells(r.x as f32, r.y as f32 + 1., r.w as f32, 0.),
-                theme.border,
-            );
-            let tabs = self.group_tabs(g, r);
-            let tabs_alone = self.members(g).len() == 1;
-            let quiet = Style {
-                fg: theme.tab.fg,
-                ..theme.sidebar
+            let place = groups::Place {
+                pane: area,
+                all: &rects,
+                sheets: agents,
+                zoomed: self.dock.splits.zoom,
             };
-            if tabs.len() < self.members(g).len() {
-                let x = self.pane_buttons(g, r).0.x - 3;
-                grid.label(x, r.y, "⌄", quiet, x + 2);
-            }
-            for (i, t) in tabs {
-                self.draw_group_tab(grid, i, t, Some(i) == shown, focused, tabs_alone);
-            }
-            let (plus, zoom) = self.pane_buttons(g, r);
-            let hover = self.view.hover;
-            let on = |cell: Rect| hover.is_some_and(|(x, y)| cell.contains(x, y));
-            // The + the side pane's tab row draws: a bigger plus sign, a chip under the pointer.
-            let font = Font {
-                size: 125,
-                ..Default::default()
+            let look = Look {
+                theme,
+                measure: &*self.view.measure,
             };
-            let wide = self.view.measure.width("+", font);
-            let middle = plus.x as f32 + plus.w as f32 / 2.0;
-            if on(plus) {
-                let chip = crate::dock::ACTION_PILL.0;
-                crate::measures::bar_chip(
-                    grid,
-                    (middle - chip / 2.0, r.y, chip),
-                    (16, theme.row_hover),
-                    self.view.measure.as_ref(),
-                );
-            }
-            let plus_style = Style {
-                fg: if on(plus) {
-                    theme.text.fg
-                } else {
-                    theme.gutter.fg
-                },
-                ..theme.sidebar
-            };
-            grid.label_at(
-                middle - wide / 2.0,
-                middle as u16,
-                r.y,
-                "+",
-                plus_style,
-                r.right(),
-                font.size,
-            );
-            if let Some(cell) = zoom {
-                if on(cell) {
-                    let chip = crate::dock::ACTION_PILL.0;
-                    let at = cell.x as f32 + cell.w as f32 / 2.0 - chip / 2.0;
-                    crate::measures::bar_chip(
-                        grid,
-                        (at, r.y, chip),
-                        (30, theme.row_hover),
-                        self.view.measure.as_ref(),
-                    );
-                }
-                let fg = if on(cell) {
-                    theme.text.fg
-                } else {
-                    theme.gutter.fg
-                };
-                crate::toolbar::draw_icon(
-                    grid,
-                    (
-                        if self.dock.splits.zoom {
-                            Icon::Minimize
-                        } else {
-                            Icon::Maximize
-                        },
-                        crate::dock::ACTION_ICON,
-                    ),
-                    cell,
-                    fg,
-                    theme.sidebar,
-                );
-            } else {
-                if r.w >= 22 {
-                    grid.label(r.x + 2, r.y, "New session", quiet, plus.x);
-                }
-                let label = if r.w >= 20 {
-                    "+ Start session"
-                } else {
-                    "+ Start"
-                };
-                let width = self.view.measure.width(label, Font::default());
-                let x = r.x as f32 + (r.w as f32 - width) * 0.5;
-                let y = r.y + r.h / 2;
-                grid.chip(x - 1., y, width + 2., theme.row_hover);
-                grid.label_at(
-                    x,
-                    x.round() as u16,
-                    y,
-                    label,
-                    Style {
-                        fg: theme.accent,
-                        ..quiet
-                    },
-                    r.right() - 1,
-                    100,
-                );
-            }
-            if agents {
-                let line = if focused { theme.accent } else { theme.border };
-                // Panes stand one gap apart down as across: the row between them is more
-                // than a column is wide, so each takes back what's more.
-                let extra = self.gap_below(r, &groups);
-                if extra > 0. {
-                    grid.exact_fill(
-                        Bounds::cells(r.x as f32, r.bottom() as f32, r.w as f32, extra),
-                        theme.sidebar.bg,
-                    );
-                }
-                let sheet = Bounds::cells(r.x as f32, r.y as f32, r.w as f32, r.h as f32 + extra);
-                sheet_edge(grid, sheet, theme.activity.bg, line);
-            } else {
-                if r.x > area.x {
-                    grid.hairline(
-                        Bounds::cells(r.x as f32 - 0.5, r.y as f32, 0., r.h as f32),
-                        theme.border,
-                    );
-                    grid.tag_since(
-                        grid.painted_so_far() - 1,
-                        cellix_render::RegionKind::Sash { across: false },
-                        Bounds::cells(r.x as f32 - 1., r.y as f32, 1., r.h as f32),
-                        cellix_render::region::key((r.x, r.y, false)),
-                    );
-                }
-                if r.y > area.y {
-                    grid.hairline(
-                        Bounds::cells(r.x as f32, r.y as f32 - 0.5, r.w as f32, 0.),
-                        theme.border,
-                    );
-                    grid.tag_since(
-                        grid.painted_so_far() - 1,
-                        cellix_render::RegionKind::Sash { across: true },
-                        Bounds::cells(r.x as f32, r.y as f32 - 1., r.w as f32, 1.),
-                        cellix_render::region::key((r.x, r.y, true)),
-                    );
-                }
-                if focused {
-                    grid.panel(
-                        Bounds::cells(r.x as f32 + 1., r.y as f32, (r.w - 1) as f32, 0.07),
-                        0,
-                        Some(theme.accent),
-                        None,
-                    );
-                }
-            }
-            if focused && self.view.measure.in_cells() {
-                grid.put_str(
-                    r.x + 1,
-                    r.y,
-                    "▸",
-                    Style {
-                        fg: theme.accent,
-                        ..theme.sidebar
-                    },
-                    r.x + 2,
-                );
-            }
+            groups::draw(grid, look, &self.group(g, r).0, place, self.view.hover);
         }
         true
     }
@@ -1739,7 +1417,14 @@ fn a_tabs_state_stands_clear_of_its_cut_title() {
         for width in 12u16..70 {
             let tab = Rect::new(40, 5, width, 1);
             let mut grid = Grid::new(190, 44, app.background());
-            app.draw_group_tab(&mut grid, 0, tab, true, false, true);
+            let (g, r) = app.group_rects()[0];
+            let (group, members) = app.group(g, r);
+            let at = members.iter().position(|m| *m == 0).expect("its tab");
+            let look = Look {
+                theme: &app.view.theme,
+                measure: &*app.view.measure,
+            };
+            groups::draw_tab(&mut grid, look, &group.tabs[at], (tab, false, true), None);
             let (title, from, font) = grid
                 .paint_on_row(5)
                 .find_map(|p| match p {
@@ -2009,16 +1694,17 @@ fn pane_buttons_end_where_the_headers_layout_icon_does() {
 fn stacked_panes_keep_one_gap_down_as_across() {
     let mut app = agents_at(96, 46);
     in_pixels(&mut app);
-    let groups = app.group_rects();
-    let (g, r) = groups.iter().min_by_key(|(_, r)| r.y).copied().unwrap();
-    let extra = app.gap_below(r, &groups);
+    let shown = app.group_rects();
+    let (g, r) = shown.iter().min_by_key(|(_, r)| r.y).copied().unwrap();
+    let all: Vec<Rect> = shown.iter().map(|(_, r)| *r).collect();
+    let extra = groups::gap_below(r, &all, &*app.view.measure);
     // A row is 36 px and a column 17: the sheet takes the rest of the row.
     assert!(
         (extra - (1. - 17. / 36.)).abs() < 0.01,
         "{extra} for group {g}"
     );
-    let (_, last) = groups.iter().max_by_key(|(_, r)| r.y).copied().unwrap();
-    assert_eq!(app.gap_below(last, &groups), 0.);
+    let (_, last) = shown.iter().max_by_key(|(_, r)| r.y).copied().unwrap();
+    assert_eq!(groups::gap_below(last, &all, &*app.view.measure), 0.);
 }
 
 #[test]

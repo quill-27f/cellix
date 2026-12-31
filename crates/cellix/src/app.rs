@@ -337,8 +337,6 @@ const PLAN_BAR_WIDTH: u16 = 62;
 const PLAN_APPROVE: &str = "Approve";
 /// Approves the plan to be carried out on another of the person's machines.
 const PLAN_RUN_ON: &str = "Approve on…";
-/// How round a sheet's corners are, and the columns of the frame between two sheets.
-const SHEET_RADIUS: u8 = 28;
 const SHEET_GAP: u16 = 1;
 /// How far into that column a sheet's own edge is, where there are pictures to draw it.
 const SHEET_EDGE: f32 = cellix_components::side_pane::SHEET_EDGE;
@@ -2267,19 +2265,10 @@ fn quote_range(editor: &Editor, thread: &Thread) -> Option<(usize, usize)> {
     editor.quote_span(thread.line, thread.anchor())
 }
 
+pub(crate) use cellix_components::program_tabs::sheet_edge;
+
 /// The button that quits: its cell, its room and its drawing, as both routes have it.
 pub(crate) use cellix_components::foot::{draw_quit, quit_cell, quit_room};
-
-/// A sheet's edge where there are pictures: its corners cut round in the frame's colour, and
-/// a line round it. Over what the sheet holds, so that can't break it.
-pub(crate) fn sheet_edge(grid: &mut Grid, bounds: Bounds, frame: Rgb, line: Rgb) {
-    let least = cellix_render::UNIT * 2;
-    if bounds.w < least || bounds.h < least {
-        return;
-    }
-    grid.corners(bounds, SHEET_RADIUS, frame, ALL_CORNERS);
-    grid.panel(bounds, SHEET_RADIUS, None, Some(line));
-}
 
 /// A tip's words in the `room` they have, in columns: whole on one line where they fit, and
 /// otherwise on two, broken at the last " · " that leaves the first line within the room, or
