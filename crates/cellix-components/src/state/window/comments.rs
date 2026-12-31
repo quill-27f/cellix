@@ -639,6 +639,7 @@ impl Window {
             };
             pane.place(place(start), false);
             pane.place(place(end), true);
+            self.selection_bar.lit = Some((id, file, (place(start), place(end))));
             pane.show_caret();
         }
     }

@@ -41,6 +41,7 @@ mod review;
 mod review_discard;
 mod review_read;
 mod scrollbar;
+mod selection_bar;
 mod settings;
 mod setup;
 mod side;
@@ -225,6 +226,7 @@ pub struct Window {
     pub prediction: Prediction,
     vim: vim::Part,
     page: page::Part,
+    selection_bar: selection_bar::Part,
     /// What was last asked for of each document.
     watched: HashMap<ObjectId, Vec<Lines>>,
     /// Where each press lands, from the last draw.
@@ -408,6 +410,7 @@ impl Window {
             prediction: Prediction::default(),
             vim: vim::Part::default(),
             page: page::Part::default(),
+            selection_bar: selection_bar::Part::default(),
             watched: HashMap::new(),
             hits: Vec::new(),
             said: None,
@@ -795,6 +798,9 @@ impl Window {
     }
 
     fn take_applied(&mut self, replica: &mut Replica, applied: &Applied) -> Vec<Out> {
+        if applied.snapshot {
+            self.selection_bar = Default::default();
+        }
         if question::asked(replica).is_some() {
             self.page.confirm = None;
         }
@@ -842,6 +848,7 @@ impl Window {
                     .collect();
                 self.bindings = crate::keys::Bindings::new(&set);
                 self.palette.keybindings = set;
+                self.selection_bar.comment_label = None;
             }
             self.side.take_programs(
                 &replica.shell.programs,
@@ -1317,6 +1324,7 @@ impl Window {
     ) {
         self.page.drawn.clear();
         self.page.painting.clear();
+        self.selection_bar.drawn = None;
         if self.drawn_cell != measure.cell_pixels() {
             self.drawn_cell = measure.cell_pixels();
             self.cancel_file_drag();
@@ -1738,6 +1746,20 @@ impl Window {
             );
             return;
         }
+        let mut popup_theme = theme;
+        if measure.in_cells() {
+            popup_theme.popup = theme.popup_ground(true);
+        }
+        if !floats && !page {
+            self.draw_selection_bar(
+                replica,
+                grid,
+                Look {
+                    theme: &popup_theme,
+                    measure,
+                },
+            );
+        }
         // Over the file, as the frame route's, and pressed before what's under it.
         if let Some(area) = self.find_area() {
             self.draw_find(look, grid);
@@ -1791,10 +1813,6 @@ impl Window {
         self.todos.deletion_drawn = self.deleting_todo();
         self.draw_linked_todo(grid, measure);
         // A link's menu, over everything but the palette and the question, as on frames.
-        let mut popup_theme = theme;
-        if measure.in_cells() {
-            popup_theme.popup = theme.popup_ground(true);
-        }
         let picking = self.page_picker.is_some() && self.page_tools_row(replica).is_some();
         // The keys are the menu's, so no caret shows through it, as on frames.
         if self.menu.is_some() || picking {
@@ -1895,6 +1913,9 @@ impl Window {
             return Pointer::Pointer;
         }
         let over = |r: Rect| r.contains(x, y);
+        if self.selection_bar.points(x, self.pointer.1) {
+            return Pointer::Pointer;
+        }
         // With Ctrl or Cmd held, a hand over what a press there opens, as on frames.
         if self.opens_links && self.link_at_page(self.pointer.0, y).is_some() {
             return Pointer::Pointer;
@@ -1977,11 +1998,23 @@ impl Window {
 
     /// What a press at a cell acts on, as the last draw laid it out.
     pub fn hit(&self, x: u16, y: u16) -> Option<Hit> {
+        let fine = if self.pointer.0 as u16 == x {
+            self.pointer.0.max(0.0)
+        } else {
+            f32::from(x)
+        };
+        self.hit_at(fine, y)
+    }
+
+    /// A press or drag has its own point within the cell, even when there
+    /// was no preceding move or it was over a different part of the letter.
+    fn hit_at(&self, fine: f32, y: u16) -> Option<Hit> {
+        let x = fine as u16;
         let (_, hit) = self.hits.iter().find(|(r, _)| r.contains(x, y))?;
         Some(match *hit {
             Hit::Text { pane, .. } => {
                 let (line, column) = if self.on_page(pane) {
-                    self.page_place(pane, (x, y))?
+                    self.page_place(pane, (fine, y))?
                 } else {
                     self.panes[pane].place_at(x, y)?
                 };
@@ -2000,6 +2033,7 @@ impl Window {
     /// What was last drawn went on the person's screen at `now` (`presented`).
     pub fn presented_at(&mut self, now: std::time::Instant) {
         self.page.visible.clone_from(&self.page.painting);
+        self.selection_bar.present();
         self.page.menu_seen = self.menu.is_some();
         self.outline.visible = self.outline.drawn;
         self.source.present();
@@ -2026,6 +2060,7 @@ impl Window {
     /// it waits to be presented again.
     pub fn unseen(&mut self) {
         self.page.visible.clear();
+        self.selection_bar = Default::default();
         self.page.menu_seen = false;
         self.readers.unseen();
         self.outline.visible = None;
@@ -2175,6 +2210,13 @@ impl Window {
         now: std::time::Instant,
     ) -> Vec<Out> {
         self.input_at = now;
+        if let Input::Mouse {
+            kind: MouseKind::Left | MouseKind::Up,
+            ..
+        } = input
+        {
+            self.selection_bar.dragging = false;
+        }
         let raised = self.on_sidebar_heading(input);
         let input = raised.as_ref().unwrap_or(input);
         let file_drag = self.file_drag.take();
@@ -2488,6 +2530,19 @@ impl Window {
                 self.file_drop = Some((self.serial, words));
                 return out;
             }
+        }
+        if let Input::Mouse {
+            kind: MouseKind::Left,
+            x,
+            y,
+            ..
+        } = input
+            && let Some(mut out) = self.press_selection_bar(replica, *x as u16, *y)
+        {
+            self.lay_out();
+            self.clamp(replica);
+            out.extend(self.watch(replica));
+            return out;
         }
         // The side pane's, after the question's and the palette's, before the editor's.
         if let Some(mut out) = self.side_input(replica, input, measure) {
@@ -3360,7 +3415,7 @@ impl Window {
                 self.scrolling = None;
                 Vec::new()
             }
-            MouseKind::Left => match self.hit(at.0, at.1) {
+            MouseKind::Left => match self.hit_at(x, at.1) {
                 Some(Hit::Tab(id)) => {
                     self.pick(Some(id));
                     if self.count_press(at) == 2 {
@@ -3426,10 +3481,11 @@ impl Window {
                 | None => Vec::new(),
             },
             MouseKind::Drag => {
-                if let Some(Hit::Text { pane, line, column }) = self.hit(at.0, at.1)
+                if let Some(Hit::Text { pane, line, column }) = self.hit_at(x, at.1)
                     && pane == self.focus
                 {
                     self.panes[pane].place((line, column), true);
+                    self.selection_bar.dragging = true;
                 }
                 Vec::new()
             }

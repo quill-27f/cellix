@@ -30345,5 +30345,33 @@
     "title": "A decimal in a table keeps the cell menu free of file actions (#486)",
     "test": "a_decimal_in_a_page_table_does_not_offer_to_open_a_file",
     "passes": true
+  },
+  {
+    "id": "selection-state-comment",
+    "milestone": 17,
+    "title": "Comment beside selected words opens a private draft over source, pages and sheets (#504)",
+    "test": "the_state_selection_bar_comments_on_source_pages_and_sheets",
+    "passes": true
+  },
+  {
+    "id": "selection-state-target",
+    "milestone": 17,
+    "title": "An unseen selection or another revision cannot take a press on Comment (#504)",
+    "test": "the_state_selection_bar_refuses_an_unseen_selection_or_revision",
+    "passes": true
+  },
+  {
+    "id": "selection-state-precise",
+    "milestone": 17,
+    "title": "A comment quotes the letters under both ends of a pixel drag on a table (#504)",
+    "test": "the_state_selection_bar_quotes_the_exact_ends_of_a_pixel_drag",
+    "passes": true
+  },
+  {
+    "id": "selection-state-ground",
+    "milestone": 17,
+    "title": "Comment fills every cell of its button in a light theme (#504)",
+    "test": "the_state_selection_bar_fills_the_whole_comment_button_in_light_cells",
+    "passes": true
   }
 ]
