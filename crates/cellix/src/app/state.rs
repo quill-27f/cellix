@@ -631,6 +631,15 @@ impl App {
             .map(|p| p.path.as_path())
     }
 
+    /// The notebook of document `id`, and a number that changes with what its page shows.
+    pub(crate) fn state_notebook(
+        &self,
+        id: ObjectId,
+    ) -> Option<(&cellix_doc::notebook::Notebook, u64)> {
+        let editor = &self.editors[self.state_index(id)?];
+        Some((editor.notebook.as_ref()?, editor.page_stamp()))
+    }
+
     pub(crate) fn state_buffer(&self, id: ObjectId) -> Option<&Buffer> {
         self.state_index(id).map(|i| &self.editors[i].buffer)
     }

@@ -11820,3 +11820,10 @@ tests passed. The seven shared App checks passed on state too. Clippy
 passed on five crates. The three Desktop tests passed on the earlier
 9be58bcf2 tip and are queued again. Images in the side pane follow
 this PDF-only series.
+
+## 2026-12-31 · Notebooks open as their page on the state route (#486)
+
+- A state window shows a notebook as frames do: its cells, what they printed, their counts and Running…. The words were already the document's; what's under the cells comes in wire 1.107 beside them, only the cells that changed. Printed text is cut to the 40 lines a page shows, a line to 4 KiB and a notebook to 512 KiB, and what's left out is said.
+- The page is laid out from `notebook::Cells`, which the notebook itself and what a window was told both answer, so both routes draw it with the same code.
+- 48 page and notebook tests pass, among them one that compares the page with frames cell by cell at two widths and one that runs a cell on the server.
+- Unverified: pictures of it on the pixel tier, and over a real SSH link. A drawn output shows the kernel's words or [Image]. Next: running cells from the window, its toolbar and menu.

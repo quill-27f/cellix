@@ -342,6 +342,10 @@ pub struct Editor {
     paper_root: RefCell<Option<PathBuf>>,
     /// The notebook this page was read from, which saving writes back into.
     pub notebook: Option<Notebook>,
+    /// What a window was told stands under the cells, where the notebook is the server's.
+    told: Option<Rc<dyn cellix_doc::notebook::Cells>>,
+    /// How many times the page was let go of, to be laid out again.
+    forgotten: Cell<u64>,
     /// Whether results here couldn't be saved when that was last tried.
     pub results_failed: bool,
     /// Spelling and grammar, for the revision they were checked at.
@@ -753,6 +757,8 @@ impl Editor {
             paper_files: RefCell::default(),
             paper_root: RefCell::new(None),
             notebook: None,
+            told: None,
+            forgotten: Cell::new(0),
             results_failed: false,
             issues: (0, Vec::new()),
             checked: 0,
@@ -1547,7 +1553,10 @@ impl Editor {
             library: Some(&self.library),
             dark: self.dark.get(),
             built: self.built.as_deref(),
-            notebook: self.notebook.as_ref(),
+            notebook: match &self.notebook {
+                Some(book) => Some(book),
+                None => self.told.as_deref(),
+            },
             wide,
             zoom,
             ..Extras::default()
@@ -1574,6 +1583,7 @@ impl Editor {
 
     /// Lets go of the laid-out pages, both widths', for them to be laid out again.
     fn forget_page(&self) {
+        self.forgotten.set(self.forgotten.get() + 1);
         *self.page.borrow_mut() = None;
         *self.page_other.borrow_mut() = None;
     }
@@ -1845,6 +1855,18 @@ impl Editor {
     }
 
     /// Sets the page again, now something it was waiting for has come.
+    /// Changes whenever what stands under a notebook's cells does, as its page is let go of
+    /// then.
+    pub fn page_stamp(&self) -> u64 {
+        self.forgotten.get()
+    }
+
+    /// What stands under the cells of a notebook the server holds.
+    pub fn tell_cells(&mut self, told: Option<Rc<dyn cellix_doc::notebook::Cells>>) {
+        self.told = told;
+        self.forget_page();
+    }
+
     pub fn refresh_page(&mut self) {
         self.forget_page();
     }

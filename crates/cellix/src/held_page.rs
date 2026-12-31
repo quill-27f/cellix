@@ -3,6 +3,7 @@
 //! diagrams are left as their source until the server sends them
 //! (docs/plans/client-drawing.md, section 10).
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
@@ -12,10 +13,12 @@ use cellix_components::panels::SYMBOLS;
 use cellix_components::theme::Theme;
 use cellix_core::diagram::TEMPLATES;
 use cellix_core::{Buffer, Rope, Selection};
+use cellix_doc::notebook::{Cells, Output, Shown};
 use cellix_input::{Command, Format};
 use cellix_lang::Registry;
 use cellix_render::{Grid, Measure, Rect};
 use cellix_review::LineChange;
+use cellix_wire::notebook::{Cell, Kind};
 
 use crate::editor::{Editor, Marks};
 use crate::rendered::Dialect;
@@ -34,10 +37,8 @@ pub struct HeldPages;
 
 impl Documents for HeldPages {
     fn opens(&self, name: &str) -> bool {
-        // A notebook, a paper and a sheet need what only the server has.
-        let path = Path::new(name);
-        Dialect::of(path) == Some(Dialect::Markdown)
-            && path.extension().is_none_or(|e| e != "ipynb")
+        // A paper and a sheet need what only the server has.
+        Dialect::of(Path::new(name)) == Some(Dialect::Markdown)
     }
 
     fn open(&self, name: &str, measure: Rc<dyn Measure>) -> Option<Box<dyn Document>> {
@@ -46,8 +47,41 @@ impl Documents for HeldPages {
     }
 }
 
+/// What the server said stands under a notebook's cells.
+#[derive(Debug)]
+struct Told(Rc<BTreeMap<u32, Cell>>);
+
+impl Told {
+    fn cell(&self, cell: usize) -> Option<&Cell> {
+        self.0.get(&u32::try_from(cell).ok()?)
+    }
+}
+
+impl Cells for Told {
+    fn count(&self, cell: usize) -> Option<u64> {
+        self.cell(cell)?.count
+    }
+
+    fn is_running(&self, cell: usize) -> bool {
+        self.cell(cell).is_some_and(|c| c.running)
+    }
+
+    fn shown(&self, cell: usize, _: bool) -> Vec<Shown> {
+        let outputs = self.cell(cell).map_or(&[][..], |c| &c.outputs);
+        let shown = outputs.iter().map(|o| Shown {
+            output: match o.kind {
+                Kind::Error => Output::Error(o.text.clone()),
+                Kind::Text | Kind::Unknown => Output::Text(o.text.clone()),
+            },
+            more: usize::try_from(o.more).unwrap_or(usize::MAX),
+        });
+        shown.collect()
+    }
+}
+
 struct HeldPage {
     name: PathBuf,
+    cells: Option<Rc<BTreeMap<u32, Cell>>>,
     measure: Rc<dyn Measure>,
     editor: Editor,
 }
@@ -87,6 +121,7 @@ impl HeldPage {
         let editor = Self::editor(&name, &measure, "");
         Self {
             name,
+            cells: None,
             measure,
             editor,
         }
@@ -101,6 +136,11 @@ impl HeldPage {
         editor.rendered = true;
         editor.minimap_on = false;
         editor
+    }
+
+    fn tell(&mut self) {
+        let told = self.cells.clone().map(|cells| Rc::new(Told(cells)) as _);
+        self.editor.tell_cells(told);
     }
 
     /// What `make` changes, for the window to send.
@@ -149,6 +189,18 @@ impl Document for HeldPage {
         editor.top = self.editor.top;
         editor.selections = std::mem::take(&mut self.editor.selections);
         self.editor = editor;
+        self.tell();
+    }
+
+    fn cells(&mut self, cells: Option<&Rc<BTreeMap<u32, Cell>>>) {
+        let same = match (&self.cells, cells) {
+            (Some(held), Some(new)) => Rc::ptr_eq(held, new),
+            (held, new) => held.is_none() && new.is_none(),
+        };
+        if !same {
+            self.cells = cells.cloned();
+            self.tell();
+        }
     }
 
     fn set(&mut self, text: &str, anchor: u64, head: u64) {
@@ -161,6 +213,7 @@ impl Document for HeldPage {
                 );
                 self.editor = zoomed;
                 self.editor.top = top;
+                self.tell();
             } else {
                 let insert = new.slice(start..to).to_string();
                 let editor = &mut self.editor;
@@ -388,14 +441,14 @@ mod tests {
     }
 
     #[test]
-    fn only_markdown_is_a_held_page() {
+    fn only_markdown_and_notebooks_are_held_pages() {
         let measure = measures()[0].clone();
         for (name, page) in [
             ("README.md", true),
             ("a.markdown", true),
             ("main.rs", false),
             ("paper.tex", false),
-            ("run.ipynb", false),
+            ("run.ipynb", true),
             ("data.csv", false),
         ] {
             assert_eq!(

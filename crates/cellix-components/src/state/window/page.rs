@@ -74,7 +74,12 @@ impl Window {
                 (self.page.documents).is_some_and(|with| with.opens(&tab.path))
                     && (tab.facts.as_ref()).is_some_and(|f| f.writing && !f.tracking)
             })
-            && (replica.doc(id)).is_some_and(|d| d.known && d.head.bytes <= MOST)
+            && (replica.doc(id)).is_some_and(|d| {
+                // Without its cells a notebook's hidden lines would show among its words.
+                let book = (replica.shell.tabs.iter())
+                    .any(|t| t.id == id && t.path.to_ascii_lowercase().ends_with(".ipynb"));
+                d.known && d.head.bytes <= MOST && (!book || d.cells.is_some())
+            })
     }
 
     /// The lines a page needs: all of them.
@@ -175,6 +180,9 @@ impl Window {
         let open = self.page.open.get_mut(&key).expect("opened above");
         let moved = open.at != at && open.doc.head.revision == doc.head.revision;
         open.page.set(&text, anchor, head);
+        // In the batch of the text that numbered them, so they're under the right cells.
+        open.page
+            .cells(replica.doc(id).and_then(|d| d.cells.as_ref()));
         open.doc = doc.clone();
         open.at = at;
         // The caret moved in the same text, as Find and Go to Line move it. In text someone

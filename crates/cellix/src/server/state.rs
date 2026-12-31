@@ -17,6 +17,7 @@ use cellix_wire::state::{
 
 use super::state_comments::CommentsLink;
 use super::state_compass::CompassLink;
+use super::state_notebook;
 use super::state_program::ProgramLink;
 use super::state_review::ReviewLink;
 use super::state_settings::SettingsLink;
@@ -98,6 +99,8 @@ struct Watched {
     edited: Option<(u64, Vec<EditedLines>)>,
     /// What the client looks for in it (1.33).
     search: Option<Searching>,
+    /// What it holds of a notebook's cells (1.107).
+    cells: Option<state_notebook::Told>,
 }
 
 impl Watched {
@@ -181,6 +184,8 @@ pub(super) struct Link {
     diagnostics: bool,
     /// Its client marks changed lines and colours brackets (1.107).
     margin: bool,
+    /// Its client lays out a notebook's page with what the cells printed (1.107).
+    notebooks: bool,
     step_problem: bool,
     multiple: Option<carets::Multiple>,
     project: Option<project::Search>,
@@ -702,6 +707,7 @@ impl Link {
         new.problems = minor >= cellix_wire::state::PROBLEMS_MINOR;
         new.diagnostics = minor >= cellix_wire::state::DIAGNOSTICS_MINOR;
         new.margin = minor >= cellix_wire::state::MARGIN_SINCE;
+        new.notebooks = minor >= cellix_wire::notebook::SINCE;
         new.multiple = (minor >= cellix_wire::state::CARETS_SINCE).then(carets::Multiple::default);
         if let Some(m) = &mut new.multiple {
             m.tracking = minor >= cellix_wire::state::TRACKING_SINCE;
@@ -789,6 +795,7 @@ impl Link {
             problems: false,
             diagnostics: false,
             margin: false,
+            notebooks: false,
             step_problem: false,
             multiple: None,
             project: None,
@@ -899,6 +906,7 @@ impl Link {
                     diagnostics: None,
                     edited: None,
                     search: None,
+                    cells: None,
                 },
             );
         }
@@ -1003,6 +1011,11 @@ impl Link {
                 generation: watched.generation,
                 chunks: sent,
             });
+            watched.cells = None;
+            if let Some(book) = app.state_notebook(*id).filter(|_| self.notebooks) {
+                let cells = state_notebook::whole(*id, book, &mut watched.cells);
+                objects.push(Object::Notebook(cells));
+            }
         }
         for id in gone {
             self.watched.remove(&id);
@@ -1084,6 +1097,7 @@ impl Link {
             diagnostics: None,
             edited: None,
             search: None,
+            cells: None,
         });
         if watch.generation < entry.generation {
             return;
@@ -1480,6 +1494,13 @@ impl Link {
                 });
                 watched.need = watched.interest.clone();
                 watched.coloured = None;
+                watched.cells = None;
+            }
+            // With the edit that numbered them, so none lands under another cell.
+            if let Some(book) = app.state_notebook(*id).filter(|_| self.notebooks)
+                && let Some(cells) = state_notebook::changed(*id, book, &mut watched.cells)
+            {
+                changes.push(Change::Notebook(cells));
             }
             watched.revision = Some(now);
             watched.lines = buffer.rope().len_lines() as u32;

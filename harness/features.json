@@ -30065,5 +30065,26 @@
     "title": "Ctrl+L keeps its prompt and destination in a text file (#495)",
     "test": "go_to_line_keeps_its_label_and_destination_on_a_text_file",
     "passes": true
+  },
+  {
+    "id": "state-notebook-page",
+    "milestone": 17,
+    "title": "A notebook opens as its page in a state window, with what its cells printed, as on frames (#486)",
+    "test": "a_state_window_shows_a_notebook_and_what_it_printed_as_frames_do",
+    "passes": true
+  },
+  {
+    "id": "state-notebook-changes",
+    "milestone": 17,
+    "title": "A window is sent only the notebook cells whose results changed (#486)",
+    "test": "a_notebooks_cells_go_whole_once_and_then_as_they_change",
+    "passes": true
+  },
+  {
+    "id": "state-notebook-flood",
+    "milestone": 17,
+    "title": "A notebook that printed too much says what is left out (#486)",
+    "test": "a_notebook_that_printed_too_much_says_what_is_left_out",
+    "passes": true
   }
 ]
