@@ -138,6 +138,7 @@ pub fn token_colour(theme: &Theme, token: Token) -> Rgb {
 /// What a press at a place acts on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Hit {
+    AgentsHeader(crate::agents_page::Press),
     View(usize),
     Setup,
     Tab(ObjectId),
@@ -724,6 +725,17 @@ impl Window {
     /// the rest, the status row at the foot, and the panes side by side between them.
     pub fn layout(&self) -> Layout {
         let (w, h) = self.size;
+        if self.agents_layout() {
+            let side = self.agents_area();
+            let none = Rect::new(side.tabs.x, 0, 0, 1);
+            return Layout {
+                tree: None,
+                tabs: none,
+                panes: vec![none; self.panes.len()],
+                status: Rect::new(0, h.saturating_sub(1), w, 1),
+                side: Some(self.side.grouped(side)),
+            };
+        }
         let full = self.side.maximized && self.side.open && self.side.focused;
         let alone = self.editor_maximized && !full;
         let sidebar = if full || alone { 0 } else { self.tree_width() };
@@ -1389,6 +1401,7 @@ impl Window {
             self.lay_out();
         }
         let layout = self.layout();
+        let agents = self.agents_layout();
         let active = self.active();
         let hover = self.hover;
         self.todos.offer(replica, &theme);
@@ -1430,7 +1443,7 @@ impl Window {
             if area.y > 1 {
                 crate::tree::raise_heading(grid, painted, area);
             }
-        } else if layout.tabs.x > 0 {
+        } else if layout.tabs.x > 0 && !agents {
             let theme = theme.on_frame();
             let look = Look {
                 theme: &theme,
@@ -1441,7 +1454,11 @@ impl Window {
         }
         // The page that stands where the files do, alone on the tab row (`Window::over`).
         let over = self.over();
-        let page = over.is_some();
+        let page = over.is_some() || agents;
+        if agents {
+            grid.fill(Rect::new(0, 0, w, h), theme.activity);
+            self.draw_agents_header(look, replica, grid);
+        }
         match over {
             Some(Over::Setup) => self.draw_setup(look, replica, layout.tabs, grid),
             Some(Over::Settings) => _ = self.draw_settings(look, replica, layout.tabs, grid),
@@ -1635,7 +1652,7 @@ impl Window {
         );
         // Where there are pictures the file and the side pane are sheets on the frame, as the
         // frame route draws them: their edges after what's on them, before what floats over.
-        if !measure.in_cells() {
+        if !measure.in_cells() && !agents {
             sheet_edges(&theme, &layout, w, grid);
         }
         // As the frame route's status row: what's said at the left, where the caret is at the
@@ -2923,6 +2940,9 @@ impl Window {
                         Some(Hit::ZoomSplit) => {
                             self.group_command(replica, cellix_input::Command::ZoomSplit)
                         }
+                        Some(Hit::AgentsHeader(press)) => {
+                            Some(self.press_agents_header(replica, press, measure))
+                        }
                         Some(Hit::Program(id)) => {
                             self.side.remember(&replica.shell.programs);
                             self.side.active = Some(id);
@@ -3550,6 +3570,7 @@ impl Window {
                     | Hit::CloseProgram(_)
                     | Hit::StartIn(_)
                     | Hit::ZoomSplit
+                    | Hit::AgentsHeader(_)
                     | Hit::MoreTabs(_)
                     | Hit::Ports
                     | Hit::PortsClose

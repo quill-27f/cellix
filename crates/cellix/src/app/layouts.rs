@@ -1,5 +1,6 @@
 //! Side pane partitions. Each cut divides an existing rectangle and appends its new half.
 use super::*;
+use cellix_components::agents_page::{self, Header, Press, RAIL, RAIL_LEAST};
 use cellix_components::groups::{self, Group, GroupTab};
 use cellix_components::look::Look;
 use cellix_components::tab_drag;
@@ -81,7 +82,7 @@ impl App {
         } else {
             RAIL
         };
-        widest.min((self.view.size.0 * 3 / 10).max(RAIL_LEAST))
+        agents_page::rail(self.view.size.0, widest)
     }
     /// Whether this workspace draws the agents layout's list itself: Desktop paints its grid
     /// with no Workspaces layer round it to draw one.
@@ -187,26 +188,21 @@ impl App {
     /// Whether the panes stand one above another: the agents layout's area is too narrow
     /// for two to keep `PANE_LEAST` columns each.
     pub(super) fn stacked(&self, a: Rect) -> bool {
-        self.agents_layout() && a.w < 2 * PANE_LEAST + 1
+        self.agents_layout() && agents_page::stacked(&self.dock.splits, a)
     }
     /// Columns between a pane's border and its program at either side: the side pane's
     /// one, the border's own column, or as many as keep `PROGRAM_AIR` pixels where a
     /// column is narrower, so the air is the same in a terminal of any cell size.
     fn program_air(&self) -> u16 {
-        let col = self.view.measure.cell_pixels().map_or(0, |(w, _)| w as u16);
-        if col == 0 {
-            1
-        } else {
-            PROGRAM_AIR.div_ceil(col).max(1)
-        }
+        agents_page::air(self.view.measure.cell_pixels().map(|(w, _)| w))
     }
     /// Where a pane's program is drawn and sized: under the strip, and in the agents layout
     /// the same air in from the border at the right as at the left, so its rules and prompt
     /// keep clear of it.
     pub(super) fn program_rect(&self, r: Rect) -> Rect {
-        let air = self.program_air();
-        if self.agents_layout() && r.w > 2 * air + 2 {
-            Rect::new(r.x + air, r.y + 1, r.w - 2 * air, r.h.saturating_sub(1))
+        let agents = self.agents_layout();
+        if let Some(inner) = agents_page::program(r, self.program_air()).filter(|_| agents) {
+            inner
         } else {
             let left = self.sheet_air(r);
             Rect::new(
@@ -670,24 +666,6 @@ impl App {
     }
 }
 
-/// The widest the left list goes in the agents layout, and the least it keeps.
-pub(crate) const RAIL: u16 = 38;
-const RAIL_LEAST: u16 = 26;
-/// Columns a pane keeps at the least. Two side by side need twice this, with their line:
-/// narrower, the panes stack in one column instead. A grid of 55-column panes still beats
-/// strips of nine rows, where a permission prompt doesn't fit.
-pub(crate) const PANE_LEAST: u16 = 40;
-/// Pixels of air between a pane's border and its program, at either side: a column of the
-/// tour's 17 px terminal, which the side pane's terminal has.
-const PROGRAM_AIR: u16 = cellix_components::side_pane::PROGRAM_AIR;
-
-enum HeaderAction {
-    Layouts,
-    File { name: String, dirty: bool },
-    Changes(String),
-    Files,
-}
-
 impl App {
     pub(crate) fn agents_layout(&self) -> bool {
         self.dock.splits.agents_view
@@ -695,7 +673,7 @@ impl App {
             && self.dock.open
             && !self.docked()
             && !self.view.in_pane
-            && self.view.size.1 >= 12
+            && self.view.size.1 >= agents_page::ROWS_LEAST
     }
     pub(crate) fn layout_branch(&self) -> (&str, bool) {
         (
@@ -717,213 +695,51 @@ impl App {
         Some((file_name_of(buffer.path()?), buffer.is_dirty()))
     }
     pub(super) fn layouts_button(&self) -> Rect {
-        Rect::new(self.view.size.0 - ACTION_WIDTH - 2, 0, ACTION_WIDTH, 1)
+        agents_page::layouts_button(self.view.size.0)
     }
 
-    /// Place actions from the right, with a column between adjacent targets.
-    /// The file takes only its displayed width, and no space at all if absent.
-    fn header_buttons(&self) -> Vec<(Rect, HeaderAction)> {
-        let menu = self.layouts_button();
-        let mut items = vec![(menu, HeaderAction::Layouts)];
-        let mut end = menu.x - 1;
-        if let Some((name, dirty)) = self.layout_file() {
-            let dot = if dirty { 2 } else { 0 };
-            let font = Font {
-                size: 91,
-                ..Font::default()
-            };
-            let name = crate::context::elide_in(
-                &name,
-                (18 - dot) as f32,
-                font,
-                self.view.measure.as_ref(),
-            );
-            let width = self.view.measure.width(&name, font).ceil() as u16 + dot + 2;
-            let file = Rect::new(end - width, 0, width, 1);
-            items.push((file, HeaderAction::File { name, dirty }));
-            end = file.x - 1;
-        }
-        let count = self.source.entries.len().to_string();
-        // Changes has an icon, its label, a gap and a padded count.
-        let width = 11 + count.len() as u16;
-        let changes = Rect::new(end - width, 0, width, 1);
-        let files = Rect::new(changes.x - 8, 0, 7, 1);
-        let reserved = if self.view.direct_desktop { 0 } else { RAIL };
-        if files.x >= reserved + 14 {
-            items.push((changes, HeaderAction::Changes(count)));
-            items.push((files, HeaderAction::Files));
-        }
-        items
-    }
-    pub(super) fn draw_agents_header(&self, grid: &mut Grid) {
-        let theme = &self.view.theme;
-        let dim = theme.activity;
-        let strong = Style {
-            fg: theme.text.fg,
-            bold: true,
-            ..dim
-        };
-        let buttons = self.header_buttons();
-        let name = file_name_of(self.workspace.root());
+    /// What the header over the panes is drawn from and pressed by.
+    fn with_agents_header<T>(&self, run: impl FnOnce(Header) -> T) -> T {
         let live = self.dock.sessions.iter().filter(|s| !s.exited);
         let (tabs, helpers): (Vec<_>, Vec<_>) = live.partition(|s| s.tabbed);
-        let text_end = buttons.last().unwrap().0.x - 2;
-        // Its helpers too: "1 sessions" stood over nine running (to-do #129).
-        let suffix = if text_end >= self.agents_rail() + 28 {
-            let mut said = match tabs.len() {
-                1 => " · 1 session".to_string(),
-                n => format!(" · {n} sessions"),
-            };
-            match helpers.len() {
-                0 => {}
-                1 => said.push_str(" · 1 helper"),
-                n => said.push_str(&format!(" · {n} helpers")),
-            }
-            said
-        } else {
-            String::new()
+        let file = self.layout_file();
+        run(Header {
+            width: self.view.size.0,
+            rail: self.agents_rail(),
+            own_rail: self.own_rail(),
+            reserved: if self.view.direct_desktop { 0 } else { RAIL },
+            root: &file_name_of(self.workspace.root()),
+            sessions: tabs.len(),
+            helpers: helpers.len(),
+            file: file.as_ref().map(|(name, dirty)| (name.as_str(), *dirty)),
+            changes: self.source.entries.len(),
+        })
+    }
+    pub(super) fn draw_agents_header(&self, grid: &mut Grid) {
+        let look = Look {
+            theme: &self.view.theme,
+            measure: &*self.view.measure,
         };
-        let rail = self.agents_rail();
-        // Desktop's list is this workspace's own, and the title stands over it.
-        let title = if self.own_rail() { 2 } else { rail + 2 };
-        // What it is then starts where the panes' words do, as the title starts where the
-        // list's do.
-        let start = if self.own_rail() { rail + 2 } else { rail + 10 };
-        let prefix = if text_end.saturating_sub(start) >= 28 {
-            "layout · "
-        } else {
-            ""
-        };
-        let fixed = (prefix.chars().count() + suffix.chars().count()) as u16;
-        let room = text_end.saturating_sub(start + fixed);
-        let name = crate::context::elide(&name, room as f32, self.view.measure.as_ref());
-        // Where the folder's name has no room left, what follows it starts the line, without
-        // the dot that stood between them.
-        let said = if name.is_empty() || name == "…" {
-            format!("{prefix}{}", suffix.trim_start_matches(" · "))
-        } else {
-            format!("{prefix}{name}{suffix}")
-        };
-        // The names, their marks with them, stand on one line, raised so the file's, tails and all, stands in the
-        // middle of its chip in whatever pixels it's drawn with: Desktop's and a terminal's.
-        let rise = if grid.roomy {
-            crate::measures::ink_rise(91, self.view.measure.as_ref())
-        } else {
-            0.0
-        };
-        // Those on the left stand on that line too, each of its own size.
-        let onto = |size: u8| {
-            if grid.roomy {
-                let measure = self.view.measure.as_ref();
-                rise + crate::measures::rise_to(91, measure)
-                    - crate::measures::rise_to(size, measure)
-            } else {
-                0.0
-            }
-        };
-        let (first, then) = (onto(85), onto(89));
-        let from = grid.painted_so_far();
-        grid.label_at(f32::from(title), title, 0, "AGENTS", strong, start, 85);
-        grid.lift_since(from, first);
-        let from = grid.painted_so_far();
-        grid.label_at(start as f32, start, 0, &said, dim, text_end, 89);
-        grid.lift_since(from, then);
-        for (cell, action) in buttons {
-            match action {
-                HeaderAction::Files => {
-                    let x = cell.x + 2;
-                    let from = grid.painted_so_far();
-                    grid.small_glyph(cell.x as f32, 0, Icon::File, dim.fg, "▤", dim);
-                    grid.label_at(x as f32, x, 0, "Files", dim, cell.right(), 91);
-                    grid.lift_since(from, rise);
-                }
-                HeaderAction::Changes(count) => {
-                    let x = cell.x + 2;
-                    let from = grid.painted_so_far();
-                    grid.small_glyph(cell.x as f32, 0, Icon::Git, dim.fg, "⎇", dim);
-                    grid.label_at(x as f32, x, 0, "Changes", dim, x + 8, 91);
-                    grid.lift_since(from, rise);
-                    let chip = Style {
-                        fg: theme.button_text,
-                        bg: if self.view.measure.in_cells() {
-                            theme.accent
-                        } else {
-                            dim.bg
-                        },
-                        bold: true,
-                        ..dim
-                    };
-                    let font = Font {
-                        size: 82,
-                        bold: true,
-                        ..Font::default()
-                    };
-                    let count_width = self.view.measure.width(&count, font);
-                    let width = count_width.max(1.);
-                    let from = f32::from(x + 8);
-                    grid.row_chip((from - 0.65, from + width + 0.65), 0, theme.accent);
-                    // One digit is narrower than the column its chip keeps for it.
-                    let first = from + (width - count_width) / 2.;
-                    // Digits have no tails: a capital's height in the middle, as a button's.
-                    let from = grid.painted_so_far();
-                    grid.label_at(first, x + 8, 0, &count, chip, cell.right(), 82);
-                    grid.centre_span_since(from);
-                }
-                HeaderAction::File { name, dirty } => {
-                    let x = cell.x + 1;
-                    let at = x + if dirty { 2 } else { 0 };
-                    grid.chip(cell.x as f32, 0, cell.w as f32, theme.row_active);
-                    // Letters are narrower than their columns: what the chip holds stands in
-                    // its middle, never closer to its start than a column.
-                    let font = Font {
-                        size: 91,
-                        ..Font::default()
-                    };
-                    let holds = f32::from(at - x) + self.view.measure.width(&name, font);
-                    let air = ((f32::from(cell.w) - holds) / 2.).max(1.);
-                    let first = f32::from(cell.x) + air;
-                    if dirty {
-                        grid.dot(first, 0, 0.65, theme.git_modified, dim);
-                    }
-                    let from = grid.painted_so_far();
-                    grid.label_at(
-                        first + f32::from(at - x),
-                        at,
-                        0,
-                        &name,
-                        Style {
-                            fg: theme.text.fg,
-                            ..dim
-                        },
-                        cell.right() - 1,
-                        91,
-                    );
-                    grid.lift_since(from, rise);
-                }
-                HeaderAction::Layouts => self.draw_header_icon(grid, cell, Icon::Layout, dim),
-            }
-        }
+        self.with_agents_header(|header| header.draw(grid, look, self.view.hover));
     }
     pub(super) fn press_agents_header(&mut self, x: u16) {
-        let Some((_, action)) = self
-            .header_buttons()
-            .into_iter()
-            .find(|(cell, _)| cell.contains(x, 0))
-        else {
+        let buttons = self.with_agents_header(|h| h.buttons(self.view.measure.as_ref()));
+        let pressed = buttons.into_iter().find(|(cell, _)| cell.contains(x, 0));
+        let Some((_, press)) = pressed else {
             return;
         };
-        if matches!(action, HeaderAction::Layouts) {
+        if press == Press::Layouts {
             self.layout_menu();
             return;
         }
         self.select_layout(1);
         self.dock.focused = false;
         self.leave_review(super::Until::Asked);
-        if matches!(action, HeaderAction::Files) {
+        if press == Press::Files {
             self.show_explorer();
             self.view.show_sidebar = true;
         }
-        if matches!(action, HeaderAction::Changes(_)) {
+        if press == Press::Changes {
             self.show_explorer();
             self.run_here(Command::ShowSourceControl)
         }
@@ -1333,8 +1149,9 @@ fn narrow_agents_layout_gives_room_back_and_stacks_its_panes() {
             assert!(pair[0].0 + pair[0].1 < pair[1].0, "stacked without overlap");
         }
         assert!(
-            first.w >= PANE_LEAST,
-            "each pane keeps {PANE_LEAST} columns: {}",
+            first.w >= agents_page::PANE_LEAST,
+            "each pane keeps {} columns: {}",
+            agents_page::PANE_LEAST,
             first.w
         );
     }

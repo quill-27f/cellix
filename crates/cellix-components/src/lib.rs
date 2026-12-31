@@ -3,6 +3,7 @@ pub mod acp;
 pub mod agent_form;
 pub mod agent_task;
 pub mod agents;
+pub mod agents_page;
 pub mod cdp;
 pub mod code_rows;
 pub mod commands;

@@ -30382,6 +30382,13 @@
     "passes": true
   },
   {
+    "id": "state-agents-layout",
+    "milestone": 17,
+    "title": "A state window lays its agents out in a grid under their own header, beside the list of them (#134)",
+    "test": "a_state_window_lays_its_agents_out_under_their_own_header",
+    "passes": true
+  },
+  {
     "id": "state-tab-drag",
     "milestone": 17,
     "title": "A program's tab in a state window's side pane is dragged into a split and back, and Esc leaves it (#134)",

@@ -12022,3 +12022,15 @@ On cells the light theme now uses the same tinted fill as the frame bar, includi
 Air still flags the page, away from the bar. In 75-selection-page both routes have 7 px under Example on cells and, on pixels, 2 px beside Second and two 0 px marks in the inline styles. Frames also have a mark on the other side of Second, four along the minimap in that scene, one each at the right in 75-selection-code, 73-selection-bar and s1-page-shift-select, and the same Example mark in cells-s1-page-shift-select. No marks accepted.
 
 The unchanged data_takes_comments_the_same_way passed on state and frames. All 581 tests matching state_ in the cellix library and 41 more focused checks passed. The full suites passed for cellix-components (479), cellix-doc (134) and cellix-wire (88). Clippy passed for all targets in those three crates, cellix and cellix-core. Full verification belongs to the merge.
+
+## 2026-12-31 · The Agents layout in a window drawn from data (#134)
+
+- The agents stand in a grid under their own header, right of the list the Workspaces layer draws. Both routes
+  draw and press the header by one piece of code (`agents_page`), which also has the panes' place, their air
+  and when they stack.
+- A window's own layout says whether the list shows, how wide it is and which agent is in front, not its
+  server's facts, which are a frame's.
+- 1.107 says which programs are helpers and which agent each is: a helper is counted in the header and stands
+  behind the last agent's tab, never in a pane of its own.
+- It's in the layout button's menu and the palette, and a saved layout keeps that it was this one.
+- Left: Desktop has nothing to draw the list beside a state window, so the layout isn't offered there.

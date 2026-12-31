@@ -193,6 +193,8 @@ pub struct Palette {
     pub settings: bool,
     pub setup: bool,
     wrap: bool,
+    /// Whether this window can show the Agents layout (`Window::layouts`).
+    agents_page: bool,
     /// The person's own layouts it lists, each with its number.
     pub(super) layouts: Vec<(String, usize)>,
     /// Whether the server sends Review's diff pages (1.49), so Review Changes is offered.
@@ -260,8 +262,11 @@ impl Palette {
             if on_layout(command) && !self.wrap {
                 return false;
             }
-            // The agents' own page isn't here yet, and an older server keeps no layouts.
-            if command == Command::Layout(2) || (command == Command::SaveLayout && !self.wrap) {
+            if command == Command::Layout(2) && !self.agents_page {
+                return false;
+            }
+            // An older server keeps no layouts.
+            if command == Command::SaveLayout && !self.wrap {
                 return false;
             }
             offered(command, self.settings, self.review, self.setup)
@@ -766,6 +771,7 @@ impl Window {
         self.palette.settings = replica.minor >= SETTINGS_MINOR;
         self.palette.setup = replica.minor >= cellix_wire::state::SETUP_SINCE;
         self.palette.wrap = replica.minor >= cellix_wire::state::WRAP_SINCE;
+        self.palette.agents_page = self.layouts(replica).any(|l| l.agents);
         self.palette.layouts = (self.layouts(replica))
             .filter(|l| l.index >= crate::splits::BUILTINS.len())
             .map(|l| (format!("Layout: {}", l.name), l.index))

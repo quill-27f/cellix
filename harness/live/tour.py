@@ -328,7 +328,7 @@ EXPECT = {
 # About how many scenes there are, to cut the tour into parts of a size. Count them with
 # TOUR_LIST=1 when scenes are added: too low a count puts every scene past it in the last part,
 # which then runs out of the guard's time (0.11.0's tour lost ten scenes that way).
-SCENES_IN_ALL = 1356 if CELLS else 1380
+SCENES_IN_ALL = 1362 if CELLS else 1386
 # Scenes come to, shot, and those that never reached their surface.
 SEEN, SHOT, FAILED = [0], [], []
 # The scene shot last, with its picture's digest and what it was taken from; and this one's.
@@ -7241,6 +7241,12 @@ with scene_home.tour_root(binary) as made:
                                     ["until", "WORKSPACES"], ["until", "Changes"],
                                     ["move", ["▥", 0]], ["wait", 0.4]],
               CODE_FILE, size="190x44", env=in_shell(cache), expect="queue.")
+    grid = [*two_shells, *command("Layout: Agents"), ["until", "WORKSPACES"], ["wait", 0.6]]
+    for name, extra in (("256-layout-agents", {"size": "180x48"}),
+                        ("256-layout-agents-light", {"size": "180x48", "background": "eff1f5"}),
+                        ("256-layout-agents-narrow", {"size": "96x40"})):
+        for state in (False, True):
+            layout_scene(name.replace("256-", "256-state-") if state else name, grid, state=state, **extra)
     for name, light in (("255-layout-empty-pane", {}), ("255-layout-empty-pane-light", {"background": "eff1f5"})):
         with tempfile.TemporaryDirectory(prefix="cx") as cache:
             shoot(name, [*two_shells, *command("Layout: Agents"),

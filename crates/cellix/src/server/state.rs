@@ -943,6 +943,9 @@ impl Link {
         }
         if !self.layouts {
             shell.layouts = Default::default();
+            for program in &mut shell.programs {
+                (program.helper, program.session) = (false, None);
+            }
         }
         if self.start_menu {
             shell.disabled_starters = app.disabled_starters();

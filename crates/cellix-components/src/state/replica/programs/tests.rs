@@ -23,6 +23,8 @@ fn tab() -> ProgramTab {
         context: None,
         mark: Some(Mark::Working),
         acp: false,
+        helper: false,
+        session: None,
     }
 }
 

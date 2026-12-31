@@ -35,7 +35,7 @@ impl Window {
     /// the files'. None where a tab has no room beside them, or from a server that has no
     /// comments to show, where a press would do nothing.
     pub(super) fn corner(&self, replica: &Replica, measure: &dyn Measure) -> Vec<Rect> {
-        if replica.minor < cellix_wire::comments::SINCE {
+        if replica.minor < cellix_wire::comments::SINCE || self.agents_layout() {
             return Vec::new();
         }
         let layout = self.layout();

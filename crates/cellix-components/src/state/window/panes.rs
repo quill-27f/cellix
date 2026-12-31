@@ -37,7 +37,8 @@ impl Window {
 
     /// What a maximized part hides, in the frame route's words, and the way back from a file.
     pub(super) fn hidden_said(&self, replica: &Replica) -> Option<String> {
-        if self.over().is_some() {
+        // The Agents layout's header names the file itself.
+        if self.over().is_some() || self.agents_layout() {
             return None;
         }
         let id = self.active()?;

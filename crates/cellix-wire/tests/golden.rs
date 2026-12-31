@@ -758,6 +758,8 @@ fn golden_program() -> Vec<Either> {
                         context: Some(42),
                         mark: Some(Mark::NeedsYou),
                         acp: false,
+                        helper: true,
+                        session: Some("0b1c".into()),
                     },
                     ProgramTab {
                         id: 51,
@@ -4139,6 +4141,8 @@ fn a_shell_reads_across_1_13_and_1_16_both_ways() {
             context: None,
             mark: None,
             acp: false,
+            helper: false,
+            session: None,
         }],
         keybindings: [(
             "Preferences: Open Settings".to_string(),
