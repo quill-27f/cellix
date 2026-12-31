@@ -11959,6 +11959,9 @@ air with no new marks. No baseline changes. Full verify is for the merge.
 - Found in the pictures: on cells the save form's buttons had no fill, so "Save" was dark on dark. Frames draw
   the whole screen with `Grid::with_cells`; a state window did so for Review and Source Control alone, and
   now does for all of it.
+  A name's "·" is a "·" there now too, as on frames, where a state window drew "." in its place:
+  `the_state_plan_menu_sends_the_reviewed_text_and_opens_the_remote_terminal` waited for the "." and now
+  waits for the name as it's written.
 - `a_state_windows_top_right_opens_its_comments_and_terminal` expected Terminal's icon last at the right.
   Layouts' is now, so it asks that of Layouts'.
 - The cell scene `247-layout-menu` pressed the button by letters that no longer stand together; it presses W A L.
