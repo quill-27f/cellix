@@ -297,6 +297,14 @@ fn a_comment_on_a_state_pages_words_quotes_them_as_they_read() {
             repeat: false,
         });
     }
+    // Words chosen have no caret beside them, as on frames.
+    assert_eq!((a.grid.caret, a.grid.cursor), (None, None));
+    let marked = |a: &StateClient| {
+        let text = text_of(&a.grid);
+        let row = text.lines().find(|row| row.contains("Last words."));
+        row.is_some_and(|row| row.contains('◆'))
+    };
+    assert!(!marked(&a), "{}", text_of(&a.grid));
     command(&mut a, cellix_input::Command::AddComment);
     settle(&mut core, &mut [&mut a]);
     a.typed("By what?");
@@ -306,6 +314,8 @@ fn a_comment_on_a_state_pages_words_quotes_them_as_they_read() {
     assert_eq!(threads.len(), 1, "{}", text_of(&a.grid));
     assert_eq!((threads[0].line, threads[0].quote.as_str()), (8, "words"));
     assert_eq!(buffer_text(&core, "README.md"), README);
+    // Its line is marked in the page's margin.
+    assert!(marked(&a), "{}", text_of(&a.grid));
     // Its source and back, from the same command as on frames.
     command(&mut a, cellix_input::Command::MarkdownPreview);
     settle(&mut core, &mut [&mut a]);

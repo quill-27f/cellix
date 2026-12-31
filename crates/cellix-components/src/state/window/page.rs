@@ -235,6 +235,18 @@ impl Window {
         open.area = area;
         open.page.mark(&found);
         open.page.changed(&changed);
+        let path = (replica.shell.tabs.iter().find(|t| t.id == id)).map(|t| t.path.as_str());
+        let commented: Vec<u64> = (replica.comments.iter().flat_map(|c| &c.threads))
+            .map(|card| &card.thread)
+            .filter(|t| !t.resolved && path == Some(t.file.as_str()))
+            .filter_map(|t| {
+                let line = u32::try_from(t.line).ok()?.checked_sub(1)?;
+                open.doc.byte_at(line, 0)
+            })
+            .collect();
+        open.page.commented(&commented);
+        // The keys go to Ask's field while its card is open, and so does the caret.
+        let keys = keys && self.ask.is_none();
         open.page.draw(grid, area, theme, focused && keys);
         self.page.painting.push(Painted {
             pane: i,
@@ -257,7 +269,8 @@ impl Window {
                 }
             }
         }
-        if focused && keys {
+        // Words chosen show where typing goes, with no caret beside them, as on frames.
+        if focused && keys && open.at.0 == open.at.1 {
             grid.cursor = open.page.caret_cell(area).map(|(x, y)| (x as u16, y));
         }
         true

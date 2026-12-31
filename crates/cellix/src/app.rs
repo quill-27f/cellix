@@ -9045,6 +9045,7 @@ impl App {
             self.explorer.show(look.entries);
         }
         self.explorer.status = status;
+        self.explorer.marked += u64::from(marks);
         self.branch = look.branch;
         self.git_now = Some(look.git);
         let mut committed = false;
