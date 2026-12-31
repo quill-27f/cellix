@@ -29785,5 +29785,19 @@
     "title": "The toolbar puts in the project's pictures and exports a page to Word on the server (#490)",
     "test": "a_state_pages_toolbar_puts_in_pictures_and_exports",
     "passes": true
+  },
+  {
+    "id": "preview-zoom-hit",
+    "milestone": 17,
+    "title": "Preview hits follow a zoomed page while new pixels are on the way (#486)",
+    "test": "preview_hits_follow_the_painted_page_while_zoom_waits_for_new_pixels",
+    "passes": true
+  },
+  {
+    "id": "preview-text-layer",
+    "milestone": 17,
+    "title": "A preview on cells distinguishes a page still arriving from one without text (#486)",
+    "test": "preview_cells_distinguish_a_page_still_on_its_way_from_a_scan",
+    "passes": true
   }
 ]

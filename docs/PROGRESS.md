@@ -11623,3 +11623,18 @@ frames' is cut off at 120 columns.
 
 Not done: a picture from the clipboard, Open in Browser, and Track Changes on a page, which
 still turns to its source.
+## 2026-12-31 · One viewer for PDF pages and images (#486)
+
+Moved Preview’s layout, drawing, zoom, panning, word selection and hit
+testing into cellix-components. The text layer and anchor placement live
+in cellix-core. Frames keep file access, SyncTeX, decoding and storage.
+Two component tests cover hitting the words while an older bitmap scales
+and telling a scan from text still on its way on the cell tier.
+
+The two new tests, nine PDF reader tests and 68 focused host tests passed.
+Frame picture comparisons and Clippy are pending. The 77ea46c61 reference
+scenes have 38 pixel marks absent from the air baseline in the paper and
+image scenes, and none on cells.
+
+The next step is to send page sizes, words and bitmap names to a state
+window over wire 1.107.
