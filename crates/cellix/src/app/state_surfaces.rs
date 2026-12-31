@@ -36,6 +36,19 @@ impl App {
         self.explorer.status.get(path).copied()
     }
 
+    /// Has git's status say `letter` of a file, as a look at the disk brings it.
+    #[cfg(test)]
+    pub(crate) fn git_says_for_test(&mut self, name: &str, letter: char) {
+        let path = self.workspace.root().join(name);
+        self.explorer.status.insert(path, letter);
+        self.explorer.marked += 1;
+    }
+
+    /// How often git's letters have changed (`Explorer::marked`).
+    pub(crate) fn state_letters(&self) -> u64 {
+        self.explorer.marked
+    }
+
     /// The question the workspace is asking every window, if any.
     pub(crate) fn state_question(&self) -> Option<Asked> {
         let confirm = self.asking.as_ref()?;

@@ -155,6 +155,25 @@ pub(super) fn facts(replica: &Replica, id: ObjectId, request: Option<&Request>) 
     said
 }
 
+/// Whether what Cellix waits on has room between the foot's start and end. It gives way to a
+/// message, and where an agent needs the person, to the file's details whole, as on frames.
+pub(super) fn waits_fit(
+    measure: &dyn Measure,
+    words: &str,
+    (said, details, attention): (&str, &[String], bool),
+    (from, to): (u16, u16),
+) -> bool {
+    let span = |words: &str| measure.width(words, shared::STATUS_FONT).ceil() as u16;
+    let mut wide = span(words).max(words.chars().count() as u16) + shared::WAIT_ROOM;
+    if !said.is_empty() {
+        wide += span(said) + 3;
+    }
+    if attention {
+        wide += span(&details.join("   ")) + 2;
+    }
+    from.saturating_add(wide) <= to
+}
+
 /// Only selection changes require a request. Without a selection the server
 /// follows edits itself, even changes in other files of a paper.
 #[derive(Debug)]

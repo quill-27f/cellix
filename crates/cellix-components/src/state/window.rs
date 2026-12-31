@@ -1669,9 +1669,7 @@ impl Window {
         let mut details = Vec::new();
         if let Some(status) = self.preview_status() {
             details.push(status);
-        } else if let Some(id) =
-            active.filter(|id| !page && !self.side.focused && !self.preview_tab(*id))
-        {
+        } else if let Some(id) = active.filter(|id| (!page || agents) && !self.preview_tab(*id)) {
             let mut caret = String::new();
             let view = self.panes[self.focus].view();
             let (line, column) = view.caret;
@@ -1774,9 +1772,17 @@ impl Window {
             theme.status,
         );
         let first = grid.painted_so_far();
-        let from = self.draw_foot_start(look, replica, (y, to.0), grid);
+        let mut from = self.draw_foot_start(look, replica, (y, to.0), grid);
         // It's an agent that waits too, so it keeps that line's mark and colour.
         let attention = attention || cramped.is_some();
+        if let Some(words) = (replica.shell.waits.as_ref().map(|w| w.0.as_str()))
+            .filter(|_| !inspecting && w >= crate::tree::COMPACT_WIDTH)
+            .filter(|words| {
+                foot::waits_fit(measure, words, (&said, &details, attention), (from, to.0))
+            })
+        {
+            from = crate::foot::draw_waits(grid, (from, y, to.0), words, &theme);
+        }
         (self.chrome).draw_status(look, (&said, &details, attention), (from, to), y, grid);
         if let Some((words, _)) = cramped.filter(|(_, helps)| *helps) {
             let width = (words.len() as u16 + 2).min(to.0.saturating_sub(from));

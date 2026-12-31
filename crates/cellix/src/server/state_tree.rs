@@ -44,6 +44,8 @@ pub(super) struct Folders {
     ids: HashMap<PathBuf, ObjectId>,
     listed: HashMap<ObjectId, Listed>,
     revision: u64,
+    /// Which of git's letters the listings have (`App::state_letters`).
+    marked: u64,
     /// A look at the watched folders under way on a thread.
     looking: Option<std::sync::mpsc::Receiver<Vec<Found>>>,
     /// Passes over `paths` to retire folders, for the test that they're not quadratic.
@@ -61,6 +63,7 @@ impl Default for Folders {
             ids: HashMap::from([(PathBuf::new(), TREE)]),
             listed: HashMap::new(),
             revision: 0,
+            marked: 0,
             looking: None,
             #[cfg(test)]
             scans: 0,
@@ -195,9 +198,12 @@ impl Folders {
         if self.looking.is_some() {
             return;
         }
+        // Git's letters come after the names at first, and change with a commit: they show with
+        // the count on the Git icon, not at the next look.
+        let marked = std::mem::replace(&mut self.marked, app.state_letters()) != self.marked;
         let mut due = Vec::new();
         for (id, listed) in &mut self.listed {
-            if now.saturating_duration_since(listed.at) >= LOOK {
+            if marked || now.saturating_duration_since(listed.at) >= LOOK {
                 listed.at = now;
                 let (path, ignored) = self.paths[id].clone();
                 due.push((*id, path, ignored));

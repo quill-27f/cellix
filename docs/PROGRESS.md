@@ -12057,3 +12057,20 @@ The drag test in A checked a substring, so insertion beside the old words could 
 Both shared App checks passed on state and frames. All 42 focused tests and all 705 Cellix library tests selected by state_ and the Ask and selection filters passed. The full component (479), document (134) and wire (88) suites and five-crate Clippy passed. Only fake CLIs ran. Full verification belongs to the merge.
 
 Reviewed 68 pictures in target/tour-askb-{frame,state}-{cells,pixels}. Both routes again wait for Make a Comment in the tour. Added q1-ask-preview. On pixels both routes flag the same two 1 px marks at the selected word and 0 px at the partly covered formula under Preview. Frames also flag the 1 px at the minimap in 75-selection-code. On cells both routes flag the same three 4 px light-theme formula edges in q1, q3 and q6, 7 px after Dismiss in narrow q6, and the 4 and 2 px formula edges beside Preview. Frames add 7 px under the selected line in Preview. State adds the 6 px descender below Stop at 1951,593 to 1957,593 in q2-ask-streaming. No baseline changes.
+
+## 2026-12-31 · The foot's facts and waits in a window drawn from data (#134)
+
+- The file's caret, lines, language, encoding and indent stay at the foot while an agent or a terminal has the
+  keyboard, and in the Agents layout, as on frames. A PDF's page number does too.
+- 1.107 sends what Cellix waits on (a language server starting, a build, a task, git), drawn with its spinner by
+  the same code as frames. It gives way to a message that needs the room.
+- `opening_an_agent_brings_its_terminal_to_the_requesting_window_even_at_64_columns` had used the caret's absence from the foot to show that keys went to the agent. Frames
+  keep it there, so the test now wants it there; what was typed and the file's unchanged text still prove the rest.
+## 2026-12-31 · What a review of the Ask pictures found in a window drawn from data (#134, #504)
+
+- Folders took git's letters only at the tree's next look, up to two seconds after the count on the Git icon.
+  They come with it now.
+- A page drew a caret through words chosen on it, and while Ask's field had the keys. Frames draw none.
+- A line with an open comment has its mark in a page's margin.
+- Left: spelling marks on pages (the underline the review missed), comment marks beside source, and the count in
+  the Comments tab. The state pictures of the selection's buttons need `CELLIX_STATE=on` for the whole tour.

@@ -30382,6 +30382,20 @@
     "passes": true
   },
   {
+    "id": "state-foot-facts-and-waits",
+    "milestone": 17,
+    "title": "A state window's foot keeps the file's facts while an agent has the keyboard, and says what Cellix waits on (#134)",
+    "test": "a_state_windows_foot_keeps_the_files_facts_and_says_what_cellix_waits_on",
+    "passes": true
+  },
+  {
+    "id": "state-tree-git-letters",
+    "milestone": 17,
+    "title": "A state window's tree has git's letters as soon as the workspace does (#134)",
+    "test": "a_state_windows_tree_has_gits_letters_as_soon_as_the_workspace_does",
+    "passes": true
+  },
+  {
     "id": "state-agents-layout",
     "milestone": 17,
     "title": "A state window lays its agents out in a grid under their own header, beside the list of them (#134)",

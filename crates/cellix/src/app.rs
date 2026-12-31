@@ -328,9 +328,6 @@ const PLAN_RUN_ON: &str = "Approve on…";
 const SHEET_GAP: u16 = 1;
 /// How far into that column a sheet's own edge is, where there are pictures to draw it.
 const SHEET_EDGE: f32 = cellix_components::side_pane::SHEET_EDGE;
-/// Columns the status bar's item for what Cellix waits on takes besides its words: the
-/// spinner, the gap after it and the gap after the words.
-const WAIT_ROOM: u16 = 4;
 /// Columns of a tab that aren't its name: margins, the gap and the close button.
 const TAB_PADDING: u16 = tabs::PADDING;
 /// Columns the Task page's tab keeps for its mark, before its name, and how tall the mark
@@ -9045,6 +9042,7 @@ impl App {
             self.explorer.show(look.entries);
         }
         self.explorer.status = status;
+        self.explorer.marked += u64::from(marks);
         self.branch = look.branch;
         self.git_now = Some(look.git);
         let mut committed = false;
@@ -36128,7 +36126,7 @@ impl App {
             }
         };
         let waits = self.waiting().filter(|_| !self.compact()).filter(|words| {
-            let wide = step(words) + WAIT_ROOM;
+            let wide = step(words) + cellix_components::foot::WAIT_ROOM;
             if asking {
                 // What Cellix waits on goes first: it stays only where the details beside
                 // the message stay whole too.
@@ -36144,7 +36142,9 @@ impl App {
             };
             !priority || start + flagged + wide + left_wide + 3 + keep_zoom <= end
         });
-        let wait_wide = waits.as_ref().map_or(0, |words| step(words) + WAIT_ROOM);
+        let wait_wide = waits
+            .as_ref()
+            .map_or(0, |words| step(words) + cellix_components::foot::WAIT_ROOM);
         let used = left_wide + start + flagged + wait_wide + 3 + (width - end);
         let room = width.saturating_sub(used);
         let mut shown = right.clone();
@@ -36234,12 +36234,8 @@ impl App {
         // What Cellix itself is waiting on, with a spinner: a band of the bar to itself, so a
         // step sends that and not the bar, and the cursor moving sends the bar and not it.
         if let Some(words) = waits {
-            let from = x;
-            let spin = crate::measures::WAIT_SPIN;
-            grid.spinner(x as f32 + 0.2, y, spin, self.view.theme.accent, bar);
-            let end = grid.label_at(x as f32 + 1.8, x + 2, y, &words, bar, right_x, 90);
-            x = end + 2;
-            grid.row_bands = Some((y, vec![from, x.saturating_sub(1)]));
+            let theme = &self.view.theme;
+            x = cellix_components::foot::draw_waits(grid, (x, y, right_x), &words, theme);
         }
         let needs_you = change_said
             || (browser.is_none()
@@ -37032,7 +37028,15 @@ impl App {
         let settings = if quit { SETTINGS_WIDTH + 1 } else { 0 };
         let workspaces = if framed { BELL_WIDTH + 1 } else { 0 };
         let compass = compass.map_or(0, |width| width + 1);
-        branch + text + WAIT_ROOM + 3 + bell + settings + compass + workspaces + update
+        branch
+            + text
+            + cellix_components::foot::WAIT_ROOM
+            + 3
+            + bell
+            + settings
+            + compass
+            + workspaces
+            + update
     }
 
     fn status_language(editor: &Editor) -> &'static str {
