@@ -111,8 +111,32 @@ fn serve(path: &Path, sender: &crate::wake::Sender<Asked>) -> io::Result<((u64, 
     Ok((made, owner))
 }
 
-// Serialize replacement with checking the owner's identity and removing the
-// socket. The UI only ever tries the lock, so it can return to drawing.
+/// The sockets' folder, held while a socket in it is replaced or taken away. It's let go of
+/// out loud: a program another thread was starting has the open folder too until it runs, and
+/// a lock only closed stayed held by it, so a window closing just then left its socket behind.
+struct Held(File);
+
+impl Held {
+    fn wait(path: &Path) -> io::Result<Self> {
+        let folder = directory(path)?;
+        folder.lock()?;
+        Ok(Self(folder))
+    }
+
+    /// None where it's held: the UI only ever tries, so it can return to drawing.
+    fn now(path: &Path) -> Option<Self> {
+        let folder = directory(path).ok()?;
+        folder.try_lock().ok()?;
+        Some(Self(folder))
+    }
+}
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
+    }
+}
+
 fn directory(path: &Path) -> io::Result<File> {
     let folder = path.parent().ok_or(io::ErrorKind::InvalidInput)?;
     cellix_agent::private_beside(folder)?;
@@ -149,8 +173,7 @@ impl Listener {
     /// Answers on `path`, in place of anything there: the window opened last on a folder is
     /// the one in front of the person.
     pub fn bind(path: &Path) -> io::Result<Self> {
-        let folder = directory(path)?;
-        folder.lock()?;
+        let _held = Held::wait(path)?;
         let _ = std::fs::remove_file(path);
         let (sender, calls) = crate::wake::channel();
         let (made, owner) = serve(path, &sender)?;
@@ -174,12 +197,9 @@ impl Listener {
         if stamp(&self.path).ok() == Some(self.made) {
             return false;
         }
-        let Ok(folder) = directory(&self.path) else {
+        let Some(_held) = Held::now(&self.path) else {
             return false;
         };
-        if folder.try_lock().is_err() {
-            return false;
-        }
         match stamp(&self.path) {
             Err(e) if e.kind() == io::ErrorKind::NotFound => {}
             Ok(other) if other != self.made && abandoned(&self.path, other) => {
@@ -206,8 +226,7 @@ impl Listener {
 
 impl Drop for Listener {
     fn drop(&mut self) {
-        if let Ok(folder) = directory(&self.path)
-            && folder.try_lock().is_ok()
+        if let Some(_held) = Held::now(&self.path)
             && stamp(&self.path).ok() == Some(self.made)
         {
             let _ = std::fs::remove_file(&self.path);
@@ -351,6 +370,22 @@ mod tests {
         assert_eq!(stamp(&path).unwrap(), other);
         std::fs::remove_file(owner).unwrap();
         std::fs::remove_file(path).unwrap();
+    }
+
+    /// A program being started has every file its window has open, until it runs: a folder let
+    /// go of while one was is free at once.
+    #[test]
+    fn the_sockets_folder_is_free_once_let_go_of_whoever_else_has_it_open() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = path_for(dir.path()).with_extension("held");
+        let path = folder.join("b.sock");
+        let held = Held::wait(&path).unwrap();
+        let inherited = held.0.try_clone().unwrap();
+        assert!(Held::now(&path).is_none());
+        drop(held);
+        assert!(Held::now(&path).is_some());
+        drop(inherited);
+        std::fs::remove_dir(folder).unwrap();
     }
 
     #[test]

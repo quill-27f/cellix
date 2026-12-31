@@ -30184,5 +30184,12 @@
     "title": "Preview keeps the program's divider and centers the image on the whole sheet (#486)",
     "test": "the_preview_and_program_share_the_divider_and_the_picture_uses_the_whole_sheet",
     "passes": true
+  },
+  {
+    "id": "browser-socket-lock",
+    "milestone": 17,
+    "title": "A window closing while a program starts takes its browser socket away (#501)",
+    "test": "the_sockets_folder_is_free_once_let_go_of_whoever_else_has_it_open",
+    "passes": true
   }
 ]

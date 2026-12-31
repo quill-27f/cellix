@@ -328,7 +328,7 @@ EXPECT = {
 # About how many scenes there are, to cut the tour into parts of a size. Count them with
 # TOUR_LIST=1 when scenes are added: too low a count puts every scene past it in the last part,
 # which then runs out of the guard's time (0.11.0's tour lost ten scenes that way).
-SCENES_IN_ALL = 1341 if CELLS else 1365
+SCENES_IN_ALL = 1344 if CELLS else 1368
 # Scenes come to, shot, and those that never reached their surface.
 SEEN, SHOT, FAILED = [0], [], []
 # The scene shot last, with its picture's digest and what it was taken from; and this one's.
@@ -7062,6 +7062,14 @@ with scene_home.tour_root(binary) as made:
     ]:
         shoot(name, [*steps, ["wait", 0.4]], file, env={"CELLIX_STATE": "on"},
               expect=expect, **extra)
+    # The button that brings the page back, over its source: frames' and a state window's.
+    source = [*command("Toggle Markdown Source"), ["until", "Show Page"], ["wait", 1.0]]
+    for name, extra in [
+        ("74-page-source", light),
+        ("74-state-page-source", {**light, "env": {"CELLIX_STATE": "on"}}),
+        ("74-state-page-source-dark", {"env": {"CELLIX_STATE": "on"}}),
+    ]:
+        shoot(name, source, WRITING, expect="Show Page", **extra)
     shoot("75-data", [], os.path.join(samples, "data.csv"), **light)
     shoot("76-notebook", [], os.path.join(samples, "notebook.ipynb"), **light)
     narrow = {**light, "size": "80x40"}
