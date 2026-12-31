@@ -385,13 +385,7 @@ impl Window {
                 }
                 self.said = Some("Select words on the page to copy.".into());
             }
-            Command::Save
-            | Command::Cut
-            | Command::Undo
-            | Command::Redo
-            | Command::Complete
-            | Command::FindInFile
-            | Command::AddComment => {
+            Command::Save | Command::Cut | Command::Undo | Command::Redo | Command::Complete => {
                 self.said = Some("A PDF is read-only, and is never written".into());
             }
             _ => return None,
@@ -595,6 +589,10 @@ impl Reader {
         match key {
             Key::Enter => {
                 sheet.cancel_keys();
+                if !sheet.has_sizes() {
+                    *said = sheet.error.clone();
+                    return;
+                }
                 *said = Some(if sheet.start_caret(page) {
                     format!(
                         "Word caret on page {} of {}. Shift+arrows select, Esc leaves",
@@ -740,7 +738,11 @@ mod tests {
                             of: Book {
                                 state,
                                 sizes,
-                                detail: String::new(),
+                                detail: if state == State::Failed {
+                                    "The file is damaged".into()
+                                } else {
+                                    String::new()
+                                },
                             },
                         }),
                         fills: vec![],
@@ -773,6 +775,72 @@ mod tests {
         window.applied(r, &applied);
         window.draw(r, grid, &CellMeasure);
         window.presented();
+    }
+
+    #[test]
+    fn enter_on_an_unavailable_pdf_never_promises_words() {
+        for (state, expected) in [
+            (State::Reading, None),
+            (State::Failed, Some("The file is damaged")),
+            (State::Missing, Some("The file is no longer here.")),
+        ] {
+            let (mut w, mut r, mut grid, _) = start(Kind::Pdf, state);
+            let enter = Input::Key {
+                key: Key::Enter,
+                mods: Mods::default(),
+                repeat: false,
+            };
+            w.input(&mut r, &enter, &CellMeasure);
+            w.draw(&r, &mut grid, &CellMeasure);
+            assert!(
+                !grid.text().contains("Reading this page's words"),
+                "{}",
+                grid.text()
+            );
+            assert_eq!(w.said.as_deref(), expected);
+        }
+    }
+
+    #[test]
+    fn enter_before_the_first_pdf_head_does_not_report_a_text_read() {
+        let (mut w, mut r, mut grid, _) = start(Kind::Pdf, State::Ready);
+        let applied = r
+            .snapshot(Snapshot {
+                epoch: 1,
+                seq: 2,
+                through: 0,
+                objects: vec![Object::Shell(Box::new(r.shell.clone()))],
+            })
+            .unwrap();
+        w.applied(&mut r, &applied);
+        assert!(r.preview(ID).is_none());
+        let enter = Input::Key {
+            key: Key::Enter,
+            mods: Mods::default(),
+            repeat: false,
+        };
+        w.input(&mut r, &enter, &CellMeasure);
+        w.draw(&r, &mut grid, &CellMeasure);
+        assert!(grid.text().contains("Reading the PDF"), "{}", grid.text());
+        assert!(
+            !grid.text().contains("Reading this page's words"),
+            "{}",
+            grid.text()
+        );
+    }
+
+    #[test]
+    fn a_pdf_comment_says_which_window_lacks_it() {
+        let (mut w, mut r, mut grid, _) = start(Kind::Pdf, State::Ready);
+        w.command(&mut r, cellix_input::Command::AddComment, &CellMeasure)
+            .unwrap();
+        w.draw(&r, &mut grid, &CellMeasure);
+        assert_eq!(
+            w.said.as_deref(),
+            Some("Comments on a PDF aren't in this window yet"),
+            "{}",
+            grid.text()
+        );
     }
 
     #[test]

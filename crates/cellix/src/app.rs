@@ -13928,6 +13928,11 @@ impl App {
             self.show_search(Field::Query);
             return;
         }
+        // The stand-in buffer is empty even for a paper full of words.
+        if self.editors[self.active()].pdf.is_some() {
+            self.say("Find doesn't search PDFs yet");
+            return;
+        }
         let query = self
             .selected_text()
             .filter(|text| !text.contains('\n'))
@@ -66817,6 +66822,47 @@ def held():
         preview_page(&mut app, 0);
         app.run(Command::AnchorNext);
         assert_eq!(shown_pdf(&app).lit, Some(anchors[0].id.clone()));
+    }
+
+    #[test]
+    fn a_pdf_names_the_file_on_its_bar_and_only_the_folder_on_the_path_row() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("papers");
+        fs::create_dir(&folder).unwrap();
+        let path = folder.join("review.pdf");
+        fs::write(&path, synthetic_paper()).unwrap();
+        let mut app = App::new(dir.path().to_path_buf(), (130, 44));
+        app.set_measure(Rc::new(cellix_render::FontMeasure::new(10, 20)));
+        app.open(&path).unwrap();
+        shows(&mut app, "Page 1 of 3");
+        let grid = screen(&app);
+        let path = grid.row_text(1);
+        assert!(
+            path.contains("papers") && !path.contains("review.pdf"),
+            "{}",
+            grid.text()
+        );
+        assert!(
+            (2..grid.height()).any(|row| grid.row_text(row).contains("review.pdf")),
+            "{}",
+            grid.text()
+        );
+    }
+
+    #[test]
+    fn find_on_a_pdf_explains_why_it_cannot_look_through_the_page() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("paper.pdf");
+        fs::write(&path, synthetic_paper()).unwrap();
+        let mut app = App::new(dir.path().to_path_buf(), (130, 44));
+        app.open(&path).unwrap();
+        shows(&mut app, "A synthetic paper");
+        app.run(Command::FindInFile);
+        let text = screen(&app).text();
+        assert!(text.contains("Find doesn't search PDFs yet"), "{text}");
+        // No bar took the keys. The same arrow still turns the paper.
+        key(&mut app, Key::Right);
+        shows(&mut app, "The discussion follows the counts.");
     }
 
     #[test]

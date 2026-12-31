@@ -11777,3 +11777,15 @@ passed. Pixels air reports two marks in the new 171, the same as
 A separate 104×36 comparison found just 2 px above the selected letters
 at (846,464)–(854,469). A 620×135 crop including the words and ring
 matched pixel for pixel on both routes. Filed #498 under #134.
+
+## 2026-12-31 · PDF messages and the folder above the reader (#486)
+
+On both routes Find now says “Find doesn't search PDFs yet” and leaves
+the keyboard with the reader. Frames used to search the empty stand-in
+and could report no results for a word on the page. Searching the text
+layer is #499. In state windows Enter stays quiet before the first head
+and repeats an opening error if there is one. Add Comment explains that
+PDF comments are still missing here. The path row shows the folder,
+since the reader names the file. The Find and path App tests passed on
+both routes, as did three component tests and both state client tests.
+Next are Go to page and the page keys (#495).

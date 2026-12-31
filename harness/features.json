@@ -30009,5 +30009,33 @@
     "title": "Keep the words below the note when a page cannot be drawn (#486)",
     "test": "preview_a_failed_sheet_shows_its_words_below_the_note_on_both_tiers",
     "passes": true
+  },
+  {
+    "id": "state-pdf-unavailable",
+    "milestone": 17,
+    "title": "Enter repeats the PDF error or stays quiet while the file is opening (#486)",
+    "test": "enter_on_an_unavailable_pdf_never_promises_words",
+    "passes": true
+  },
+  {
+    "id": "state-pdf-comment-note",
+    "milestone": 17,
+    "title": "Explain why this window cannot yet add PDF comments (#486)",
+    "test": "a_pdf_comment_says_which_window_lacks_it",
+    "passes": true
+  },
+  {
+    "id": "pdf-find-note",
+    "milestone": 17,
+    "title": "Explain that Find does not yet search PDF text on either route (#486)",
+    "test": "find_on_a_pdf_explains_why_it_cannot_look_through_the_page",
+    "passes": true
+  },
+  {
+    "id": "state-pdf-path",
+    "milestone": 17,
+    "title": "Name just the folder above the PDF reader (#486)",
+    "test": "a_pdf_names_the_file_on_its_bar_and_only_the_folder_on_the_path_row",
+    "passes": true
   }
 ]
