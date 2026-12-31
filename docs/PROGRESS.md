@@ -12123,5 +12123,17 @@ Reviewed 68 pictures in target/tour-askb-{frame,state}-{cells,pixels}. Both rout
   now cut short as on frames; it waits for the same words on both.
 - The test for finding an agent by name now plays an older server, where that list is still what the command opens. A
   test that pressed a program's tab before a busy machine had sent it waits for the tab.
-- Left: the pane under the file in a narrow window (#502), where the tab hides the file for now, and the card where an
-  agent asks to start another, which a state window doesn't show at all yet (#510).
+- Left: the pane under the file in a narrow window (#502), where the tab hides the file for now.
+
+
+## 2026-12-31: a state window asks before an agent starts another (#510)
+
+- "Claude Code wants to start Codex" had no card in a state window, so the agent waited for an answer nobody could give
+  there. It has the frame's own now: its layout and drawing moved out of `team.rs` into
+  `cellix-components/src/consent.rs`, and a test compares the two at three widths and with no side pane.
+- A press answers only the card that window's screen showed, all of it in view with nothing over it, for 300 ms; Deny
+  needs only its own button in view. The answer names the card (`Action::Consent`, 1.107), and the server refuses it for
+  any other question, one that has been answered, or one that hadn't stood long enough.
+- The peek at a helper's screen, from its row in the Agents list, isn't in a state window yet: the row shows its tab.
+- On frames too: with pictures on, the card cut words from the middle of its lines ("in th…nd costs its own tokens")
+  with rows to spare. It wraps by the width its words take in the grid now, and breaks a long path over two rows.

@@ -989,6 +989,7 @@ impl Link {
         }
         if !self.agents {
             shell.agents = None;
+            shell.consent = None;
         }
         if !self.plans {
             shell.plan = None;
@@ -2006,6 +2007,11 @@ impl Link {
                     .and_then(|(_, items)| app.pick_state_menu(&items, &path))
                     .map_err(|why| (Outcome::Rejected, why))
             }
+            Action::Consent { card, choice, ms } if self.agents && id == SHELL => {
+                let stood = std::time::Duration::from_millis(u64::from(ms));
+                app.state_consent(&card, choice, stood)
+                    .map_err(|why| (Outcome::Conflict, why))
+            }
             Action::Port { row, action } if self.ports && id == cellix_wire::state::SHELL => {
                 let sent = self.shell.as_ref().and_then(|shell| shell.ports.as_ref());
                 if !app.view.state_ports
@@ -2894,6 +2900,7 @@ impl Link {
             | Action::WatchAgents(_)
             | Action::Agents { .. }
             | Action::PickMenu { .. }
+            | Action::Consent { .. }
             | Action::Port { .. }
             | Action::Plan { .. }
             | Action::Setup(_)

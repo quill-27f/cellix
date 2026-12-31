@@ -191,4 +191,48 @@ impl App {
         self.refresh_agents();
         self.agents.settle_worktrees();
     }
+
+    /// Shows card `card` of a folder's broker: Claude Code asks to start Codex on `task`.
+    pub(crate) fn ask_to_start(&mut self, card: u32, task: &str) {
+        self.team.remote = true;
+        super::team::TOLD_BROKER.with(|told| told.borrow_mut().clear());
+        let start = crate::team_core::Start {
+            name: "reviewer".into(),
+            kind: "codex".into(),
+            program: vec!["codex".into()],
+            folder: self.workspace.root().to_path_buf(),
+            task: Some(task.into()),
+            task_arg: false,
+            parent: None,
+            outlive: false,
+            by: "Claude Code".into(),
+            tab: Some("Review the queue".into()),
+            place: None,
+            env: Vec::new(),
+            role: None,
+            note: None,
+        };
+        self.broker_note(cellix_agent::route::Note::Consent {
+            key: format!("start:reviewer#{card}"),
+            title: "wants to start reviewer".into(),
+            detail: String::new(),
+            session: "claude-1".into(),
+            caller: None,
+            start: serde_json::to_value(&start).unwrap(),
+        });
+    }
+
+    /// The answers this thread's broker was given, each with its card's key.
+    pub(crate) fn answers_told() -> Vec<(String, String)> {
+        super::team::TOLD_BROKER.with(|told| {
+            (told.borrow().iter())
+                .filter_map(|word| match word {
+                    cellix_agent::route::Word::Consent { key, choice } => {
+                        Some((key.clone(), choice.clone()))
+                    }
+                    _ => None,
+                })
+                .collect()
+        })
+    }
 }

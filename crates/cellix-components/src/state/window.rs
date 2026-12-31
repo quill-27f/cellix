@@ -14,6 +14,7 @@ mod chrome;
 mod clicks;
 mod comments;
 mod compass;
+mod consent;
 mod corner;
 mod definition;
 mod finding;
@@ -240,6 +241,8 @@ pub struct Window {
     pub programs: Vec<ProgramPart>,
     /// The card last drawn over a program that stopped.
     stopped: Option<stopped::Drawn>,
+    /// The card where an agent asks to start another, as drawn and as seen.
+    consent: consent::Part,
     /// The browser's tab: one that starts again is a program of its own in the same place.
     browser: Option<ObjectId>,
     /// The pane with the keyboard.
@@ -430,6 +433,7 @@ impl Window {
             chrome: Chrome::default(),
             panes: vec![Pane::default()],
             stopped: None,
+            consent: Default::default(),
             browser: None,
             programs: Vec::new(),
             focus: 0,
@@ -1410,6 +1414,7 @@ impl Window {
             p.conversation.review.get_mut().begin();
             p.conversation.card.get_mut().begin(now);
         }
+        self.consent.begin();
         self.comments.drew = false;
         let theme = self.theme;
         let look = Look {
@@ -1895,6 +1900,9 @@ impl Window {
         {
             self.todos.draw_tip(grid, area, hover, measure, &theme);
         }
+        if !floats {
+            self.draw_consent(grid, look, replica);
+        }
         if !floats && question::asked(replica).is_none() {
             self.draw_held_tab(look, replica, grid);
         }
@@ -1974,6 +1982,7 @@ impl Window {
                 .finish(grid, covered || question::asked(replica).is_some());
             p.conversation.card.get_mut().finish(grid, covered);
         }
+        self.consent.finish(grid);
     }
 
     /// The pointer for what's under it, as the frame route's (`App::pointer`): a bar over the
@@ -2037,6 +2046,13 @@ impl Window {
             return pointer;
         }
         let over = |r: Rect| r.contains(x, y);
+        if let Some(button) = self.over_consent() {
+            return if button {
+                Pointer::Pointer
+            } else {
+                Pointer::Default
+            };
+        }
         if self.over_stopped() || self.selection_bar.points(x, self.pointer.1) {
             return Pointer::Pointer;
         }
@@ -2187,6 +2203,7 @@ impl Window {
             p.conversation.review.get_mut().presented(now);
             p.conversation.card.get_mut().presented(now);
         }
+        self.consent.presented(now);
         if let Some(q) = &mut self.review.asking {
             q.shown = q.drawn;
         }
@@ -2217,6 +2234,7 @@ impl Window {
             p.conversation.review.get_mut().unseen();
             p.conversation.card.get_mut().unseen();
         }
+        self.consent.unseen();
         if let Some(q) = &mut self.review.asking {
             q.shown = false;
             q.drawn = false;
@@ -2529,6 +2547,9 @@ impl Window {
         // A link's menu takes every key and press while it's open.
         if let Some(mut out) = self.menu_input(replica, input, measure) {
             out.extend(self.watch(replica));
+            return out;
+        }
+        if let Some(out) = self.press_consent(replica, input) {
             return out;
         }
         if self.opening_setup.is_some() {

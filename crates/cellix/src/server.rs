@@ -3714,6 +3714,8 @@ mod state_comments_tests;
 #[cfg(test)]
 mod state_compass_tests;
 #[cfg(test)]
+mod state_consent_tests;
+#[cfg(test)]
 mod state_explorer_tests;
 #[cfg(test)]
 pub(crate) mod state_harness;

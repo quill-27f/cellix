@@ -7,15 +7,20 @@ use std::time::Instant;
 
 use cellix_agent::AgentEvent;
 use cellix_agent::team::Asked;
+use cellix_components::consent::{Card, Place};
+use cellix_wire::consent::Consent;
 
 use super::*;
 pub(crate) use crate::team_core::{Doing, Team, urgency};
 use crate::team_core::{Effect, Start, Step};
 
 /// The consent card's buttons, the last the one to press.
-pub(super) const CONSENT_BUTTONS: [&str; 3] = ["Deny", "Always Allow Here", "Allow"];
-/// The widest the consent card stands.
-const CONSENT_WIDTH: u16 = 64;
+pub(super) use cellix_components::consent::BUTTONS as CONSENT_BUTTONS;
+#[cfg(test)]
+use cellix_components::consent::TITLE_FLOOR;
+pub(super) use cellix_components::consent::{
+    card_title, card_visible, card_words, grid_cells, stands_in,
+};
 /// What a helper's row in the Agents list is named by before its hooks say its session.
 pub(crate) const MEMBER_ROW: &str = "member:";
 
@@ -120,6 +125,29 @@ impl App {
         }
         self.team.consent_answered(&mut self.dock.sessions, choice);
         self.team_effects();
+    }
+
+    /// A state window's answer to the card `card`, which had stood on its screen for `stood`:
+    /// only while that's the card in front, and nothing asked since takes it.
+    pub(crate) fn state_consent(
+        &mut self,
+        card: &str,
+        choice: cellix_wire::consent::Choice,
+        stood: std::time::Duration,
+    ) -> Result<(), String> {
+        use cellix_wire::consent::Choice;
+        if self.asking.is_some() || self.front_card_number().as_deref() != Some(card) {
+            return Err(CARD_CHANGED.into());
+        }
+        if stood < DIALOG_ARM {
+            return Err(CARD_JUST_CAME.into());
+        }
+        self.answer_consent(match choice {
+            Choice::Deny => CONSENT_BUTTONS[0],
+            Choice::Always => CONSENT_BUTTONS[1],
+            Choice::Allow => CONSENT_BUTTONS[2],
+        });
+        Ok(())
     }
 
     /// Tells the folder's broker, where this app is attached to one.
@@ -414,31 +442,12 @@ impl App {
         !self.team.asking.is_empty() && self.nothing_over()
     }
 
-    /// The consent card's place: in the side pane a row under its tabs, a column in from
-    /// each side, or in the window's corner with no pane.
-    pub(super) fn consent_area(&self) -> Option<Rect> {
-        let Step::Consent(start) = &self.team.asking.front()?.step else {
+    /// What the card in front asks, in the words both kinds of window draw.
+    pub(super) fn consent(&self) -> Option<Consent> {
+        let asking = self.team.asking.front()?;
+        let Step::Consent(start) = &asking.step else {
             return None;
         };
-        let (x, width, top) = match self.dock_area().filter(|a| a.w >= 30) {
-            // A column in from each side, however wide the pane is: capped, it stood at the
-            // pane's left with its right side open.
-            Some(pane) => (pane.x + 1, pane.w.saturating_sub(2), Some(pane.y + 2)),
-            None => {
-                let width = CONSENT_WIDTH.min(self.view.size.0.saturating_sub(4));
-                (self.view.size.0.saturating_sub(width + 2), width, None)
-            }
-        };
-        let height = self.consent_lines(start, width).len() as u16 + 4 + self.card_gap();
-        let y = top.unwrap_or_else(|| self.view.size.1.saturating_sub(height + 2));
-        Some(Rect::new(x, y, width, height))
-    }
-
-    /// The card's words under its title: the task quoted, then what starting it means.
-    fn consent_lines(&self, start: &Start, width: u16) -> Vec<(String, bool)> {
-        // From after the bar to two columns short of the card's edge.
-        let room = f32::from(width.saturating_sub(6));
-        let mut lines = Vec::new();
         let quoted = match &start.task {
             Some(task) => {
                 let task = task.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -446,33 +455,38 @@ impl App {
             }
             None => format!("as {}", start.name),
         };
-        // Keep the filename visible on an ordinary task. Leave room for
-        // the cost and buttons even when an agent sends a whole prompt.
-        let limit = self.view.size.1.saturating_sub(12).clamp(1, 5) as usize;
-        let quote = threads::wrap(&quoted, room, &*self.view.measure);
-        for (i, line) in quote.iter().take(limit).enumerate() {
-            if i + 1 == limit && quote.len() > limit {
-                lines.push((
-                    cut_to(&quote[i..=i + 1].join(" "), room, &*self.view.measure),
-                    true,
-                ));
-            } else {
-                lines.push((line.clone(), true));
-            }
-        }
         let cost = if start.agent() {
             "It runs as you do, in this folder, and costs its own tokens."
         } else {
             "It runs as you do, in this folder."
         };
-        let note = match &start.place {
-            None => cost.to_string(),
-            Some(place) => cost.replace("in this folder", &format!("in {place}")),
-        };
-        for line in self.wrap(&note, f32::from(width.saturating_sub(4))) {
-            lines.push((line, false));
+        let parent = start.parent.as_deref().and_then(|p| self.member_index(p));
+        Some(Consent {
+            card: asking.card.to_string(),
+            title: format!("{} wants to start {}", start.by, start.what()),
+            tab: start.tab.clone(),
+            like: (parent.and_then(|i| self.dock.sessions[i].member.as_ref()))
+                .map_or("command", |m| m.kind.as_str())
+                .to_string(),
+            quoted,
+            note: match &start.place {
+                None => cost.to_string(),
+                Some(place) => cost.replace("in this folder", &format!("in {place}")),
+            },
+        })
+    }
+
+    fn consent_place(&self) -> Place {
+        Place {
+            pane: self.dock_area(),
+            size: self.view.size,
         }
-        lines
+    }
+
+    /// The consent card's place (`cellix_components::consent::Place`).
+    pub(super) fn consent_area(&self) -> Option<Rect> {
+        let ask = self.consent()?;
+        Some(Card::new(&self.ask_surface(), &self.consent_place(), &ask).area)
     }
 
     /// The buttons along the card's foot, at its right end, as (cells, x).
@@ -484,161 +498,23 @@ impl App {
         if !self.asking_consent() {
             return;
         }
-        let (Some(area), Some(Step::Consent(start))) = (
-            self.consent_area(),
-            self.team.asking.front().map(|p| &p.step),
-        ) else {
+        let Some(ask) = self.consent() else {
             return;
         };
-        let theme = &self.view.theme;
-        // Its words 24 px in from its edge, as every card's (`card_lead`).
-        let lead = self.card_lead(area);
-        let last = measures::DialogLast::Words;
-        self.draw_card_led(grid, area, (lead, last, 0.0));
-        // Its words raised over its buttons as a dialog's are (`card_lift`).
-        let words = grid.painted_so_far();
-        let base = Style {
-            fg: theme.text.fg,
-            bg: theme.popup,
-            ..theme.bar
-        };
-        let strong = Style { bold: true, ..base };
-        let dim = Style {
-            fg: theme.popup_dim,
-            ..base
-        };
-        let right = area.right().saturating_sub(2);
-        let kind = start
-            .parent
-            .as_deref()
-            .and_then(|p| self.member_index(p))
-            .and_then(|i| self.dock.sessions[i].member.as_ref())
-            .map_or("command", |m| m.kind.as_str());
-        let (icon, fallback) = crate::agents::mark_of(kind);
-        let colour = crate::dock::icon_colour(icon, theme);
-        let title_from = grid.painted_so_far();
-        grid.glyph(
-            f32::from(area.x + 2),
-            area.y + 1,
-            icon,
-            colour,
-            fallback,
-            base,
-        );
-        let bold = Font {
-            bold: true,
-            ..Font::default()
-        };
-        // Cut, where it must be, with "…" on cells and pixels alike (`card_title`).
-        let asked = format!("{} wants to start {}", start.by, start.what());
-        let measure = &*self.view.measure;
-        let title = card_title(&asked, right.saturating_sub(area.x + 4), measure, bold);
-        let mut cell = grid.label(area.x + 4, area.y + 1, &title.line, strong, right);
-        let mut x = f32::from(area.x + 4) + measure.width(&title.line, bold);
-        // The count of its further lines, quietly: apart from the words it asks, so a command
-        // whose own words end the same way doesn't read as counted.
-        let line_end = cell;
-        if !title.mark.is_empty() {
-            cell = grid.label_at(x, cell, area.y + 1, &title.mark, dim, right, 100);
-            x += measure.width(&title.mark, Font::default());
-        }
-        // Which agent asked, by its tab's name, quietly after the sentence, where there's room
-        // for some of it: cut short at a letter with "…", never mid-letter, on either tier.
-        if start.tab.is_some() {
-            let room = (f32::from(right) - x).min(f32::from(right.saturating_sub(cell)));
-            let width =
-                |words: &str| (measure.width(words, Font::default())).max(grid_cells(words));
-            let which = start.which();
-            let tail = crate::agent_task::fit(&which, room, width);
-            if tail.chars().count() > " · …".chars().count() + 2 {
-                grid.label_at(x, cell, area.y + 1, &tail, dim, right, 100);
-            }
-        }
-        // Whether all it asks stands in the grid, whole or marked where it's cut, read back
-        // from its cells once all of its row is drawn: a card that doesn't grants nothing
-        // (claude-1's rule for 0.39.2).
-        let mut words_whole = title.whole
-            && stands_in(grid, (area.x + 4, area.y + 1), &title.line)
-            && stands_in(grid, (line_end, area.y + 1), &title.mark);
-        // The agent's mark stands taller than the title's capitals: down 4 px, so the mark is
-        // as far under the card's top as the buttons are over its foot. It stood 20 px under it.
-        let down = measures::rows(4.0, &*self.view.measure).unwrap_or(0.0);
-        grid.lift_since(title_from, -down);
-        for (i, (line, quoted)) in self.consent_lines(start, area.w).iter().enumerate() {
-            let y = area.y + 2 + i as u16;
-            if *quoted {
-                // A quote, with the accent's bar before it.
-                let bar = Style {
-                    fg: theme.accent,
-                    painted: true,
-                    ..base
-                };
-                grid.put_str(area.x + 2, y, "▎", bar, right);
-                let bounds =
-                    Bounds::cells(f32::from(area.x) + 2.3, f32::from(y) + 0.12, 0.14, 0.76);
-                grid.panel(bounds, 0, Some(theme.accent), None);
-                let line = card_words(
-                    line,
-                    right.saturating_sub(area.x + 4),
-                    measure,
-                    Font::default(),
-                );
-                grid.label(area.x + 4, y, &line, base, right);
-                words_whole &= stands_in(grid, (area.x + 4, y), &line);
-            } else {
-                let line = card_words(
-                    line,
-                    right.saturating_sub(area.x + 2),
-                    measure,
-                    Font::default(),
-                );
-                grid.label(area.x + 2, y, &line, dim, right);
-                words_whole &= stands_in(grid, (area.x + 2, y), &line);
-            }
-        }
-        grid.lift_since(words, self.card_lift(last, lead));
-        let y = area.bottom().saturating_sub(2);
-        // As far in from the card's right edge as its words are from its left
-        // (`card_button_nudge`). They ended 33 px from the edge where the words start 24 in.
-        let buttons = grid.painted_so_far();
-        let nudge = self.card_button_nudge();
-        let (px, py) = self.view.pointer;
-        for (i, (cells, x)) in self.consent_buttons(area).iter().enumerate() {
-            let label = CONSENT_BUTTONS[i];
-            let width = cells.chars().count() as u16;
-            let hovered =
-                self.view.hover.is_some() && on_large_button((*x, y), width, (px - nudge, py));
-            // Allow is the answer; Always Allow Here and Deny are the one quiet kind every
-            // other action is. Deny was only its words, a third kind beside them.
-            let fill = if label == "Allow" {
-                theme.button
-            } else {
-                theme.secondary(theme.popup, hovered)
-            };
-            let fg = if label == "Allow" {
-                theme.button_text
-            } else {
-                theme.text.fg
-            };
-            let style = Style {
-                fg,
-                bg: fill,
-                ..base
-            };
-            grid.large_button(*x, y, cells, label, fill, style);
-        }
-        grid.nudge_since(buttons, nudge);
+        let surface = self.ask_surface();
+        let card = Card::new(&surface, &self.consent_place(), &ask);
+        let words_whole = card.draw(&surface, &ask, grid);
         // Which question it asks, and its buttons as drawn: a press answers that question
         // with the button the window showed, or nothing (0.39.2).
-        if let (Some(card), Some(record)) = (self.front_card_number(), record) {
-            let shown = (self.consent_buttons(area).into_iter().enumerate())
-                .map(|(i, (cells, x))| (i, x, cells))
+        if let Some(record) = record {
+            let shown = (card.buttons.iter().enumerate())
+                .map(|(i, (cells, x))| (i, *x, cells.clone()))
                 .collect();
             (self.view.consent_shown.borrow_mut()).drew(
                 record,
                 grid,
-                (area, &card, words_whole),
-                (y, nudge, shown),
+                (card.area, &ask.card, words_whole),
+                (card.row(), surface.card_button_nudge(), shown),
                 None,
             );
         }
@@ -723,7 +599,7 @@ pub(crate) use cellix_components::acp::CARD_JUST_CAME;
 
 /// What the person is told when they press a button that grants something on a card the
 /// window didn't show whole: cut short at its edge, or under something else.
-pub(crate) const CARD_HIDDEN: &str = "Nothing was done: this question wasn't all in view. Make the window larger, or answer what covers it, then press again";
+pub(crate) use cellix_components::consent::CARD_HIDDEN;
 
 /// A card that asks the person something, as their window showed it: each line it took,
 /// which question it asked, whether the whole card stood on the frame, and its buttons as
@@ -1106,139 +982,6 @@ impl<B: Copy + PartialEq> CardShown<B> {
         }
         CardPress::Act(button)
     }
-}
-
-/// How many cells `text` takes in the grid, as `Grid::put_str` lays it: grapheme by grapheme,
-/// so words the grid shapes otherwise than their letters count, as Arabic's لا, are counted
-/// as it draws them.
-pub(super) fn grid_cells(text: &str) -> f32 {
-    use unicode_segmentation::UnicodeSegmentation;
-    use unicode_width::UnicodeWidthStr;
-    text.graphemes(true)
-        .map(UnicodeWidthStr::width)
-        .sum::<usize>() as f32
-}
-
-/// What a card asks, as the grid can show it: a tab as "⇥", and every other control character
-/// by its picture ("␛" for escape), as the grid draws them, so the card lays out, paints and
-/// reads back the same words; a tab the grid drew as a space refused every approval (claude-1
-/// and codex-106, for 0.39.2).
-pub(super) fn card_visible(text: &str) -> String {
-    text.chars()
-        .map(|c| match c {
-            '\t' => '⇥',
-            '\0'..='\u{1f}' => char::from_u32(0x2400 + c as u32).unwrap_or('\u{fffd}'),
-            '\u{7f}' => '\u{2421}',
-            c if c.is_control() => '\u{fffd}',
-            c => c,
-        })
-        .collect()
-}
-
-/// `text` as a card shows it in `room` cells from where it starts, on cells and on pixels
-/// alike: made visible (`card_visible`), whole where it fits both, else cut in the middle with
-/// "…", so its start and its end (a command's last flag, a path's file) both show and no cut
-/// goes unmarked (claude-1 and codex-106, for 0.39.2).
-pub(super) fn card_words(text: &str, room: u16, measure: &dyn Measure, font: Font) -> String {
-    let text = card_visible(text);
-    let width = |words: &str| measure.width(words, font).max(grid_cells(words));
-    let room = f32::from(room);
-    if width(&text) <= room {
-        return text;
-    }
-    let letters: Vec<char> = text.chars().collect();
-    let mut keep = (letters.len().saturating_sub(1)).min(room.ceil() as usize);
-    while keep > 0 {
-        let head: String = letters[..keep.div_ceil(2)].iter().collect();
-        let tail: String = letters[letters.len() - keep / 2..].iter().collect();
-        let line = format!("{}…{}", head.trim_end(), tail.trim_start());
-        if width(&line) <= room {
-            return line;
-        }
-        keep -= 1;
-    }
-    if width("…") <= room {
-        "…".to_string()
-    } else {
-        String::new()
-    }
-}
-
-/// The fewest cells a card's title may have and the card still grant: in fewer, too little of
-/// what it asks shows to be read, and the card says to make the window larger (claude-1's floor
-/// for 0.39.2).
-pub(super) const TITLE_FLOOR: u16 = 24;
-
-/// A card's title as it shows it: its first line, and the count of the lines past it, drawn
-/// quietly after it, apart from the words it asks.
-pub(super) struct CardTitle {
-    pub(super) line: String,
-    /// " … 2 more lines", or nothing for a title of one line.
-    pub(super) mark: String,
-    /// All of it shows, its first line whole or marked where cut and every further line
-    /// counted, in at least `TITLE_FLOOR` cells: a card whose title isn't grants nothing.
-    pub(super) whole: bool,
-}
-
-/// A card's title as it shows it in `room` cells: its first line, cut as `card_words` cuts,
-/// and the lines past it counted ("… 2 more lines"), laid out first so the count is never
-/// cut, so a command of several lines never reads as its first. Whether all of it shows is
-/// said, never guessed from the words: a command's own "+2" counts nothing.
-pub(super) fn card_title(title: &str, room: u16, measure: &dyn Measure, font: Font) -> CardTitle {
-    let mut lines = title.lines();
-    let first = lines.next().unwrap_or("");
-    let more = lines.count();
-    let floor = room >= TITLE_FLOOR;
-    if more == 0 {
-        let line = card_words(first, room, measure, font);
-        return CardTitle {
-            line,
-            mark: String::new(),
-            whole: floor,
-        };
-    }
-    let mark = format!(" … {more} more line{}", if more == 1 { "" } else { "s" });
-    let marked = measure.width(&mark, font).max(grid_cells(&mark)).ceil() as u16;
-    if floor && room >= marked + 4 {
-        return CardTitle {
-            line: card_words(first, room - marked, measure, font),
-            mark,
-            whole: true,
-        };
-    }
-    CardTitle {
-        line: card_words(first, room, measure, font),
-        mark: String::new(),
-        whole: false,
-    }
-}
-
-/// Whether row `y` of `grid` shows `line` whole from column `x`: what a card drew there, read
-/// back from its cells. Where it doesn't, the card wasn't shown whole (claude-1's rule for
-/// 0.39.2).
-pub(super) fn stands_in(grid: &Grid, (x, y): (u16, u16), line: &str) -> bool {
-    if y >= grid.height() {
-        return false;
-    }
-    let mut shown = String::new();
-    for column in x..grid.width() {
-        shown.push_str(&grid.cell(column, y).symbol);
-    }
-    shown.starts_with(line.trim_end())
-}
-
-/// `text` cut with an ellipsis to fit `room` cells, its closing quote kept.
-fn cut_to(text: &str, room: f32, measure: &dyn Measure) -> String {
-    let font = Font::default();
-    if measure.width(text, font) <= room {
-        return text.to_string();
-    }
-    let mut cut: String = text.to_string();
-    while !cut.is_empty() && measure.width(&format!("{cut}…\""), font) > room {
-        cut.pop();
-    }
-    let cut = cut.trim_end().trim_end_matches(['.', ',', ';', ':']);
-    format!("{cut}…\"")
 }
 
 /// PATH with the folder Cellix runs from in front, so what it starts finds `cellix`.

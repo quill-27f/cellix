@@ -570,6 +570,7 @@ fn golden_tree() -> Vec<Either> {
                     plan: None,
                     ports: None,
                     agents: None,
+                    consent: None,
                     tracked: Vec::new(),
                     remote: None,
                     layouts: Default::default(),
@@ -1057,6 +1058,17 @@ fn golden_program() -> Vec<Either> {
                 path: vec![1, 0],
             },
         })),
+        Either::Client(ClientMsg::Act(Act {
+            epoch: 9,
+            serial: 24,
+            target: cellix_wire::state::SHELL,
+            revision: 0,
+            action: Action::Consent {
+                card: "4".into(),
+                choice: cellix_wire::consent::Choice::Allow,
+                ms: 900,
+            },
+        })),
         Either::Server(ServerMsg::Delta(Delta {
             epoch: 9,
             base: 22,
@@ -1078,6 +1090,14 @@ fn golden_program() -> Vec<Either> {
             through: 22,
             changes: vec![Change::Shell(Shell {
                 agents: Some(Box::new(golden_agents())),
+                consent: Some(Box::new(cellix_wire::consent::Consent {
+                    card: "4".into(),
+                    title: "Claude Code wants to start Codex".into(),
+                    tab: Some("Review the queue".into()),
+                    like: "claude".into(),
+                    quoted: "as reviewer: \"read queue.rs\"".into(),
+                    note: "It runs as you do, in this folder.".into(),
+                })),
                 ..Default::default()
             })],
         })),
@@ -4359,6 +4379,7 @@ fn a_shell_reads_across_1_13_and_1_16_both_ways() {
         problems: (2, 5),
         plan: None,
         ports: None,
+        consent: None,
         agents: None,
         tracked: Vec::new(),
         remote: None,

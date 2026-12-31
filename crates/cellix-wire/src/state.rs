@@ -712,6 +712,9 @@ pub struct Shell {
     /// Present only while this window has the Agents tab (1.107).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agents: Option<Box<crate::agents_list::Panel>>,
+    /// What an agent asks to start, first of those that ask (1.107).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub consent: Option<Box<crate::consent::Consent>>,
     /// Tracked documents and their current suggestion counts (1.63).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tracked: Vec<(ObjectId, u32)>,
@@ -1400,6 +1403,13 @@ pub enum Action {
     PickMenu {
         serial: u64,
         path: Vec<u16>,
+    },
+    /// The answer to the card `card` (`Shell::consent`), which had stood whole on the
+    /// person's screen for `ms`.
+    Consent {
+        card: String,
+        choice: crate::consent::Choice,
+        ms: u32,
     },
     Port {
         row: crate::ports::PortRow,

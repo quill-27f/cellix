@@ -5,7 +5,7 @@ use cellix_agent::hook::PLAN_WAITING;
 use cellix_agent::{AgentEvent, AgentState};
 use std::time::Instant;
 
-use cellix_render::{Grid, Icon, Measure, Rect};
+use cellix_render::{Grid, Measure, Rect};
 use cellix_review::Worktree;
 
 use crate::integrations;
@@ -88,13 +88,6 @@ pub fn opener() -> Vec<String> {
         &["xdg-open"]
     };
     argv.iter().map(|word| word.to_string()).collect()
-}
-
-/// The mark that stands for a kind of agent beside its name, as its tab has it, and the one
-/// character the cell tier shows for it.
-pub fn mark_of(kind: &str) -> (Icon, &'static str) {
-    let icon = crate::dock::program_icon(display_name(kind), false, false);
-    (icon, crate::toolbar::fallback(icon))
 }
 
 /// The program of an agent the panel calls `name`.

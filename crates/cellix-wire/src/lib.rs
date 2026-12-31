@@ -18,6 +18,7 @@ pub mod browser;
 pub mod comments;
 pub mod compass;
 mod conn;
+pub mod consent;
 pub mod figures;
 pub mod files;
 mod frames;
