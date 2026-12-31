@@ -1444,7 +1444,7 @@ pub struct Full;
             json.dump({"keymap": "vim"}, f)
         shoot(name, [["until", "NORMAL"], ["keys", keys]], CODE_FILE, cwd=place,
               env={"CELLIX_STATE": "on", "PATH": path}, size=size, expect=words)
-    for shape, size in [("wide", "120x32"), ("narrow", "54x22")]:
+    for shape, size in [("wide", "120x32"), ("narrow", "54x22"), ("find", "54x22")]:
         name = f"02-state-wrap-{shape}"
         if os.environ.get("TOUR_ONLY") and name not in os.environ["TOUR_ONLY"].split(","):
             continue
@@ -1457,8 +1457,13 @@ pub struct Full;
         os.makedirs(f"{place}/.cellix", exist_ok=True)
         with open(f"{place}/.cellix/settings.json", "w") as f:
             json.dump({"word_wrap": True}, f)
-        shoot(name, [["until", "empty."], ["click", *ON("empty.")], ["wait", 0.3]],
-              CODE_FILE, cwd=place, env={"CELLIX_STATE": "on"}, size=size, expect="empty.")
+        steps = [["until", "empty."]]
+        if shape == "find":
+            steps.extend([["keys", CTRL("f")], ["keys", "waiting"], ["until", "1 of 1"]])
+        else:
+            steps.append(["click", *ON("empty.")])
+        shoot(name, [*steps, ["wait", 0.3]], CODE_FILE, cwd=place,
+              env={"CELLIX_STATE": "on"}, size=size, expect="empty.")
     # Close a dirty tab by key or from the Search pane by mouse. Each terminal has
     # a separate project so the next one never inherits the previous edit.
     changed = [["until", "A bounded queue"], ["keys", "// Unsaved edit\r"], ["until", "Unsaved edit"]]

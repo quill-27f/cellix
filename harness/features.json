@@ -29687,5 +29687,12 @@
     "title": "A Vim change waits for missing row breaks before taking the next keys in order (#134)",
     "test": "vim_a_wrapped_change_waits_for_intervening_breaks_before_running_insert_keys",
     "passes": true
+  },
+  {
+    "id": "state-find-clear",
+    "milestone": 17,
+    "title": "Find makes room for a match under its own columns, scrolling back first (#134)",
+    "test": "find_only_makes_room_under_its_columns_and_scrolls_before_lowering_the_file",
+    "passes": true
   }
 ]

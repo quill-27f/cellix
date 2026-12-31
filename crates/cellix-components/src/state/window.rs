@@ -1426,7 +1426,6 @@ impl Window {
                     .finding
                     .as_ref()
                     .filter(|f| f.id == id && i == self.focus);
-                let marks = finding.map(|f| (f.matches.as_slice(), f.current));
                 // Plans and remote documents both need their whole paragraphs in view.
                 let prose = self.remote.wraps(id)
                     || replica
@@ -1443,7 +1442,7 @@ impl Window {
                         && facts.is_some_and(|f| f.wrap));
                 self.panes[i].set_wrap(wrap, stable);
                 self.panes[i].indent = facts.map_or(0, |f| f.indent as usize);
-                self.panes[i].draw(look, &doc, *area, (focused, keys, marks), grid);
+                self.panes[i].draw(look, &doc, *area, (focused, keys, finding), grid);
                 if replica.minor >= cellix_wire::source::SINCE && stable && !prose {
                     self.source
                         .draw_cards(grid, look, &doc, (i, &self.panes[i]), hover);

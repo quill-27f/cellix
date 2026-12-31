@@ -46,7 +46,7 @@ impl Row {
         at.min(self.last())
     }
 
-    fn x(self, doc: &Doc, at: usize, tab: usize) -> usize {
+    pub(super) fn x(self, doc: &Doc, at: usize, tab: usize) -> usize {
         let text = doc
             .line(self.line)
             .and_then(|s| s.get(self.byte..))

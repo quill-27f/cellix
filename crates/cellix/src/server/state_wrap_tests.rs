@@ -73,7 +73,8 @@ fn a_wrapped_code_row_keeps_its_press_selection_find_and_problem_on_the_source()
     );
     settle(&mut core, &mut [&mut a]);
     let (x, y) = code_cells(&a.grid, "process_item");
-    assert!(y > code_cells(&a.grid, "let pending").1);
+    let first = code_cells(&a.grid, "let pending").1;
+    assert!(y > first);
     assert!((x..x + 12).all(|c| a.grid.cell(c, y).style.underline));
     assert!(!a.grid.cell(x - 1, y).style.underline);
     press_word(&mut a, "process_item");
@@ -110,6 +111,28 @@ fn a_wrapped_code_row_keeps_its_press_selection_find_and_problem_on_the_source()
         "{}",
         a.grid.text()
     );
+    // Find stays at its original place. The file, including the gutter and
+    // press targets, makes room for it while the match is under its columns.
+    let (_, bar) = code_cells(&a.grid, "1 of 1");
+    assert_eq!(bar, first + 1);
+    assert!(y > bar);
+    let at = (x..a.grid.width())
+        .find(|&c| a.grid.cell(c, y + 1).style.bg == a.state.window.theme.current_match())
+        .unwrap();
+    for kind in [MouseKind::Left, MouseKind::Up] {
+        a.input(Input::Mouse {
+            kind,
+            x: f32::from(at) + 0.5,
+            y: f32::from(y + 1) + 0.5,
+            mods: Mods::default(),
+            steps: 1,
+        });
+    }
+    assert_eq!(a.state.window.panes[0].view().caret, (0, col));
+    assert_eq!(a.grid.cursor, Some((at, y + 1)));
+    a.key(Key::Esc, false);
+    assert_eq!(code_cells(&a.grid, "let pending").1, first);
+    assert_eq!(a.grid.cursor, Some((at, first + 1)));
 }
 
 #[test]
@@ -210,4 +233,49 @@ fn state_alt_z_wraps_long_lines_and_the_caret_moves_by_row() {
     settle(&mut core, &mut [&mut a]);
     assert_eq!(code_cells(&a.grid, "next();").1, y + 1);
     assert_eq!(buffer_text(&core, "code.rs"), text);
+}
+
+#[test]
+fn find_only_makes_room_under_its_columns_and_scrolls_before_lowering_the_file() {
+    let source = format!("firstline\nneedle here\n{}", "more\n".repeat(13));
+    let text = format!("{source}another\nlastneedle here\n{}", "after\n".repeat(30));
+    let (_dir, mut core) = core_with(&[("src.rs", &text)]);
+    let mut narrow = StateClient::attach(&mut core, (52, 16));
+    let mut wide = StateClient::attach(&mut core, (160, 30));
+    settle(&mut core, &mut [&mut narrow, &mut wide]);
+    let first = code_cells(&narrow.grid, "firstline").1;
+    let wide_first = code_cells(&wide.grid, "firstline").1;
+    for client in [&mut narrow, &mut wide] {
+        client.key(Key::Char('f'), true);
+        client.typed("needle");
+    }
+    settle(&mut core, &mut [&mut narrow, &mut wide]);
+    assert_eq!(code_cells(&wide.grid, "firstline").1, wide_first);
+    assert_eq!(code_cells(&wide.grid, "needle here").1, wide_first + 1);
+    assert_eq!(code_cells(&narrow.grid, "firstline").1, first + 3);
+    assert_eq!(code_cells(&narrow.grid, "needle here").1, first + 4);
+    let wheel = |client: &mut StateClient, steps| {
+        client.input(Input::Mouse {
+            kind: MouseKind::ScrollDown,
+            x: 10.0,
+            y: 8.0,
+            mods: Mods::default(),
+            steps,
+        })
+    };
+    wheel(&mut narrow, 1);
+    assert_eq!(narrow.state.window.panes[0].view().top, 3);
+    assert_eq!(narrow.state.window.panes[0].area().y, first);
+    // Line 15 is one row before the next match. Find can scroll
+    // two preceding rows back into view without leaving a blank margin.
+    narrow.key(Key::Esc, false);
+    wheel(&mut narrow, 4);
+    assert_eq!(narrow.state.window.panes[0].view().top, 15);
+    press_word(&mut narrow, "another");
+    narrow.key(Key::Char('f'), true);
+    narrow.typed("lastneedle");
+    settle(&mut core, &mut [&mut narrow]);
+    assert_eq!(narrow.state.window.panes[0].area().y, first);
+    assert_eq!(narrow.state.window.panes[0].view().top, 13);
+    assert_eq!(code_cells(&narrow.grid, "lastneedle here").1, first + 3);
 }

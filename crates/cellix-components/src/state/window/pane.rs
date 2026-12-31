@@ -12,7 +12,7 @@ use cellix_wire::Key;
 use cellix_wire::state::{Edited, Lines, Match, ObjectId, Run, Token};
 
 use super::token_colour;
-use super::wrapped::{TAB, Wrapped};
+use super::wrapped::{Row, TAB, Wrapped};
 use crate::code_rows::width_of;
 use crate::diagnostics;
 use crate::look::Look;
@@ -54,6 +54,8 @@ pub struct Pane {
     pub(super) additional: Vec<(Place, Place)>,
     /// Where it was last drawn, and where its text starts and ends.
     area: Rect,
+    /// Rows temporarily left clear above the file for Find.
+    lift: u16,
     text_left: u16,
     text_right: u16,
     /// Source character for each painted cell, including wide glyphs.
@@ -142,7 +144,9 @@ impl Pane {
     }
 
     pub fn area(&self) -> Rect {
-        self.area
+        let a = self.area;
+        let lift = self.lift.min(a.h);
+        Rect::new(a.x, a.y + lift, a.w, a.h - lift)
     }
 
     /// Where the window lays it out, before it's drawn there.
@@ -157,7 +161,7 @@ impl Pane {
 
     /// Rows of text it shows.
     pub fn rows(&self) -> u32 {
-        u32::from(self.area.h.max(1))
+        u32::from(self.area().h.max(1))
     }
 
     /// The lines to hold about its view, a screen either side or more the way it's going,
@@ -335,9 +339,51 @@ impl Pane {
         }
     }
 
+    /// The row of the current match hidden by Find, if any. Measure only
+    /// the bar's one or two rows, in the same columns that draw them.
+    fn under_find(&self, doc: &Doc, top: u32, m: Match, bar: Rect) -> Option<u16> {
+        let left = self.view().left;
+        let x = |p: Row, c| {
+            usize::from(self.text_left) + p.x(doc, c, self.tab_width()).saturating_sub(left)
+        };
+        for y in bar.y..bar.bottom().min(self.area.bottom()) {
+            let row = y - self.area.y;
+            let index = top + u32::from(row);
+            let part = self.wrapped.as_ref().map_or_else(
+                || Row {
+                    line: index,
+                    end: usize::MAX,
+                    ..Default::default()
+                },
+                |w| w.row(index),
+            );
+            let (line, start, end) = (part.line, part.start, part.end);
+            if line < m.from.0 || line > m.to.0 {
+                continue;
+            }
+            let a = if line == m.from.0 {
+                start.max(m.from.1 as usize)
+            } else {
+                start
+            };
+            let b = if line == m.to.0 {
+                end.min(m.to.1 as usize)
+            } else {
+                end
+            };
+            if a < b
+                && x(part, a) < usize::from(bar.right().min(self.text_right))
+                && x(part, b) > usize::from(bar.x.max(self.text_left))
+            {
+                return Some(row);
+            }
+        }
+        None
+    }
+
     /// Draws `doc` in `area` in the window's `look`: the caret's line marked if the pane is
     /// the one in use, the caret itself if it has the keyboard too (Find's bar can have it
-    /// instead, as on the frame route), and Find's `marks`: where it found its words and the
+    /// instead, as on the frame route), and Find's marks: where it found its words and the
     /// match it's on, which stands out from the rest, over the selection it is, as the frame
     /// route marks them.
     pub fn draw(
@@ -345,10 +391,11 @@ impl Pane {
         look: Look,
         doc: &Doc,
         area: Rect,
-        (focused, keys, marks): (bool, bool, Option<(&[Match], usize)>),
+        (focused, keys, finding): (bool, bool, Option<&super::finding::Finding>),
         grid: &mut Grid,
     ) {
         self.area = area;
+        self.lift = 0;
         let Some(id) = self.doc else {
             return;
         };
@@ -361,8 +408,11 @@ impl Pane {
         // The last column is the scrollbar's track, as the frame route's editor keeps it, and
         // the code stops a column short of it, clear of its thumb and of the line or edge
         // beside the pane.
-        let track = (area.w > gutter + 3).then(|| Rect::new(area.right() - 1, area.y, 1, area.h));
-        let right = track.map_or(area.right(), |t| t.x - 1);
+        let right = if area.w > gutter + 3 {
+            area.right() - 2
+        } else {
+            area.right()
+        };
         self.text_right = right;
         self.caret = None;
         self.hits.resize_with(usize::from(area.h), Vec::new);
@@ -372,7 +422,7 @@ impl Pane {
         let height = self.rows();
         let tab = self.tab_width();
         let mut view = self.view();
-        let (top, total) = if let Some(wrap) = self.wrapped_rows(doc) {
+        let (mut top, total) = if let Some(wrap) = self.wrapped_rows(doc) {
             view.left = 0;
             wrap.align(&mut view, doc.head.lines, height);
             let rows = (wrap.first(view), wrap.total(doc.head.lines));
@@ -393,6 +443,30 @@ impl Pane {
             }
             (view.top, doc.head.lines)
         };
+        let marks = finding.map(|f| (f.matches.as_slice(), f.current));
+        if let Some(f) = finding
+            && let Some(m) = f.matches.get(f.current)
+        {
+            let bar = crate::find::bar_area(area, 1, f.find.replace.is_some());
+            if let Some(row) = self.under_find(doc, top, *m, bar) {
+                let below = bar.bottom() - area.y + 1;
+                let by = (below - row).min(area.h.saturating_sub(row + 1));
+                if top >= u32::from(by) {
+                    top -= u32::from(by);
+                    if let Some(w) = &self.wrapped {
+                        w.set_top(&mut view, top);
+                    } else {
+                        view.top = top;
+                    }
+                    self.views.insert(id, view);
+                } else {
+                    // As on a terminal, leave a row of air if the match still fits.
+                    self.lift = below.min(area.h.saturating_sub(row + 1));
+                }
+            }
+        }
+        let area = self.area();
+        let track = self.track();
         // The caret's line, while the pane has the keyboard, as the frame route marks it.
         let current = focused.then_some(view.caret.0);
         // The brackets the caret touches, and where they're drawn.
@@ -692,16 +766,17 @@ impl Pane {
     }
 
     pub(super) fn code_area(&self) -> (Rect, u16) {
-        (self.area, self.text_left.saturating_sub(self.area.x))
+        (self.area(), self.text_left.saturating_sub(self.area.x))
     }
 
     /// The place in the text at a cell of its area, as last drawn. Beside its line numbers
     /// that's where the row starts, as on frames.
     pub fn place_at(&self, x: u16, y: u16) -> Option<Place> {
-        if !self.area.contains(x, y) || x >= self.text_right {
+        let area = self.area();
+        if !area.contains(x, y) || x >= self.text_right {
             return None;
         }
-        let at = y - self.area.y;
+        let at = y - area.y;
         let view = self.view();
         let line = self.wrapped.as_ref().map_or_else(
             || view.top + u32::from(at),
@@ -915,7 +990,7 @@ impl Pane {
     /// The scrollbar's column at its right, as it was last drawn, where it shows a file and
     /// is wide enough for one.
     pub fn track(&self) -> Option<Rect> {
-        let area = self.area;
+        let area = self.area();
         (self.doc.is_some() && self.text_right < area.right())
             .then(|| Rect::new(area.right() - 1, area.y, 1, area.h))
     }

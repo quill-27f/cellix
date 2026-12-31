@@ -11542,3 +11542,9 @@ Both widths of Word wrap pass air, as do all six cell pictures. The pixel
 air check flags one 2 px gap beside the selection in `02-state-vim-visual`
 at (867, 377). The same Q in Queue on frames has 2 px at (924, 377).
 The baseline is unchanged.
+
+After the margin change a wrapped match landed directly under Find at 52
+columns. The bar stays in place. The pane scrolls back to uncover the match
+or, at the beginning of the file, draws the text lower until Find moves on
+or closes. Only matches under the bar’s own columns need room. Both the
+wrapped-row regression and a two-window test check this on the state route.
