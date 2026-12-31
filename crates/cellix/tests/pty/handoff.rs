@@ -312,9 +312,9 @@ fn approve_on_box(machines: &Machines, env: &[(&str, &Path)], state: bool) -> Sc
         root.join(".cellix/plans/001.md").is_file(),
         "kept here as approved"
     );
-    // State windows on this PTY use the basic console's ASCII controls.
+    // The state window's strip has room for the whole name.
     screen.wait_for(if state {
-        "box . Claude Code"
+        "box · Claude Code"
     } else {
         "box · Cl"
     });
