@@ -11724,3 +11724,7 @@ Remember the order of the open watches. When the third closes and the first two 
 ## 2026-12-31 · Send PDF words as soon as the text layer is read (#486)
 
 The preview worker offers the words before drawing. A picture failure adds a note while keeping the same words. A replacement watch supersedes queued work. The scroll, chart and bad-page tests now wait for the bitmap update separately from the words. The ten-page cache test checks both passes and still requires one open. Focused preview checks passed (29 host, 7 component, 2 wire). Next is the small first sheet on Remote.
+
+## 2026-12-31 · A small first sheet for a remote PDF (#486)
+
+Send a 320 px first picture for new remote sheets wider than 640 px, when there is room alongside all held pages. Skip it on zoom and on an idle link when the sharp picture is ready. Both use the same head, row and word boxes. The ten-page and chart tests count each pass separately, now requiring exactly one of each for every new large sheet with acknowledgements in flight. Two windows still check their final widths. Focused preview checks passed (31 host, 7 component, 2 wire). Optimized timings follow the wire-only grey change.

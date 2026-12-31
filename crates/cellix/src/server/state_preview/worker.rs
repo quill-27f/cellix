@@ -24,6 +24,7 @@ pub(super) struct Target {
 
 #[derive(Debug)]
 pub(super) struct Request {
+    pub remote: bool,
     pub targets: Vec<Target>,
     pub bytes: usize,
     pub viewport_height: u32,
@@ -51,6 +52,7 @@ impl Request {
 pub(super) enum Pass {
     #[default]
     Words,
+    Coarse,
     Sharp,
 }
 
@@ -103,6 +105,7 @@ pub(super) fn detail(error: String) -> String {
     }
 }
 
+const FIRST_WIDTH: u32 = 320;
 const CACHE_BYTES: u64 = 256 << 20;
 struct Opened {
     path: PathBuf,
@@ -272,7 +275,7 @@ impl Books {
             let watch = &target.watch;
             let head = &self.by_id[&watch.id].head;
             batch.heads.insert(watch.id, head.clone());
-            if pass == Pass::Sharp {
+            if pass != Pass::Words {
                 capacity.extend(reserve(target, head, request.viewport_height));
             }
             if watch.revision != head.revision {
@@ -280,8 +283,8 @@ impl Books {
             }
             let (ranges, width) = match pass {
                 Pass::Words => (&watch.need, 0),
-                Pass::Sharp if watch.resolution == 0 => continue,
-                Pass::Sharp => (&watch.ranges, watch.resolution),
+                _ if watch.resolution == 0 => continue,
+                _ => (&watch.ranges, watch.resolution),
             };
             for index in ranges.iter().flat_map(|r| r.start..r.end) {
                 if let Some(&size) = head.of.sizes.get(index as usize) {
@@ -298,12 +301,29 @@ impl Books {
             .saturating_sub(preview::MOST_VISIBLE * 512);
         for target in &request.targets {
             let id = target.watch.id;
-            let pages: Vec<_> = wanted
+            let mut pages: Vec<_> = wanted
                 .iter()
                 .zip(&sizes)
                 .filter(|((file, _), _)| *file == id)
                 .map(|((_, i), size)| (*i, size.scaled(scale)))
                 .collect();
+            if pass == Pass::Coarse {
+                // A small first picture only helps a new sheet. Never
+                // downsample an existing picture during resize or zoom.
+                let rev = target.watch.revision;
+                pages.retain(|(index, size)| {
+                    target.kind == Kind::Pdf
+                        && size.width > 2 * FIRST_WIDTH
+                        && self
+                            .pictures
+                            .range((rev, *index, 0)..=(rev, *index, u32::MAX))
+                            .next()
+                            .is_none()
+                });
+                for (_, size) in &mut pages {
+                    size.width = FIRST_WIDTH;
+                }
+            }
             if pages.is_empty() {
                 continue;
             }
@@ -333,7 +353,9 @@ impl Books {
                         if pass == Pass::Sharp && size.width == 0 {
                             page.detail = "This page can't be drawn.".into();
                         }
-                        if let Some(bitmap) = picture {
+                        if pass == Pass::Sharp
+                            && let Some(bitmap) = picture
+                        {
                             self.pictures
                                 .insert((revision, *index, size.width), bitmap.clone());
                         }
@@ -424,7 +446,10 @@ impl Worker {
                     // Never wait for a raster before sending the text layer.
                     // A new watch or a rebuild supersedes the whole queue.
                     ready.lock().unwrap().clear();
-                    for pass in [Pass::Words, Pass::Sharp] {
+                    for pass in [Pass::Words, Pass::Coarse, Pass::Sharp] {
+                        if pass == Pass::Coarse && !current.remote {
+                            continue;
+                        }
                         if pending.lock().unwrap().is_some() {
                             break;
                         }
@@ -451,8 +476,19 @@ impl Worker {
         let _ = self.tell.try_send(());
     }
 
-    pub fn poll(&self) -> Option<Reply> {
-        self.ready.lock().unwrap().pop_front()
+    pub fn ready(&self) -> bool {
+        !self.ready.lock().unwrap().is_empty()
+    }
+
+    pub fn poll(&self, idle: bool) -> Option<Reply> {
+        let mut ready = self.ready.lock().unwrap();
+        if idle
+            && ready.front().is_some_and(|(_, b)| b.pass == Pass::Coarse)
+            && ready.get(1).is_some_and(|(_, b)| b.pass == Pass::Sharp)
+        {
+            ready.pop_front();
+        }
+        ready.pop_front()
     }
 }
 
@@ -468,6 +504,7 @@ fn scrolling_ten_pages_opens_the_pdf_and_its_text_layer_once() {
     .unwrap();
     let mut books = Books::default();
     let mut request = Request {
+        remote: false,
         bytes: 16 << 20,
         viewport_height: 900,
         targets: vec![Target {
@@ -534,6 +571,7 @@ fn past_the_preview_file_allowance_only_the_front_book_stays_parsed() {
         })
         .collect();
     let mut request = Request {
+        remote: false,
         targets,
         bytes: 16 << 20,
         viewport_height: 900,
@@ -553,4 +591,31 @@ fn past_the_preview_file_allowance_only_the_front_book_stays_parsed() {
     assert_eq!(books.draw(&request, Pass::Sharp).pages.len(), 2);
     assert!(books.by_id[&8].source.is_some());
     assert!(books.by_id[&7].source.is_none());
+}
+
+#[test]
+fn an_idle_preview_link_skips_a_coarse_sheet_if_the_sharp_one_is_ready() {
+    let worker = Worker::spawn().unwrap();
+    let request = Arc::new(Request {
+        remote: true,
+        targets: vec![],
+        bytes: 1,
+        viewport_height: 1,
+    });
+    for idle in [false, true] {
+        for pass in [Pass::Coarse, Pass::Sharp] {
+            worker.ready.lock().unwrap().push_back((
+                request.clone(),
+                Batch {
+                    pass,
+                    ..Batch::default()
+                },
+            ));
+        }
+        if !idle {
+            assert!(worker.poll(idle).unwrap().1.pass == Pass::Coarse);
+        }
+        assert!(worker.poll(idle).unwrap().1.pass == Pass::Sharp);
+        assert!(!worker.ready());
+    }
 }

@@ -100,12 +100,17 @@ struct Remote {
     decode: cellix_wire::Decoder,
     bytes: usize,
     mbps: u32,
+    defer_ack: bool,
     transfer: Duration,
 }
 
 impl Remote {
     fn new(app: &App) -> Self {
-        let mut link = state::Link::for_minor(1, 1, cellix_wire::MINOR, cellix_wire::Link::Remote);
+        Self::on(app, cellix_wire::Link::Remote)
+    }
+
+    fn on(app: &App, display: cellix_wire::Link) -> Self {
+        let mut link = state::Link::for_minor(1, 1, cellix_wire::MINOR, display);
         let mut shared = state::Shared::default();
         let mut replica = Replica::new(&link.start());
         replica.snapshot(link.first(app, &mut shared, 40)).unwrap();
@@ -122,6 +127,7 @@ impl Remote {
             decode: Default::default(),
             bytes: 0,
             mbps: 0,
+            defer_ack: false,
             transfer: Duration::ZERO,
         }
     }
@@ -173,7 +179,9 @@ impl Remote {
                 }
                 ServerMsg::Delta(delta) => {
                     self.replica.delta(delta).unwrap().unwrap();
-                    self.link.applied(self.replica.seq);
+                    if !self.defer_ack {
+                        self.link.applied(self.replica.seq);
+                    }
                 }
                 ServerMsg::Snapshot(snapshot) => {
                     self.replica.snapshot(snapshot).unwrap();
@@ -218,13 +226,34 @@ impl Remote {
         );
     }
 
+    fn next_picture(&mut self, app: &App, id: ObjectId, index: u32) -> u32 {
+        let out = self.until(
+            app,
+            |c| matches!(c,Change::PreviewBitmap(b) if b.id==id && b.index==index),
+        );
+        self.deliver(out);
+        let key = self
+            .replica
+            .preview(id)
+            .unwrap()
+            .rows
+            .row(index)
+            .unwrap()
+            .1
+            .bitmap
+            .unwrap();
+        self.held.get(key).unwrap().width
+    }
+
     fn fill(&mut self, app: &App, id: ObjectId, start: u32, end: u32, width: u16) {
         self.watch(id, start, end, width);
         let out = self.until(app, |c| matches!(c,Change::PreviewRows(f) if f.id == id));
         self.deliver(out);
         if width > 0 {
-            let out = self.until(app, |c| matches!(c,Change::PreviewBitmap(b) if b.id==id));
-            self.deliver(out);
+            let got = self.next_picture(app, id, end - 1);
+            if got == 320 && width > 640 {
+                self.next_picture(app, id, end - 1);
+            }
         }
         for i in start..end {
             let page = &self.replica.preview(id).unwrap().rows.row(i).unwrap().1;
@@ -290,38 +319,71 @@ fn a_new_watch_crossing_the_first_or_a_sharper_picture_gets_its_name_again() {
 fn scrolling_ten_remote_pages_sends_each_picture_once_at_one_resolution() {
     window(|app| {
         let id = pdf(app, "sky.pdf", 10);
-        let mut r = Remote::new(app);
-        r.head(app, id);
-        for i in 0u32..10 {
-            let (rtt, mbps) = [(50, 10), (50, 50), (150, 10), (150, 50)][i as usize % 4];
-            let measure = std::env::var_os("CELLIX_PREVIEW_TIMING").is_some();
-            let start = Instant::now();
-            let sent = r.bytes;
-            if measure {
+        let measure = std::env::var_os("CELLIX_PREVIEW_TIMING").is_some();
+        let profiles: &[(u64, u32)] = if measure {
+            &[(0, 0), (50, 10), (50, 50), (150, 10), (150, 50)]
+        } else {
+            &[(0, 0)]
+        };
+        for &(rtt, mbps) in profiles {
+            let mut r = Remote::new(app);
+            r.head(app, id);
+            for i in 0u32..10 {
+                // Three messages can be in flight while the first ack
+                // travels back. Count the bytes and time to each one.
+                r.defer_ack = true;
+                let start = Instant::now();
+                let sent = r.bytes;
                 r.mbps = mbps;
                 std::thread::sleep(Duration::from_millis(rtt));
                 r.transfer = start.elapsed();
-            }
-            let first = i.saturating_sub(1);
-            r.fill(app, id, first, i + 1, 1500);
-            let (_, width, bytes) = r.sent[i as usize];
-            if measure {
-                let elapsed = start.elapsed();
-                eprintln!(
-                    "page {i}: width {width}, packed {bytes} bytes, entire response {} bytes, {rtt}ms {mbps}Mbit/s {}ms, processing {}us",
-                    r.bytes - sent,
-                    elapsed.as_millis(),
-                    elapsed.saturating_sub(r.transfer).as_micros()
+                let record = |r: &Remote, stage: &str| {
+                    if measure {
+                        let elapsed = start.elapsed();
+                        eprintln!(
+                            "page {i} {stage} {rtt}ms {mbps}Mbit/s {} bytes {}us processing {}us",
+                            r.bytes - sent,
+                            elapsed.as_micros(),
+                            elapsed.saturating_sub(r.transfer).as_micros()
+                        );
+                    }
+                };
+                r.watch(id, i.saturating_sub(1), i + 1, 1500);
+                let out = r.until(
+                    app,
+                    |c| matches!(c,Change::PreviewRows(f) if f.id==id && f.first==i),
                 );
-                r.mbps = 0;
-            }
-            if i > 0 {
-                r.watch(id, i, i + 1, 1500);
-                let out = r.until(app, |c| matches!(c,Change::PreviewBitmap(b) if b.index==i));
                 r.deliver(out);
+                record(&r, "words");
+                let row = |r: &Remote| {
+                    r.replica
+                        .preview(id)
+                        .unwrap()
+                        .rows
+                        .row(i)
+                        .unwrap()
+                        .1
+                        .clone()
+                };
+                let words = row(&r).words;
+                assert!(!words.is_empty() && row(&r).bitmap.is_none());
+                let first = r.next_picture(app, id, i);
+                record(&r, "coarse");
+                assert_eq!(first, 320);
+                let width = r.next_picture(app, id, i);
+                record(&r, "sharp");
+                assert!(Arc::ptr_eq(&words, &row(&r).words));
+                assert_eq!(width, 1271);
+                r.mbps = 0;
+                r.defer_ack = false;
+                r.link.applied(r.replica.seq);
+                if i > 0 {
+                    r.watch(id, i, i + 1, 1500);
+                    assert_eq!(r.next_picture(app, id, i), width);
+                }
+                assert_eq!(r.sent.len(), 2 * (i as usize + 1));
+                assert_eq!(width, r.sent[1].1);
             }
-            assert_eq!(r.sent.len(), i as usize + 1);
-            assert_eq!(width, r.sent[0].1);
         }
     });
 }
@@ -373,10 +435,14 @@ fn two_remote_documents_and_a_compass_plot_stay_held_together() {
         let mut r = Remote::new(app);
         r.head(app, a);
         r.head(app, b);
+        r.defer_ack = true;
         r.watch(a, 0, 1, 1500);
         r.watch(b, 0, 1, 1500);
-        let out = r.until(app, |c| matches!(c,Change::PreviewBitmap(f) if f.id==b));
-        r.deliver(out);
+        assert_eq!(r.next_picture(app, b, 0), 320);
+        assert!(r.next_picture(app, b, 0) > 1200);
+        r.defer_ack = false;
+        r.link.applied(r.replica.seq);
+        assert_eq!(r.sent.iter().filter(|(_, w, _)| *w == 320).count(), 2);
         let width = |r: &Remote, id| {
             let key = r
                 .replica
@@ -405,14 +471,14 @@ fn two_remote_documents_and_a_compass_plot_stay_held_together() {
         assert!(width(&r, a) > 1200);
         assert_eq!(
             r.sent.len(),
-            5,
+            7,
             "each page resized just once when the chart came"
         );
         for _ in 0..3 {
             let (out, _) = r.link.due(app, &mut r.shared);
             r.deliver(out);
         }
-        assert_eq!(r.sent.len(), 5);
+        assert_eq!(r.sent.len(), 7);
     });
 }
 
@@ -523,7 +589,7 @@ fn two_windows_keep_independent_resolutions_for_the_same_pdf() {
         a.fill(app, id, 0, 1, 640);
         b.fill(app, id, 0, 1, 1280);
         assert_eq!(a.sent[0].1, 640);
-        assert_eq!(b.sent[0].1, 1280);
+        assert_eq!(b.sent.last().unwrap().1, 1280);
         a.watch(id, 0, 1, 640);
         let out = a.until(app, |c| matches!(c, Change::PreviewBitmap(_)));
         a.deliver(out);
@@ -653,5 +719,28 @@ fn preview_words_arrive_before_any_picture_and_stay_for_the_raster() {
         r.deliver(pixels);
         assert!(Arc::ptr_eq(&first.words, &row(&r).words));
         assert_eq!(r.held.get(row(&r).bitmap.unwrap()).unwrap().width, 300);
+    });
+}
+
+#[test]
+fn a_local_sheet_and_a_zoom_of_a_held_remote_sheet_go_straight_to_full_size() {
+    window(|app| {
+        let id = pdf(app, "first.pdf", 1);
+        for display in [cellix_wire::Link::Local, cellix_wire::Link::Remote] {
+            let mut r = Remote::on(app, display);
+            r.head(app, id);
+            r.defer_ack = true;
+            let first = if display == cellix_wire::Link::Local {
+                900
+            } else {
+                480
+            };
+            r.watch(id, 0, 1, first);
+            assert_eq!(r.next_picture(app, id, 0), u32::from(first));
+            r.link.applied(r.replica.seq);
+            r.watch(id, 0, 1, 1200);
+            assert_eq!(r.next_picture(app, id, 0), 1200);
+            assert_eq!(r.sent.len(), 2);
+        }
     });
 }

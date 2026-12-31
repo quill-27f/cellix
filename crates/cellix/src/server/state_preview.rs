@@ -26,6 +26,7 @@ struct Sent {
 
 #[derive(Default)]
 pub(super) struct Link {
+    remote: bool,
     /// Most recently watched first, so closing the front document
     /// leaves the next most recent one in the parsed cache.
     recent: Vec<ObjectId>,
@@ -57,6 +58,13 @@ fn offered(shell: &Shell, id: ObjectId) -> Option<Kind> {
 }
 
 impl Link {
+    pub fn new(display: cellix_wire::Link) -> Self {
+        Self {
+            remote: display == cellix_wire::Link::Remote,
+            ..Self::default()
+        }
+    }
+
     pub fn watch(&mut self, shell: &Shell, watch: &Watch) -> bool {
         if offered(shell, watch.id).is_none() {
             return false;
@@ -89,15 +97,8 @@ impl Link {
         true
     }
 
-    pub fn poll(&mut self) -> bool {
-        if self.waiting.is_some() {
-            return true;
-        }
-        let Some(reply) = self.worker.as_ref().and_then(Worker::poll) else {
-            return false;
-        };
-        self.waiting = Some(reply);
-        true
+    pub fn poll(&self) -> bool {
+        self.waiting.is_some() || self.worker.as_ref().is_some_and(Worker::ready)
     }
 
     pub fn watching_pixels(&self) -> bool {
@@ -161,6 +162,7 @@ impl Link {
         targets.sort_by_key(|t| self.recent.iter().position(|id| *id == t.watch.id));
         let viewport_height = u32::from(app.size().1) * cell.map_or(0, |p| p.1);
         let request = Request {
+            remote: self.remote,
             targets,
             bytes,
             viewport_height,
@@ -221,13 +223,17 @@ impl Link {
         app: &App,
         shell: &Shell,
         bytes: usize,
+        idle: bool,
         budget: &mut usize,
         changes: &mut Vec<Change>,
     ) {
         self.request(app, shell, bytes);
         self.owed = false;
-        self.poll();
-        let Some((request, batch)) = self.waiting.take() else {
+        let Some((request, batch)) = self
+            .waiting
+            .take()
+            .or_else(|| self.worker.as_ref()?.poll(idle))
+        else {
             return;
         };
         if !self
@@ -273,6 +279,20 @@ impl Link {
         *budget -= cost;
         if batch.pass == Pass::Sharp {
             self.visible.clear();
+        } else if batch.pass == Pass::Coarse {
+            // Keep every visible picture, including any sharper old size.
+            // If there isn't spare room, wait for the full replacement.
+            let held: usize = self.visible().map(|b| b.pixels.len()).sum();
+            let extra: usize = batch
+                .pages
+                .values()
+                .flatten()
+                .filter_map(|(_, _, b)| b.as_ref())
+                .map(|b| b.pixels.len())
+                .sum();
+            if held + extra > bytes {
+                return;
+            }
         }
         // Each row can start with an omission (256 bytes) and later
         // acquire a raster error (up to 1024 bytes), even when full.
@@ -283,6 +303,15 @@ impl Link {
         for (id, pages) in batch.pages {
             let watch = self.watched.get_mut(&id).expect("current watch");
             for (index, mut page, pixels) in pages {
+                if batch.pass == Pass::Coarse
+                    && (pixels.is_none()
+                        || self
+                            .visible
+                            .iter()
+                            .any(|(doc, i, _)| (*doc, *i) == (id, index)))
+                {
+                    continue;
+                }
                 if let Some(bitmap) = pixels {
                     self.visible.push((id, index, bitmap));
                 }
@@ -292,7 +321,7 @@ impl Link {
                 if let Some(sent) = self.rows.get_mut(&(id, index)) {
                     // A watch may cross a bitmap-only update in flight.
                     // Name the picture again even if its pixels are held.
-                    if batch.pass == Pass::Sharp {
+                    if batch.pass != Pass::Words {
                         if !page.detail.is_empty() {
                             // A failed raster updates the note only. Leave
                             // the already delivered word boxes in place.

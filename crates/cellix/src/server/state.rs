@@ -743,7 +743,8 @@ impl Link {
         );
         new.settings = SettingsLink::new(minor >= SETTINGS_MINOR);
         new.compass.sidebar = minor >= cellix_wire::compass::SIDEBAR_SINCE;
-        new.preview = (minor >= cellix_wire::preview::SINCE).then(Box::default);
+        new.preview = (minor >= cellix_wire::preview::SINCE)
+            .then(|| Box::new(super::state_preview::Link::new(display)));
         new.comments = CommentsLink::new(minor, display);
         new.facts = minor >= cellix_wire::state::FACTS_MINOR;
         new.wrap = minor >= cellix_wire::state::WRAP_SINCE;
@@ -1595,7 +1596,14 @@ impl Link {
         }
         let room = self.compass.preview_room();
         if let (Some(preview), Some(shell)) = (&mut self.preview, &self.shell) {
-            preview.changes(app, shell, room, &mut budget, &mut changes);
+            preview.changes(
+                app,
+                shell,
+                room,
+                self.seq == self.acked,
+                &mut budget,
+                &mut changes,
+            );
             self.compass.reserve(
                 preview.visible().map(|b| b.pixels.len()).sum(),
                 preview.watching_pixels(),

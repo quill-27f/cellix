@@ -29946,5 +29946,19 @@
     "title": "A window can read the words before the first picture arrives (#486)",
     "test": "preview_words_arrive_before_any_picture_and_stay_for_the_raster",
     "passes": true
+  },
+  {
+    "id": "preview-coarse",
+    "milestone": 17,
+    "title": "A new remote PDF sheet can arrive at 320 pixels before the full picture (#486)",
+    "test": "a_local_sheet_and_a_zoom_of_a_held_remote_sheet_go_straight_to_full_size",
+    "passes": true
+  },
+  {
+    "id": "preview-skip-coarse",
+    "milestone": 17,
+    "title": "An idle link sends just the sharp page when both are ready (#486)",
+    "test": "an_idle_preview_link_skips_a_coarse_sheet_if_the_sharp_one_is_ready",
+    "passes": true
   }
 ]
