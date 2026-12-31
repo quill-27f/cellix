@@ -2,6 +2,7 @@
 
     prune_deps.py <profile>/deps <minutes>
     prune_deps.py <profile>/examples <minutes> --newest
+    prune_deps.py <profile>/build <minutes> --units
 
 Cargo on the Mac keeps every build of a unit in deps/, each file named for the unit's hash:
 a test binary cellix-<hash> beside its .d, .dSYM and .rcgu.o files, a library's
@@ -23,6 +24,11 @@ Prints how many entries it removed.
 With --newest, as the guard prunes examples/ at every job (#140), a set nothing has used for
 <minutes> goes when a set of the same name was used since it, however long ago: every tour built
 the console example again, and one worktree kept 865 builds of it, 3.8 GB, on 2026-12-23.
+
+With --units, the same rule for build/, where cargo now keeps each unit in a folder of its own,
+build/<crate>/<hash>, with its binaries and objects in it. The guard looked only at build/<crate>,
+which every build touches, so nothing there ever went: the main checkout held 303 builds of
+cellix, and 98 GB, on 2026-12-31. Prints how many units it removed.
 """
 import os
 import re
@@ -63,6 +69,49 @@ def sets(deps):
             for h, (names, newest, paths) in found.items() if len(names) == 1}
 
 
+def used_since(folder, since):
+    """Whether any file under folder was read or written since."""
+    for at, _, files in os.walk(folder):
+        for name in files:
+            try:
+                info = os.lstat(os.path.join(at, name))
+            except OSError:
+                continue
+            if max(info.st_mtime, info.st_atime) >= since:
+                return True
+    return False
+
+
+def folders(path):
+    """The folders directly in path, never a link, nor through one."""
+    try:
+        if not stat.S_ISDIR(os.lstat(path).st_mode):
+            return []
+        with os.scandir(path) as entries:
+            return [(e.name, e.path) for e in entries if e.is_dir(follow_symlinks=False)]
+    except OSError:
+        return []
+
+
+def prune_units(build, minutes):
+    since = time.time() - minutes * 60
+    removed = 0
+    for _, crate in folders(build):
+        units = [path for name, path in folders(crate) if re.fullmatch("[0-9a-f]{16}", name)]
+        # A unit made since is used, whatever is in it yet.
+        used = {u: os.lstat(u).st_mtime >= since or used_since(u, since) for u in units}
+        if not any(used.values()):
+            continue
+        for unit in units:
+            if not used[unit]:
+                try:
+                    shutil.rmtree(unit)
+                    removed += 1
+                except OSError:
+                    pass
+    return removed
+
+
 def prune(deps, minutes, newest_only=False):
     try:
         info = os.lstat(deps)
@@ -95,4 +144,7 @@ def prune(deps, minutes, newest_only=False):
 
 
 if __name__ == "__main__":
-    print(prune(sys.argv[1], int(sys.argv[2]), "--newest" in sys.argv[3:]))
+    if "--units" in sys.argv[3:]:
+        print(prune_units(sys.argv[1], int(sys.argv[2])))
+    else:
+        print(prune(sys.argv[1], int(sys.argv[2]), "--newest" in sys.argv[3:]))
