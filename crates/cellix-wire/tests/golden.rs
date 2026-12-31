@@ -235,6 +235,18 @@ fn golden_bytes() -> Vec<u8> {
     let (mut frame, heads) = sender.frame(&grid, None, &mut sent).unwrap();
     // The dialog placement it draws, which a window times (1.27).
     frame.dialog = Some(123);
+    // The optional single channel on a remote picture (1.107).
+    let grey = cellix_wire::BitmapHead {
+        id: 8107,
+        width: 2,
+        height: 1,
+        kind: Pixels::Rgba,
+        encoding: cellix_wire::BitmapEncoding::Grey,
+        deflated: false,
+        bytes: Arc::default(),
+    };
+    cellix_wire::write(&mut out, &ServerMsg::Bitmap(grey), false).unwrap();
+    cellix_wire::write_bytes(&mut out, &[17, 201]).unwrap();
     for head in heads {
         let bytes = head.bytes.clone();
         cellix_wire::write(&mut out, &ServerMsg::Bitmap(head), false).unwrap();

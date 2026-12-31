@@ -11728,3 +11728,7 @@ The preview worker offers the words before drawing. A picture failure adds a not
 ## 2026-12-31 · A small first sheet for a remote PDF (#486)
 
 Send a 320 px first picture for new remote sheets wider than 640 px, when there is room alongside all held pages. Skip it on zoom and on an idle link when the sharp picture is ready. Both use the same head, row and word boxes. The ten-page and chart tests count each pass separately, now requiring exactly one of each for every new large sheet with acknowledgements in flight. Two windows still check their final widths. Focused preview checks passed (31 host, 7 component, 2 wire). Optimized timings follow the wire-only grey change.
+
+## 2026-12-31 · Opaque grey pictures on wire 1.107 (#486)
+
+The remote writer checks RGBA pictures one at a time, stopping at the first colour or non-opaque pixel. The receiver checks the expanded size and exact single-channel length before restoring RGBA under the original id. Older peers keep the original encoding. Updated the wire and Desktop bitmap literals for the optional field and regenerated only wire-1.107.bin. The ten-page scroll also checks that every text sheet used grey for both sizes. All 74 wire unit, codec, writer and golden tests, 17 server preview checks and five-crate Clippy passed. Next are optimized arrival timings on this commit, then the PDF window.

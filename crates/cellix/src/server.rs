@@ -3294,7 +3294,8 @@ impl Core {
         if !forget.is_empty() {
             sent &= client.send(&ServerMsg::ForgetBitmaps(forget));
         }
-        for head in heads {
+        for mut head in heads {
+            head.for_minor(client.minor);
             sent &= client.send(&ServerMsg::Bitmap(head));
         }
         crate::input_trace::note(|| {

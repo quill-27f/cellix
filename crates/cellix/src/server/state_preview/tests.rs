@@ -101,6 +101,8 @@ struct Remote {
     bytes: usize,
     mbps: u32,
     defer_ack: bool,
+    words_ack: Option<(Instant, u64)>,
+    greys: usize,
     transfer: Duration,
 }
 
@@ -128,6 +130,8 @@ impl Remote {
             bytes: 0,
             mbps: 0,
             defer_ack: false,
+            words_ack: None,
+            greys: 0,
             transfer: Duration::ZERO,
         }
     }
@@ -173,6 +177,15 @@ impl Remote {
                 ServerMsg::ForgetBitmaps(ids) => self.held.forget(&ids),
                 ServerMsg::Bitmap(head) => {
                     assert!(self.held.get(head.id).is_none());
+                    if self.defer_ack && std::env::var_os("CELLIX_PREVIEW_TIMING").is_some() {
+                        eprintln!(
+                            "bitmap {} {:?} {} bytes",
+                            head.width,
+                            head.encoding,
+                            wire.len()
+                        );
+                    }
+                    self.greys += usize::from(head.encoding == cellix_wire::BitmapEncoding::Grey);
                     self.sent.push((head.id, head.width, wire.len()));
                     self.held.take(head).unwrap();
                     assert!(self.held.bytes() <= REMOTE_BUDGET / 4);
@@ -195,6 +208,12 @@ impl Remote {
     fn until(&mut self, app: &App, ready: impl Fn(&Change) -> bool) -> Vec<ServerMsg> {
         let start = Instant::now();
         loop {
+            if let Some((at, seq)) = self.words_ack
+                && Instant::now() >= at
+            {
+                self.link.applied(seq);
+                self.words_ack = None;
+            }
             self.link.poll_pictures();
             let (out, _) = self.link.due(app, &mut self.shared);
             if out
@@ -321,7 +340,7 @@ fn scrolling_ten_remote_pages_sends_each_picture_once_at_one_resolution() {
         let id = pdf(app, "sky.pdf", 10);
         let measure = std::env::var_os("CELLIX_PREVIEW_TIMING").is_some();
         let profiles: &[(u64, u32)] = if measure {
-            &[(0, 0), (50, 10), (50, 50), (150, 10), (150, 50)]
+            &[(0, 0), (10, 5), (50, 10), (50, 50), (150, 10), (150, 50)]
         } else {
             &[(0, 0)]
         };
@@ -355,6 +374,13 @@ fn scrolling_ten_remote_pages_sends_each_picture_once_at_one_resolution() {
                 );
                 r.deliver(out);
                 record(&r, "words");
+                // The initial sleep includes both halves of the RTT.
+                // On that clock the acknowledgement can reach the
+                // sender one RTT after it finished sending these bytes.
+                if rtt > 0 {
+                    r.words_ack =
+                        Some((Instant::now() + Duration::from_millis(rtt), r.replica.seq));
+                }
                 let row = |r: &Remote| {
                     r.replica
                         .preview(id)
@@ -368,6 +394,12 @@ fn scrolling_ten_remote_pages_sends_each_picture_once_at_one_resolution() {
                 let words = row(&r).words;
                 assert!(!words.is_empty() && row(&r).bitmap.is_none());
                 let first = r.next_picture(app, id, i);
+                if measure {
+                    eprintln!(
+                        "ack {i} {rtt}ms {mbps}Mbit/s first {first} words_ack_before_picture {}",
+                        r.words_ack.is_none()
+                    );
+                }
                 record(&r, "coarse");
                 assert_eq!(first, 320);
                 let width = r.next_picture(app, id, i);
@@ -375,6 +407,7 @@ fn scrolling_ten_remote_pages_sends_each_picture_once_at_one_resolution() {
                 assert!(Arc::ptr_eq(&words, &row(&r).words));
                 assert_eq!(width, 1271);
                 r.mbps = 0;
+                r.words_ack = None;
                 r.defer_ack = false;
                 r.link.applied(r.replica.seq);
                 if i > 0 {
@@ -382,6 +415,7 @@ fn scrolling_ten_remote_pages_sends_each_picture_once_at_one_resolution() {
                     assert_eq!(r.next_picture(app, id, i), width);
                 }
                 assert_eq!(r.sent.len(), 2 * (i as usize + 1));
+                assert_eq!(r.greys, r.sent.len());
                 assert_eq!(width, r.sent[1].1);
             }
         }

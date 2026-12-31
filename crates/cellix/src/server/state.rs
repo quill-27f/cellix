@@ -144,6 +144,7 @@ pub(super) struct Link {
     /// This connection, for the origins of its edits.
     pub key: u64,
     seq: u64,
+    bitmap_minor: u16,
     acked: u64,
     /// The last `Act` taken in, and the last told.
     through: u64,
@@ -688,6 +689,7 @@ impl Link {
     /// route attaches its window, as one of this version (#134).
     pub fn for_minor(epoch: u64, key: u64, minor: u16, display: cellix_wire::Link) -> Self {
         let mut new = Self::new(epoch, key);
+        new.bitmap_minor = minor;
         new.tree = TreeLink::new(minor >= TREE_MINOR);
         new.refusals_named = minor >= PROGRAM_MINOR;
         new.colours = minor >= COLOUR_MINOR;
@@ -763,6 +765,7 @@ impl Link {
             epoch,
             key,
             seq: 0,
+            bitmap_minor: 0,
             acked: 0,
             through: 0,
             told_through: 0,
@@ -1329,6 +1332,11 @@ impl Link {
         let visible = self.preview.iter().flat_map(|p| p.visible());
         pictures.extend(self.compass.take_bitmaps(visible));
         pictures.extend(self.comments.pictures.take_bitmaps());
+        for message in &mut pictures {
+            if let ServerMsg::Bitmap(head) = message {
+                head.for_minor(self.bitmap_minor);
+            }
+        }
         out.splice(0..0, pictures);
         out.extend(self.replies.drain(..).map(ServerMsg::Reply));
         out.extend(self.opened_workspace.take().map(ServerMsg::Workspace));

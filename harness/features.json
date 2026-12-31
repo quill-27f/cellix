@@ -29960,5 +29960,19 @@
     "title": "An idle link sends just the sharp page when both are ready (#486)",
     "test": "an_idle_preview_link_skips_a_coarse_sheet_if_the_sharp_one_is_ready",
     "passes": true
+  },
+  {
+    "id": "preview-wire-grey",
+    "milestone": 17,
+    "title": "An opaque grey picture can travel as one channel while the ledger still counts RGBA (#486)",
+    "test": "only_a_new_peer_gets_one_channel_for_an_opaque_grey_picture",
+    "passes": true
+  },
+  {
+    "id": "preview-wire-grey-length",
+    "milestone": 17,
+    "title": "A short or long grey sheet is refused before expansion (#486)",
+    "test": "grey_pixels_must_match_the_advertised_sheet_before_expansion",
+    "passes": true
   }
 ]

@@ -41,7 +41,7 @@ pub use rmpv;
 mod summary;
 
 pub use conn::{Pipe, Receipt, Stream, StreamOptions, Went, armor};
-pub use frames::{BitmapHead, CellRun, Frame, GridMeta, PaintEdit, ScrollHint};
+pub use frames::{BitmapEncoding, BitmapHead, CellRun, Frame, GridMeta, PaintEdit, ScrollHint};
 pub use history::{Decoder, Encoder};
 pub use msg::{
     BarPlace, ByeReason, Caps, Chrome, ClientKind, ClientMsg, Display, DisplayChange, Dropped,
@@ -420,15 +420,7 @@ impl Message for ServerMsg {
         let Self::Bitmap(head) = self else {
             return None;
         };
-        if head.deflated {
-            return None;
-        }
-        let bytes = std::sync::Arc::new(deflate(&head.bytes).ok()?);
-        Some(Self::Bitmap(BitmapHead {
-            deflated: true,
-            bytes,
-            ..head.clone()
-        }))
+        head.packed().map(Self::Bitmap)
     }
 
     fn once(&self) -> bool {
