@@ -6174,7 +6174,7 @@ mod tests {
         spaces.open(first);
         spaces.app_mut().home = Some(dir.path().to_path_buf());
         spaces.app_mut().run(Command::OpenWorkspace);
-        let goes_in = crate::palette::GOES_IN;
+        let goes_in = cellix_components::palette::GOES_IN;
         // Nothing typed: the hint says it, and the field's end doesn't say it again.
         let text = screen(&spaces).text();
         assert!(text.contains("Tab goes into it"), "{text}");

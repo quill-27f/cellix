@@ -125,6 +125,7 @@ mod setup_ui;
 mod side;
 pub(crate) mod source_state;
 pub(crate) mod start;
+pub(crate) mod start_page;
 mod state;
 mod state_ask;
 pub(crate) use state::{Behalf, Over};
@@ -193,35 +194,6 @@ const CHANGE_CHIP_LEAN: f32 = 0.08;
 
 /// Rows kept over a suggestion Next goes up to: its chips' row and one of what's before it.
 const CHANGE_CONTEXT: usize = 2;
-/// The list an empty window shows, its width, the rows above it, and the height it needs.
-const WELCOME_WIDTH: u16 = 44;
-/// What a row of the welcome page's walkthrough does when pressed.
-#[derive(Clone)]
-enum WelcomeDo {
-    Run(Command),
-    /// Starts the agent program found on this machine.
-    Agent(String),
-}
-const WELCOME_LEAD_ROWS: u16 = 4;
-const WELCOME_MIN_HEIGHT: u16 = 20;
-/// How far a walkthrough step's words stand in from its number, in cells.
-const WALK_STEP_INDENT: u16 = 2;
-
-/// A row of the welcome page's walkthrough.
-struct WalkRow {
-    y: u16,
-    /// Its left and right.
-    span: (u16, u16),
-    /// What stands before a step's words: its number, or ✓ once it's done. The rows under a
-    /// step, and the guide at the foot, have none.
-    mark: Option<String>,
-    words: String,
-    keys: Option<&'static str>,
-    done: bool,
-    what: WelcomeDo,
-    /// The agent a row under a step starts, whose mark stands before its words.
-    like: Option<String>,
-}
 /// Activity bar buttons, with what each one runs.
 const ACTIVITY: [(Icon, Command); 7] = [
     (Icon::Files, Command::ToggleSidebar),
@@ -2243,26 +2215,6 @@ const CODE_PILL: (f32, f32) = (8.0, 4.0);
 const HELD_SPACE: char = '\u{1f}';
 
 pub(crate) use cellix_components::measures::wrap_words;
-
-fn wrap_tip(text: &str, room: f32, width: impl Fn(&str) -> f32) -> String {
-    if width(text) <= room {
-        return text.to_string();
-    }
-    let breaks = |gap: &str| {
-        let found = text.match_indices(gap).map(|(at, _)| (at, at + gap.len()));
-        found.filter(|(at, _)| width(&text[..*at]) <= room).last()
-    };
-    let cut = |text: &str| crate::agent_task::fit(text, room, &width).into_owned();
-    let dotted = breaks(" · ").map(|found| (found, true));
-    match dotted.or_else(|| breaks(" ").map(|found| (found, false))) {
-        Some(((at, next), true)) => {
-            let rest = crate::install::capitalized(&text[next..]);
-            format!("{}\n{}", &text[..at], cut(&rest))
-        }
-        Some(((at, next), false)) => format!("{}\n{}", &text[..at], cut(&text[next..])),
-        None => cut(text),
-    }
-}
 
 /// A list's place in the pane's screen with a row of air under the tabs.
 fn under_strip(screen: Rect) -> Rect {
@@ -13836,12 +13788,9 @@ impl App {
             Some(item @ (Item::Folder(..) | Item::NewFolder(..))) => {
                 match crate::folders::Chosen::open(item) {
                     Ok(chosen) => {
-                        self.workspace_request = Some(if chosen.survey {
-                            WorkspaceRequest::SetupHarness(chosen.path)
-                        } else {
-                            WorkspaceRequest::Open(chosen.path)
-                        });
-                        if let Some(note) = chosen.note {
+                        let (request, note) = chosen.request();
+                        self.workspace_request = Some(request);
+                        if let Some(note) = note {
                             self.say(note);
                         }
                     }
@@ -14847,10 +14796,8 @@ impl App {
                 }
             }
             Command::ShowGuide => {
-                let folder = self.built_folder.with_file_name("guide");
-                let opened = crate::guide::write(&folder).and_then(|path| self.open(&path));
-                if let Err(e) = opened {
-                    self.say(format!("Could not open the guide: {e}"));
+                if let Err(why) = self.open_guide() {
+                    self.say(why);
                 }
             }
             Command::ImportVsCode => self.import_vscode(),
@@ -18752,6 +18699,10 @@ impl App {
     /// Opens the folder finder: suggestions first, and the folders inside a path as it's
     /// typed, with Tab to go into one and Enter to open it as a workspace.
     fn find_folder(&mut self) {
+        self.view.overlay = Overlay::Palette(self.folder_palette());
+    }
+
+    pub(crate) fn folder_palette(&self) -> Palette {
         let root = self.workspace.root().to_path_buf();
         // Tests leave out what's really running on the machine they run on.
         let running = if cfg!(test) {
@@ -18773,7 +18724,7 @@ impl App {
                 .collect()
         };
         let picker = crate::folders::Picker::new(root, self.home.clone(), running);
-        self.view.overlay = Overlay::Palette(picker.palette());
+        picker.palette()
     }
 
     fn program_zoom(&self) -> u16 {
@@ -30738,11 +30689,8 @@ impl App {
         let Some(area) = self.sidebar_area() else {
             return;
         };
-        if let Some(action) = self.explorer.empty_action_at(area, y) {
-            self.run_here(match action {
-                0 => Command::NewDocument,
-                _ => Command::ShowAgents,
-            });
+        if let Some(command) = self.explorer.empty_action_at(area, y) {
+            self.run_here(command);
             return;
         }
         let Some(index) = self.explorer.entry_at(area, y) else {
@@ -31894,8 +31842,11 @@ impl App {
                 .fold(start.max(0.5), |left, line| left.max(line + near));
             let end = f32::from(area.right()) - near;
             let room = end - left - wide("");
-            let wrap =
-                |text: &str| wrap_tip(text, room, |text| self.view.measure.width(text, font));
+            let wrap = |text: &str| {
+                cellix_components::tip::two_lines(text, room, |text| {
+                    self.view.measure.width(text, font)
+                })
+            };
             let mut said: Vec<String> = whole.iter().chain(by.iter()).map(|t| wrap(t)).collect();
             if let Some(context) = context {
                 if self.view.measure.in_cells() {
@@ -35244,387 +35195,15 @@ impl App {
         }
     }
 
-    /// What to do next with nothing open, which depends on what's already going.
-    fn welcome_lead(&self) -> String {
-        let running = self.dock.sessions.iter().find(|s| s.agent());
-        // Compact, the files are behind the button at the top left, not beside.
-        let files = if self.compact() {
-            "Pick a file from ☰ at the top left"
-        } else {
-            "Click a file on the left"
-        };
-        match running {
-            Some(agent) => format!("{} is running. {files} to work on it together.", agent.name),
-            None if self.dock.session().is_some() => {
-                format!("{files} to open it beside the terminal.")
-            }
-            None => "Open a file, or start an agent to work beside it.".to_string(),
-        }
-    }
-
-    /// The actions of an empty window, as a row of the screen and what each does.
-    fn welcome_rows(&self) -> Vec<(u16, &'static str, Option<&'static str>, Command)> {
-        let main = self.main_area();
-        if main.h < WELCOME_MIN_HEIGHT {
-            return Vec::new();
-        }
-        // Under the START heading.
-        let top = self.welcome_top() + WELCOME_LEAD_ROWS + 1;
-        self.welcome_actions()
-            .into_iter()
-            .enumerate()
-            .map(|(i, (name, keys, command))| (top + i as u16, name, keys, command))
-            .collect()
-    }
-
-    /// The welcome page's title row. The page stands a little over the middle of the
-    /// window, from its own height: a third more room under it than over it. At a quarter
-    /// down whatever its height, the shorter page left twice the room under it.
-    fn welcome_top(&self) -> u16 {
-        let main = self.main_area();
-        let start = self.welcome_actions().len() as u16;
-        let walk = self.welcome_steps().len() as u16;
-        let column = if self.welcome_side_width(main.w) > 0 {
-            let recent = self.welcome_recent_count();
-            let over = if recent > 0 { recent + 2 } else { 0 };
-            start.max(over + walk)
-        } else {
-            start + 2 + walk
-        };
-        let tall = WELCOME_LEAD_ROWS + 1 + column;
-        // Never higher than a quarter down, where it stood: a tall page in a short window
-        // keeps its place under what opens over it.
-        main.y + (main.h.saturating_sub(tall) * 3 / 7).max(main.h / 4)
-    }
-
-    /// Start's actions, in order: the words, keys and command of each.
-    fn welcome_actions(&self) -> Vec<(&'static str, Option<&'static str>, Command)> {
-        let has_agent = self.dock.sessions.iter().any(Session::agent);
-        let mut rows = vec![
-            ("Open a File", Some("Ctrl+P"), Command::QuickOpen),
-            ("Open Folder…", None, Command::OpenWorkspace),
-            ("New Document", Some("Ctrl+N"), Command::NewDocument),
-        ];
-        if !has_agent {
-            rows.push(("Start an Agent", None, Command::ShowAgents));
-        }
-        rows.push(("Open a Terminal", Some("Ctrl+J"), Command::ToggleTerminal));
-        // Coming from VS Code: its settings and keys come across in a press, offered until
-        // they have.
-        if self.vscode_found && self.settings.vscode_imported != Some(true) {
-            rows.push(("Import VS Code Settings", None, Command::ImportVsCode));
-        }
-        rows.extend([
-            (
-                crate::palette::bare(crate::palette::RUN_PROJECT_COMMAND),
-                None,
-                Command::RunTask,
-            ),
-            ("Review Changes", Some("Ctrl+G"), Command::OpenDiff),
-            (
-                "Search the Project",
-                Some("Ctrl+Shift+F"),
-                Command::FindInProject,
-            ),
-            (
-                "All Commands",
-                Some("Ctrl+Shift+P"),
-                Command::CommandPalette,
-            ),
-        ]);
-        rows.retain(|(_, _, command)| !self.desktop_command(*command));
-        rows
-    }
-
-    /// Where the welcome page's walkthrough stands: its left, its right, and its heading's
-    /// row. Beside Start where there's room, as VS Code's Walkthroughs are, under Recent when
-    /// there's Recent and level with Start's heading when there isn't; under Start otherwise.
-    fn welcome_walk_place(&self) -> Option<(u16, u16, u16)> {
-        let rows = self.welcome_rows();
-        let (first, last) = (rows.first()?.0, rows.last()?.0);
-        let start = self.welcome_box();
-        match self.welcome_side(start) {
-            Some((x, right)) => {
-                let recent = self.welcome_recent_rows(start, first);
-                let heading = recent.last().map_or(first - 1, |(row, _)| row.y + 2);
-                Some((x, right, heading))
-            }
-            None => Some((start.x, start.right(), last + 2)),
-        }
-    }
-
-    /// The welcome page's walkthrough, placed: each row where it stands. Rows that don't fit
-    /// the window's height are left out.
-    fn welcome_walk(&self) -> Vec<WalkRow> {
-        let main = self.main_area();
-        let Some((x, right, heading)) = self.welcome_walk_place() else {
-            return Vec::new();
-        };
-        let floor = main.bottom().saturating_sub(1);
-        self.welcome_steps()
-            .into_iter()
-            .enumerate()
-            .map(|(i, row)| WalkRow {
-                y: heading + 1 + i as u16,
-                span: (x, right),
-                ..row
-            })
-            .filter(|row| row.y < floor)
-            .collect()
-    }
-
-    /// The welcome page's walkthrough: what makes Cellix different, as steps that are
-    /// buttons, each done one greyed with a ✓. A step Start already has a row for isn't
-    /// repeated: working with an agent is a step for its rows that start each agent found on
-    /// this machine, or once one runs, as done. The guide closes it.
-    fn welcome_steps(&self) -> Vec<WalkRow> {
-        let has_agent = self.dock.sessions.iter().any(Session::agent);
-        let found: Vec<(String, String, String)> = self
-            .agents
-            .installed_agents()
-            .iter()
-            .filter(|o| o.program != crate::agents::SHELL.1)
-            .take(3)
-            .map(|o| (o.name.clone(), o.program.clone(), o.like.clone()))
-            .collect();
-        // A step: its words, keys, whether it's done, what it does, and the agents under it.
-        type Step = (
-            &'static str,
-            Option<&'static str>,
-            bool,
-            Command,
-            Vec<(String, String, String)>,
-        );
-        let mut steps: Vec<Step> = Vec::new();
-        if has_agent || !found.is_empty() {
-            let under = if has_agent { Vec::new() } else { found };
-            steps.push((
-                "Work with an agent on your files",
-                None,
-                has_agent,
-                Command::ShowAgents,
-                under,
-            ));
-        }
-        let root = self.workspace.root();
-        steps.extend([
-            (
-                "Comment on what you select",
-                Some("Alt+C"),
-                // On a file, or waiting to go with the next review.
-                !self.threads.is_empty() || self.comments.lock().is_ok_and(|c| !c.is_empty()),
-                Command::ShowComments,
-                Vec::new(),
-            ),
-            (
-                "Set up a harness for the agents",
-                None,
-                self.agents.harness.is_some(),
-                Command::SetupProjectHarness,
-                Vec::new(),
-            ),
-            (
-                "Track this project in Compass",
-                None,
-                self.compass.tracked(root).is_some(),
-                Command::ShowCompass,
-                Vec::new(),
-            ),
-        ]);
-        steps.retain(|step| !self.desktop_command(step.3));
-        let row = |mark: Option<String>, words: String, keys, done, what| WalkRow {
-            y: 0,
-            span: (0, 0),
-            mark,
-            words,
-            keys,
-            done,
-            what,
-            like: None,
-        };
-        let mut all = Vec::new();
-        for (number, (words, keys, done, command, under)) in steps.into_iter().enumerate() {
-            let mark = if done {
-                "✓".to_string()
-            } else {
-                (number + 1).to_string()
-            };
-            let what = WelcomeDo::Run(command);
-            all.push(row(Some(mark), words.to_string(), keys, done, what));
-            for (name, program, like) in under {
-                let what = WelcomeDo::Agent(program);
-                all.push(WalkRow {
-                    like: Some(like),
-                    ..row(None, format!("Start {name}"), None, false, what)
-                });
-            }
-        }
-        let guide = "Read the Getting Started guide".to_string();
-        all.push(row(
-            None,
-            guide,
-            None,
-            false,
-            WelcomeDo::Run(Command::ShowGuide),
-        ));
-        all
-    }
-
-    /// Where the actions of an empty window stand.
-    fn welcome_box(&self) -> Rect {
-        let main = self.main_area();
-        // The column beside it stands to its right when there's room, as wide, and the two
-        // are centred together.
-        let beside = self.welcome_side_width(main.w);
-        let width = if beside > 0 {
-            workflow::WELCOME_COLUMN
-        } else {
-            WELCOME_WIDTH.min(main.w.saturating_sub(4))
-        };
-        Rect::new(
-            main.x + main.w.saturating_sub(width + beside) / 2,
-            main.y,
-            width,
-            main.h,
-        )
-    }
-
-    /// Runs the action of an empty window under a click.
-    fn click_welcome(&mut self, x: u16, y: u16) -> bool {
-        if !self.editors.is_empty() {
-            return false;
-        }
-        if self.click_welcome_recent(x, y) {
-            return true;
-        }
-        let walked = self
-            .welcome_walk()
-            .into_iter()
-            .find(|row| row.y == y && (row.span.0..row.span.1).contains(&x));
-        if let Some(row) = walked {
-            match row.what {
-                WelcomeDo::Run(command) => self.run_here(command),
-                WelcomeDo::Agent(program) => self.open_agent(&program),
-            }
-            return true;
-        }
-        if !self.welcome_box().contains(x, y) {
-            return false;
-        }
-        let rows = self.welcome_rows();
-        let Some((.., command)) = rows.iter().find(|row| row.0 == y) else {
-            return false;
-        };
-        self.run_here(*command);
-        true
-    }
-
+    /// The page of a window with nothing open (`start_page`).
     fn draw_welcome(&self, grid: &mut Grid) {
-        let main = self.main_area();
-        if main.h < WELCOME_MIN_HEIGHT {
-            return;
-        }
-        let theme = &self.view.theme;
-        let area = self.welcome_box();
-        let y = self.welcome_top();
-        let x = area.x;
-        let title = Style {
-            bold: true,
-            ..theme.text
+        let look = cellix_components::look::Look {
+            theme: &self.view.theme,
+            measure: &*self.view.measure,
         };
-        grid.label_at(x as f32, x, y, "Cellix", title, area.right(), 180);
-        let quiet = Style {
-            fg: theme.gutter.fg,
-            ..theme.text
-        };
-        let mut lead = self.welcome_lead();
-        if self.view.measure.in_cells() {
-            let room = main.right().saturating_sub(x + 1);
-            lead = wrap_tip(&lead, f32::from(room), |text| {
-                self.view.measure.width(text, Font::default())
-            });
-        }
-        for (row, line) in (y + 2..y + WELCOME_LEAD_ROWS).zip(lead.lines()) {
-            grid.label_at(x as f32, x, row, line, quiet, main.right(), 95);
-        }
-        let heading = Style {
-            fg: theme.gutter.fg,
-            bold: true,
-            ..theme.text
-        };
-        let first = self.welcome_rows().first().map_or(y + 5, |row| row.0);
-        grid.label_at(x as f32, x, first - 1, "START", heading, area.right(), 80);
-        self.draw_welcome_recent(grid, area, first);
-        let link = Style {
-            fg: theme.accent,
-            ..theme.text
-        };
-        let wash = |grid: &mut Grid, (left, right): (u16, u16), line: u16| {
-            let row = Rect::new(left, line, right - left, 1);
-            if self.view.hover.is_some_and(|h| row.contains(h.0, h.1)) {
-                let wash = Bounds::cells(
-                    left as f32 - 0.6,
-                    line as f32 + 0.04,
-                    f32::from(right - left) + 1.2,
-                    0.92,
-                );
-                grid.panel(wash, 16, Some(theme.row_hover), None);
-            }
-        };
-        for (line, name, keys, command) in self.welcome_rows() {
-            wash(grid, (area.x, area.right()), line);
-            grid.label_at(x as f32, x, line, name, link, area.right(), 95);
-            if let Some(keys) =
-                keys.and_then(|k| self.workflow.keys.hint(command, k, self.view.mac_keys))
-                && name.len() + keys.len() + 2 <= usize::from(area.w)
-            {
-                grid.label_right(area.right(), line, &keys, quiet, 90);
-            }
-        }
-        let walk = self.welcome_walk();
-        if let Some(top) = walk.first() {
-            let (left, right) = top.span;
-            let words = "GET STARTED";
-            grid.label_at(left as f32, left, top.y - 1, words, heading, right, 80);
-        }
-        for row in &walk {
-            let (left, right) = row.span;
-            wash(grid, row.span, row.y);
-            // Every step's words start in one place: after the number, they had started where
-            // a 1 or a 4 ended. An agent's row under a step has its mark there, as the Agents
-            // tab does, and its words as far in again.
-            let mut words_at = left;
-            if let Some(mark) = &row.mark {
-                words_at = left + WALK_STEP_INDENT;
-                if row.done {
-                    let tick = crate::toolbar::fallback(Icon::Check);
-                    let at = left as f32;
-                    grid.glyph(at, row.y, Icon::Check, theme.accent, tick, theme.text);
-                } else {
-                    grid.label_at(left as f32, left, row.y, mark, quiet, words_at, 95);
-                }
-            }
-            if let Some(like) = &row.like {
-                let at = left + WALK_STEP_INDENT;
-                let (icon, colour) = crate::agents::mark(like, theme);
-                let fallback = crate::toolbar::fallback(icon);
-                grid.glyph(at as f32, row.y, icon, colour, fallback, theme.text);
-                words_at = at + WALK_STEP_INDENT;
-            }
-            // The guide closes the walkthrough as More… closes Recent: quiet, at its left.
-            let guide = matches!(row.what, WelcomeDo::Run(Command::ShowGuide));
-            let style = if row.done || guide { quiet } else { link };
-            let words = &row.words;
-            grid.label_at(words_at as f32, words_at, row.y, words, style, right, 95);
-            if let Some(keys) = row.keys.and_then(|k| {
-                self.workflow
-                    .keys
-                    .hint(Command::AddComment, k, self.view.mac_keys)
-            }) && words.len() + keys.len() + 2 <= usize::from(right.saturating_sub(words_at))
-            {
-                grid.label_right(right, row.y, &keys, quiet, 90);
-            }
-        }
+        let hint = |command, keys: &str| self.workflow.keys.hint(command, keys, self.view.mac_keys);
+        let page = self.start_facts();
+        self.welcome(&page).draw(look, self.view.hover, hint, grid);
     }
 
     fn draw_status(&self, grid: &mut Grid) {

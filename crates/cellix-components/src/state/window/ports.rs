@@ -44,7 +44,7 @@ impl Window {
     }
 
     fn show_ports(&mut self) {
-        self.side.show(Panel::Ports, self.compact());
+        self.show_panel(Panel::Ports);
     }
 
     fn close_ports(&mut self, replica: &Replica) -> Vec<Out> {

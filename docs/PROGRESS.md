@@ -12137,3 +12137,42 @@ Reviewed 68 pictures in target/tour-askb-{frame,state}-{cells,pixels}. Both rout
 - The peek at a helper's screen, from its row in the Agents list, isn't in a state window yet: the row shows its tab.
 - On frames too: with pictures on, the card cut words from the middle of its lines ("in th…nd costs its own tokens")
   with rows to spare. It wraps by the width its words take in the grid now, and breaks a long path over two rows.
+
+
+## 2027-01-01: a narrow state window stands the side pane under the file (#502)
+
+- Under 84 columns beside the sidebar a state window squeezed the pane beside the file, and under 70 it hid the file
+  behind it. It stands under the file now, as on frames: 45 % of the rows, more for a conversation, dragged by its line
+  or an empty stretch of its row. Under 80 columns the five icons lead its row, the view showing named beside its icon,
+  and one button at the top right shows or hides the pane. Three tests compare the two routes, one of them every row over
+  the status row at six sizes.
+- A window of 16 rows or fewer gives the pane the window while it has the keyboard, as before.
+- What's opened in the pane from a drawer over a narrow window puts the drawer away: a to-do's discussion opened behind it.
+- The views' own columns stay in every window on the cell tier, as on frames; they went to make room for a narrow split.
+- The pane's edge shows in the accent while it's dragged, beside the file too.
+- A permission card with no room under the file offers to make the pane taller.
+- Tests whose premise was the old narrow layout moved to a window too short to stand the pane under the file:
+  `compact_comments_and_ports_…`, `opening_an_agent_…_at_64_columns` (which runs at both heights) and
+  `state_todo_compact_discussion_…`. The one for "Make this pane taller" (`a_state_acp_card_makes_room_…`) drags the
+  pane narrow, as nothing else makes it so narrow now. `the_rail_leaves_room_…` expects the views' columns at 98 columns too.
+- Left: dragging the pane's tab to stand it under the file in a wide window, which frames keep per workspace (#513), and the
+  views' own column on the cell tier, which looks different from the frame's (#514).
+
+## 2027-01-01: a state window with nothing open has the start page, and opens folders (#507, #508, #515)
+
+- The page of a window with nothing open is drawn by `cellix_components::start_page` on both routes. The server sends only
+  what the window can't know (`Shell::start`, 1.107): what runs, the agents found, what was opened lately. A press names
+  what was shown, so a list that moved since opens or starts nothing else. The empty folder's rows in the Explorer and the
+  foot's "Ctrl+P open  Ctrl+G review  Ctrl+Q quit" came with it. A test compares the whole window on both routes at four
+  sizes.
+- New Document, Getting Started and Import VS Code Settings run from a state window's palette and keys.
+- Open Folder…: the workspace lists and ranks the folders of its own machine and keeps their paths
+  (`cellix_wire::folders`); the window keeps what's typed, the pick and the choices ticked. Tab goes into a folder, and a
+  path that isn't there is made, with a git repository or a harness where ticked. Enter waits for the rows of what was
+  typed, so a slow link never opens an earlier row. New Workspace in the workspaces' bar was refused on the state route,
+  and opens it now.
+- The first time anything starts beside the file the foot says the way back and where typing goes, once, as on frames. It
+  was said for conversations alone, each time. `opening_an_agent_…_at_64_columns` looks for the file's facts after typing
+  now, once that word has gone.
+- Code keeps a column clear of the scrollbar on the state route, which frames don't: that stays, for the 8 px rule (#509).
+- Not checked: importing VS Code's settings from a state window over a real SSH connection.

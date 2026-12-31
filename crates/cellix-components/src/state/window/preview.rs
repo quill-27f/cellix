@@ -387,7 +387,7 @@ impl Window {
         {
             return false;
         }
-        self.side.show(Panel::Preview(id), self.compact());
+        self.show_panel(Panel::Preview(id));
         true
     }
 

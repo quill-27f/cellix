@@ -3,7 +3,7 @@
 //! of program tabs, and the line between it and the editor that's dragged to size it. The
 //! editor's splits divide only what's left of it (claude-surfaces' layout).
 
-use cellix_render::{Bounds, Grid, Measure, Rect};
+use cellix_render::{Bounds, Grid, Measure, Rect, Style};
 use cellix_wire::state::{ObjectId, ProgramTab};
 
 use super::Hit;
@@ -39,31 +39,47 @@ use crate::state::replica::Replica;
 
 use crate::side_pane;
 
-/// Where the side pane stands: the line at its left, its strip of tabs, and its body.
+/// Where the side pane stands: the line at its left, its strip of tabs, and its body. Under the
+/// file it shares the file's sheet, with no column of its own for a line.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SideArea {
     pub divider: Rect,
     pub tabs: Rect,
     pub body: Rect,
+    pub under: bool,
+}
+
+/// What the window's icons take of the pane's row.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct Room {
+    /// Columns at its end, for those at the window's top right.
+    pub end: u16,
+    /// Columns at its start, where they lead it in a narrow window: Comments and Agents have
+    /// no tab then, as the icon of the one showing is named.
+    pub lead: Option<u16>,
+}
+
+/// How the pane stands in a window.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Stand {
+    /// Over the whole of the editor's room.
+    Whole,
+    /// Beside the file, this many columns wide.
+    Beside(u16),
+    /// Under the file, this many rows tall.
+    Under(u16),
 }
 
 impl SideArea {
     /// Cards measure from the pane edge and supply their own air.
     pub(super) fn panel(self) -> Rect {
-        let x = if self.tabs.right() < side_pane::MIN_MAIN + side_pane::MIN_WIDTH {
-            self.tabs.x
-        } else {
-            self.divider.x
-        };
+        let x = self.divider.x;
         Rect::new(x, self.body.y, self.tabs.right() - x, self.body.h)
     }
 
     /// The frame's dock_screen. Only the PTY leaves out the last
     /// column on pixels. Lists and pictures supply their own inset.
     pub(super) fn screen(self) -> Rect {
-        if self.tabs.right() < side_pane::MIN_MAIN + side_pane::MIN_WIDTH {
-            return self.body;
-        }
         Rect {
             w: self.tabs.right().saturating_sub(self.body.x),
             ..self.body
@@ -82,6 +98,12 @@ pub struct Side {
     listed: bool,
     /// Columns the person dragged it to.
     pub width: Option<u16>,
+    /// Rows the person dragged it to where it stands under the file.
+    pub height: Option<u16>,
+    /// The programs that are conversations, which need more rows there.
+    talks: Vec<ObjectId>,
+    /// The rows a card keeps under its heading, by the window's own rows.
+    gap: u16,
     /// It has the keyboard, not the editor's pane.
     pub focused: bool,
     /// Full window until restored. Leave the dragged width alone.
@@ -103,6 +125,9 @@ pub struct Side {
     pub(super) layouts: super::side_groups::Asked,
 }
 
+/// How thick the pane's edge is drawn while it's dragged, in rows.
+const DRAG_LINE: f32 = 0.12;
+
 impl super::Window {
     /// Set the tier before the first watch. Waiting for the first draw
     /// would send a cell terminal's PTY size to a pixel window.
@@ -111,6 +136,7 @@ impl super::Window {
         let sheet = self
             .picture_cell()
             .map(|(col, row)| (col, crate::measures::rule_pixels(row, rows_tall)));
+        self.side.gap = u16::from(!crate::measures::roomy_rows(rows_tall));
         let changed = changed || self.side.sheet != sheet;
         self.views_above = sheet.is_some();
         self.side.sheet = sheet;
@@ -135,7 +161,7 @@ impl super::Window {
         if let Some(line) = &head.asking {
             let asks = (tab.and_then(|t| t.mark).and_then(TabMark::of))
                 .unwrap_or(TabMark::NeedsYou { question: false });
-            let beside = area.divider.w > 0 && area.body.x > area.divider.right();
+            let beside = area.divider.w > 0;
             let sheet = beside.then(|| (area.divider.x + 1, f32::from(area.divider.x) + 0.5));
             crate::pane_lines::asking(grid, (area.screen(), sheet), (line, asks), theme);
             // The wash covered the sheet's own half of the column beside the file, and the line
@@ -152,7 +178,7 @@ impl super::Window {
             }
         }
         if let Some(tab) = tab.filter(|_| head.exited && head.stopped.is_none()) {
-            let kept = self.corner_room(replica, area.tabs.right(), look.measure);
+            let kept = self.side_room(replica, area, look.measure);
             let another = self.side.row(replica, (area, kept), look.measure).another();
             crate::pane_lines::ended(grid, area.screen(), (&tab.name, another), theme);
         }
@@ -245,6 +271,7 @@ impl Side {
     /// Takes the shell's programs: the pane opens the first time it lists any, and the
     /// program in front stays, or the first takes its place when it's gone.
     pub fn take_programs(&mut self, programs: &[ProgramTab], empty_start: bool) {
+        self.talks = (programs.iter().filter(|p| p.acp).map(|p| p.id)).collect();
         if self.panel.is_some() && self.active.is_none() {
             return;
         }
@@ -295,85 +322,124 @@ impl Side {
     }
 
     /// Where it stands in a window `size` with `left` columns of tree, or none while it's put
-    /// away or has nothing to show. A window too narrow for it beside the editor shows it
-    /// over the whole of the editor's room while it has the keyboard, and not otherwise.
-    pub fn area(&self, size: (u16, u16), left: u16, compact: bool) -> Option<SideArea> {
-        if !self.open || !self.holds() {
+    /// away or has nothing to show. A window too small for it beside the editor or under it
+    /// shows it over the whole of the editor's room while it has the keyboard, and not
+    /// otherwise. `whole` is for one that's maximized.
+    pub fn area(&self, size: (u16, u16), left: u16, whole: bool) -> Option<SideArea> {
+        if !self.open || !self.holds() || !self.focused && self.covers(size, left, whole) {
             return None;
         }
-        if compact && !self.focused {
-            return None;
+        Some(self.open_area(size, left, whole))
+    }
+
+    fn stand(&self, (w, h): (u16, u16), left: u16, whole: bool) -> Stand {
+        if whole {
+            return Stand::Whole;
         }
-        self.open_area(size, left, compact)
+        match side_pane::width(w.saturating_sub(left), self.width) {
+            Some(width) => Stand::Beside(width),
+            None if h > side_pane::STACK_HEIGHT => {
+                // The one behind a view counts too: the pane doesn't jump as they change places.
+                let program = self.active.or(self.previous);
+                let talks = program.is_some_and(|id| self.talks.contains(&id));
+                let talks = talks.then_some(self.gap);
+                Stand::Under(side_pane::stacked_rows(h - 1, self.height, talks))
+            }
+            None => Stand::Whole,
+        }
     }
 
-    // Where frames stack the pane, keep the state window's narrow split
-    // and both of its one-column insets until it can stack too (#134).
-    // Width still counts the divider, including when dragged across a resize.
-    fn narrow_width(room: u16, asked: Option<u16>) -> Option<u16> {
-        let least = side_pane::DRAGGED_LEAST + 1;
-        let width = match asked {
-            Some(w) => w
-                .max(least)
-                .min(room.saturating_sub(side_pane::DRAGGED_LEAST)),
-            None => room.saturating_sub(side_pane::MIN_MAIN),
-        };
-        (width >= least).then_some(width)
-    }
-
-    fn width(room: u16, asked: Option<u16>) -> Option<u16> {
-        side_pane::width(room, asked).or_else(|| Self::narrow_width(room, asked))
+    /// Whether it takes the editor's whole room, so it's in view only with the keyboard.
+    pub(super) fn covers(&self, size: (u16, u16), left: u16, whole: bool) -> bool {
+        self.stand(size, left, whole) == Stand::Whole
     }
 
     /// The pane as it will be when a new program opens.
-    pub(super) fn open_area(&self, size: (u16, u16), left: u16, compact: bool) -> Option<SideArea> {
+    pub(super) fn open_area(&self, size: (u16, u16), left: u16, whole: bool) -> SideArea {
         let (w, h) = size;
-        let room = w.saturating_sub(left);
         let rows = h.saturating_sub(1);
-        let width = if compact {
-            room
-        } else {
-            Self::width(room, self.width)?
+        let (x, y, line, under) = match self.stand(size, left, whole) {
+            Stand::Whole => (left.min(w), 0, 0, false),
+            Stand::Beside(width) => (w - width, 0, 1, false),
+            Stand::Under(tall) => (left.min(w), rows - tall, 0, true),
         };
-        let x = w - width;
-        let divider = Rect::new(x, 0, u16::from(!compact), rows);
-        if room < side_pane::MIN_MAIN + side_pane::MIN_WIDTH {
-            let tabs = Rect::new(divider.right(), 0, width - divider.w, 1);
-            return Some(SideArea {
-                divider,
-                tabs,
-                body: Rect::new(
-                    tabs.x.saturating_add(1),
-                    1,
-                    tabs.w.saturating_sub(2),
-                    rows.saturating_sub(1),
-                ),
-            });
+        let (width, rows) = (w - x, rows - y);
+        // Under the file its sheet starts with its first column.
+        let air = match self.sheet.filter(|_| !under) {
+            Some((col, line)) => side_pane::sheet_air(width, col, line),
+            None => 1,
         }
-        let gap = divider.w;
-        let left = self
-            .sheet
-            .map_or(1, |(col, line)| side_pane::sheet_air(width, col, line))
-            .min(width);
+        .min(width);
         let right = u16::from(self.sheet.is_some());
-        Some(SideArea {
-            divider,
-            tabs: Rect::new(x + gap, 0, width - gap, 1),
+        SideArea {
+            divider: Rect::new(x, y, line, rows),
+            tabs: Rect::new(x + line, y, width - line, 1),
             body: Rect::new(
-                x + left,
-                1,
-                width.saturating_sub(left + right),
+                x + air,
+                y + 1,
+                width.saturating_sub(air + right),
                 rows.saturating_sub(1),
             ),
-        })
+            under,
+        }
     }
 
-    /// The width a drag of its line to column `x` gives it in a window `w` wide with `left`
-    /// columns of tree: each side keeps its least.
-    pub fn drag(&mut self, x: u16, w: u16, left: u16) {
-        let room = w.saturating_sub(left);
-        if let Some(width) = Self::width(room, Some(w.saturating_sub(x))) {
+    /// The width a drag of its line to `at` gives it in a window `size` with `left` columns of
+    /// tree, or the height under the file: each side keeps its least.
+    pub fn drag(&mut self, at: (u16, u16), size: (u16, u16), left: u16) {
+        if matches!(self.stand(size, left, false), Stand::Under(_)) {
+            self.height = Some(size.1.saturating_sub(at.1 + 1));
+            return;
+        }
+        let room = size.0.saturating_sub(left);
+        if let Some(width) = side_pane::width(room, Some(size.0.saturating_sub(at.0))) {
             self.width = Some(width);
+        }
+    }
+
+    /// The line over a pane that stands under the file, on the sheet they share, and the one
+    /// under its tabs, which a program's own ground covered.
+    pub(super) fn draw_stacked_lines(&self, look: Look, area: SideArea, grid: &mut Grid) {
+        let tabs = area.tabs;
+        let (x, y, w) = (f32::from(tabs.x), f32::from(tabs.y), f32::from(tabs.w));
+        grid.hairline(Bounds::cells(x, y, w, 0.0), look.theme.border);
+        if !look.measure.in_cells() && self.group_rects(area).is_empty() {
+            grid.hairline(Bounds::cells(x, y + 1.0, w, 0.0), look.theme.border);
+        }
+    }
+
+    /// Its edge while it's dragged, in the accent, as on frames.
+    pub(super) fn draw_drag(&self, look: Look, area: SideArea, grid: &mut Grid) {
+        if !self.dragging {
+            return;
+        }
+        let accent = look.theme.accent;
+        let whole = Self::whole(area);
+        let (x, y) = (f32::from(whole.x), f32::from(whole.y));
+        if !look.measure.in_cells() {
+            let line = if area.under {
+                let top = y - DRAG_LINE / 2.0;
+                Bounds::cells(x, top, f32::from(whole.w), DRAG_LINE)
+            } else {
+                Bounds::cells(x - DRAG_LINE / 4.0, y, DRAG_LINE / 2.0, f32::from(whole.h))
+            };
+            grid.panel(line, 0, Some(accent), None);
+            return;
+        }
+        let (cells, mark) = if area.under {
+            (Rect::new(whole.x, whole.y, whole.w, 1), "─")
+        } else {
+            (Rect::new(whole.x, whole.y, 1, whole.h), "│")
+        };
+        for y in cells.y..cells.bottom().min(grid.height()) {
+            for x in cells.x..cells.right().min(grid.width()) {
+                let style = Style {
+                    fg: accent,
+                    painted: false,
+                    ..grid.cell(x, y).style
+                };
+                grid.put_str(x, y, mark, style, x + 1);
+            }
         }
     }
 
@@ -430,11 +496,11 @@ impl Side {
 
     /// Draws the line at its left, and its strip of tabs, as every window draws a strip
     /// (`tabs`), the program in front in front, and says where presses land.
-    pub fn draw_chrome(
+    pub(super) fn draw_chrome(
         &mut self,
         look: Look,
         replica: &Replica,
-        (area, kept): (SideArea, u16),
+        (area, kept): (SideArea, Room),
         hover: Option<(u16, u16)>,
         grid: &mut Grid,
         hits: &mut Vec<(Rect, Hit)>,
@@ -487,7 +553,7 @@ impl Side {
     pub(super) fn row<'a>(
         &self,
         replica: &Replica,
-        (area, kept): (SideArea, u16),
+        (area, kept): (SideArea, Room),
         measure: &'a dyn Measure,
     ) -> Row<'a> {
         let pictures = !measure.in_cells();
@@ -524,7 +590,7 @@ impl Side {
                 serial: None,
                 exited: false,
                 lead: None,
-                tabbed: true,
+                tabbed: kept.lead.is_none() || !matches!(panel, Panel::Comments | Panel::Agents),
                 columns: Some(columns),
             }
         });
@@ -552,13 +618,15 @@ impl Side {
         // A column short of the window's edge, which the button that hides the pane keeps.
         let tabs = area.tabs;
         // Maximized, the row reaches the rail: its first tab still stands a column in from the
-        // edge of the sheet.
-        let whole = area.divider.w == 0 && tabs.w >= side_pane::MIN_MAIN + side_pane::MIN_WIDTH;
-        let lead = u16::from(whole);
+        // edge of the sheet. Under the file it's flush, after the icons where they lead it.
+        let lead = match kept.lead {
+            Some(lead) => lead.min(tabs.w),
+            None => u16::from(area.divider.w == 0 && !area.under),
+        };
         let row = Rect::new(tabs.x + lead, tabs.y, tabs.w.saturating_sub(1 + lead), 1);
-        let (end, air) = match kept {
+        let (end, air) = match kept.end {
             0 => (row.right().saturating_sub(3), 0),
-            kept => (tabs.right().saturating_sub(kept), 1),
+            end => (tabs.right().saturating_sub(end), 1),
         };
         let faces: Vec<Face> = views.chain(programs).collect();
         let front = Some(self.front(&replica.shell.programs)).filter(|at| *at < faces.len());
@@ -568,7 +636,7 @@ impl Side {
             area: row,
             end,
             air,
-            under: false,
+            under: area.under,
             hides: true,
             starts: replica.minor >= cellix_wire::state::STARTERS_SINCE,
             measure,
@@ -590,8 +658,14 @@ impl Side {
 
     /// Every tab in its row and what it's called, a program's or a view's, for the list the
     /// chevron opens.
-    pub(super) fn every_tab(&self, replica: &Replica) -> Vec<(String, Result<ObjectId, Panel>)> {
-        let views = (self.panels.iter()).map(|panel| (panel.tab().0.to_string(), Err(*panel)));
+    pub(super) fn every_tab(
+        &self,
+        replica: &Replica,
+        icons_lead: bool,
+    ) -> Vec<(String, Result<ObjectId, Panel>)> {
+        let named = |panel: &Panel| icons_lead && matches!(panel, Panel::Comments | Panel::Agents);
+        let views = (self.panels.iter().filter(|p| !named(p)))
+            .map(|panel| (panel.tab().0.to_string(), Err(*panel)));
         let programs = (replica.shell.programs.iter())
             .filter(|p| !p.helper || Some(p.id) == self.active)
             .map(|p| (p.label.clone(), Ok(p.id)));

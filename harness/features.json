@@ -30153,8 +30153,8 @@
   {
     "id": "state-side-narrow",
     "milestone": 17,
-    "title": "A state window keeps its narrow side pane at 70 to 83 columns (#134)",
-    "test": "the_side_pane_keeps_its_narrow_split_until_windows_can_stack_it",
+    "title": "A state window of 70 to 83 columns has its side pane under the file, whole (#134, #502)",
+    "test": "the_side_pane_stands_under_the_file_in_a_narrow_window",
     "passes": true
   },
   {
@@ -30421,6 +30421,90 @@
     "milestone": 17,
     "title": "A state window says over an agent's first row what it asks, and at the foot of a program that ended what starts another (#134)",
     "test": "a_state_window_says_what_an_agent_asks_and_that_one_ended",
+    "passes": true
+  },
+  {
+    "id": "state-pane-under",
+    "milestone": 17,
+    "title": "A state window with no room for the side pane beside the file stands it under the file, its row, icons and tabs where the frame's are (#134, #502)",
+    "test": "the_side_pane_stands_under_the_file_as_it_does_on_frames",
+    "passes": true
+  },
+  {
+    "id": "state-pane-under-drag",
+    "milestone": 17,
+    "title": "The line over a side pane under the file drags in a state window to the frame's rows (#134, #502)",
+    "test": "dragging_the_line_over_a_stacked_pane_gives_it_the_frames_rows",
+    "passes": true
+  },
+  {
+    "id": "state-start-page",
+    "milestone": 17,
+    "title": "A state window with nothing open shows the start page, and New Document makes and opens a file (#134, #507)",
+    "test": "a_state_window_with_nothing_open_shows_the_start_page_and_new_document_opens_one",
+    "passes": true
+  },
+  {
+    "id": "state-start-rows",
+    "milestone": 17,
+    "title": "The start page's rows do in a state window what they do on frames (#134, #507)",
+    "test": "the_start_pages_rows_work_in_a_state_window",
+    "passes": true
+  },
+  {
+    "id": "state-start-recent",
+    "milestone": 17,
+    "title": "A row of the start page that moved since it was shown opens nothing else (#134, #507)",
+    "test": "a_recent_row_that_moved_since_it_was_shown_opens_nothing_else",
+    "passes": true
+  },
+  {
+    "id": "state-start-same",
+    "milestone": 17,
+    "title": "The start page, the empty Explorer and the foot's hints are the same on both routes (#134, #507)",
+    "test": "the_start_page_is_the_same_on_both_routes",
+    "passes": true
+  },
+  {
+    "id": "state-open-folder",
+    "milestone": 17,
+    "title": "Open Folder in a state window walks into folders and makes one that isn't there, as on frames (#134, #515)",
+    "test": "open_folder_walks_in_and_makes_a_folder_in_a_state_window",
+    "passes": true
+  },
+  {
+    "id": "state-open-folder-enter",
+    "milestone": 17,
+    "title": "Enter in a state window's folder finder opens what was typed, never an earlier row (#134, #515)",
+    "test": "enter_in_the_folder_finder_opens_what_was_typed_and_not_an_earlier_row",
+    "passes": true
+  },
+  {
+    "id": "state-way-back",
+    "milestone": 17,
+    "title": "The first start beside the file says in a state window how to get back, once (#134, #508)",
+    "test": "the_foot_says_the_way_back_from_the_side_pane_once",
+    "passes": true
+  },
+  {
+    "id": "state-start-beside",
+    "milestone": 17,
+    "title": "A state window's start page says when a terminal is beside it (#134, #507)",
+    "test": "the_start_page_says_when_a_terminal_is_beside_it",
+    "passes": true
+  },
+  {
+    "id": "state-overlay-tip",
+    "milestone": 17,
+    "title": "New Workspace's tip goes once its folder finder is open in a state window (#134, #515)",
+    "test": "a_state_window_says_when_its_palette_is_open",
+    "passes": true
+  },
+  {
+    "id": "state-panel-button",
+    "milestone": 17,
+    "title": "A button at a narrow state window's top right hides the pane under the file and shows it (#134, #502)",
+    "test": "the_panel_button_of_a_narrow_window_shows_and_hides_the_pane",
     "passes": true
   },
   {

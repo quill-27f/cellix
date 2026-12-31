@@ -141,16 +141,9 @@ impl Window {
         }
     }
 
-    /// The views' columns where the sidebar is away: none where the side pane fits only
-    /// without them.
-    pub(super) fn rail_alone(&self, full: bool) -> u16 {
-        let rail = self.rail_width();
-        let fits = |left| self.side.area(self.size, left, false).is_some();
-        if !self.tree_on || !full && fits(0) && !fits(rail) {
-            0
-        } else {
-            rail
-        }
+    /// The views' columns where the sidebar is away.
+    pub(super) fn rail_alone(&self) -> u16 {
+        if self.tree_on { self.rail_width() } else { 0 }
     }
 
     /// Brings the sidebar out from behind what's maximized, for a command of its own. Some

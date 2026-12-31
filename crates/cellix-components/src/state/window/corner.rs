@@ -6,7 +6,7 @@ use cellix_input::Command;
 use cellix_render::{Grid, Icon, Measure, Rect};
 use cellix_wire::state::{Action, ObjectId};
 
-use super::side::Panel;
+use super::side::{Panel, Room};
 use super::{Hit, Out, Window};
 use crate::look::Look;
 use crate::state::replica::Replica;
@@ -30,19 +30,88 @@ const FILE_TABS: u16 = 20;
 const MARGIN: u16 = 1;
 /// Columns the button that hides the side pane takes, with the one clear after it.
 const TOGGLE: u16 = 4;
+/// Columns each icon takes where they lead the pane's row, and the one that shows or hides the
+/// pane at the window's top right there.
+const LEADING: u16 = 3;
+/// Columns kept for the sidebar's button and the files' tabs before that one.
+const FILES_LEAST: u16 = 17;
 /// A window's columns from which they stand as far apart as Desktop's.
 const ROOMY: u16 = 160;
 
 impl Window {
+    /// Whether they lead the row of the pane under the file, as they do in a window about as
+    /// narrow as Claude Code leaves Cellix, where one that shows or hides the pane is all that
+    /// stands at the top right.
+    fn icons_lead(&self) -> bool {
+        self.size.0 < crate::page_menu::DOCK_WIDTH
+            && !self.agents_layout()
+            && self.layout().side.is_none_or(|side| side.under)
+    }
+
+    /// The button at the top right that shows or hides the pane, where the icons lead its row.
+    fn panel_toggle(&self) -> Option<Rect> {
+        if !self.icons_lead() || self.over().is_some() {
+            return None;
+        }
+        let tabs = self.layout().tabs;
+        let x = tabs.right().checked_sub(MARGIN + LEADING)?;
+        (x >= tabs.x + FILES_LEAST).then(|| Rect::new(x, tabs.y, LEADING, 1))
+    }
+
+    /// The name beside the icon of the view that's showing, where they lead the pane's row.
+    fn named(&self, replica: &Replica, command: Command) -> Option<String> {
+        match command {
+            Command::ShowComments if self.side.shows(Panel::Comments) => {
+                let threads = replica.comments.as_ref().map(|c| &c.threads);
+                Some(
+                    match threads.map_or(0, |t| t.iter().filter(|t| open(t)).count()) {
+                        0 => "Comments".to_string(),
+                        count => format!("Comments {count}"),
+                    },
+                )
+            }
+            Command::ListAgents if self.side.shows(Panel::Agents) => Some("Agents".to_string()),
+            _ => None,
+        }
+    }
+
+    /// The icons at the start of the row of the pane under the file.
+    fn leading(
+        &self,
+        replica: &Replica,
+        side: super::SideArea,
+        measure: &dyn Measure,
+    ) -> Vec<Rect> {
+        // With pictures a column in from the sheet's edge, for the chip of the one showing.
+        let mut x = side.tabs.x + u16::from(!measure.in_cells());
+        (ACTIONS.iter())
+            .map(|(_, command, _)| {
+                let name = self.named(replica, *command).map_or(0, |name| {
+                    measure.width(&name, cellix_render::Font::default()).ceil() as u16 + 1
+                });
+                let gone = *command == Command::ShowBrowser
+                    && replica.minor < cellix_wire::state::REVIVE_SINCE;
+                let wide = if gone { 0 } else { LEADING + name };
+                let cell = Rect::new(x, side.tabs.y, wide, 1);
+                x += wide;
+                cell
+            })
+            .collect()
+    }
+
     /// Where they stand: on the side pane's tab row before its own button, else at the end of
-    /// the files'. None where a tab has no room beside them, or from a server that has no
+    /// the files', or at the start of the row of a pane under the file. None where a tab has no room beside them, or from a server that has no
     /// comments to show, where a press would do nothing.
     pub(super) fn corner(&self, replica: &Replica, measure: &dyn Measure) -> Vec<Rect> {
         if replica.minor < cellix_wire::comments::SINCE || self.agents_layout() {
             return Vec::new();
         }
         let layout = self.layout();
-        let (row, tail, least) = match layout.side {
+        if self.icons_lead() {
+            return (layout.side)
+                .map_or_else(Vec::new, |side| self.leading(replica, side, measure));
+        }
+        let (row, tail, least) = match layout.side.filter(|side| !side.under) {
             Some(side) => (side.tabs, TOGGLE, PANE_TABS),
             None if self.over().is_none() => (layout.tabs, TOGGLE, FILE_TABS),
             None => return Vec::new(),
@@ -76,7 +145,11 @@ impl Window {
     /// shows, whether or not the icons have room before it.
     fn show_side(&self) -> Option<Rect> {
         let layout = self.layout();
-        if self.agents_layout() || layout.side.is_some() || self.over().is_some() {
+        if self.agents_layout()
+            || self.icons_lead()
+            || layout.side.is_some()
+            || self.over().is_some()
+        {
             return None;
         }
         let x = layout.tabs.right().checked_sub(TOGGLE)?;
@@ -90,6 +163,8 @@ impl Window {
             self.side.put_away();
             return Vec::new();
         }
+        // A drawer over a narrow window would stand over it.
+        self.drawer_away();
         if self.side.holds() {
             self.side.bring();
             return Vec::new();
@@ -100,7 +175,9 @@ impl Window {
     /// Every tab of the side pane, under the chevron at column `x` that lists them.
     pub(super) fn list_side_tabs(&mut self, replica: &Replica, x: u16, measure: &dyn Measure) {
         use super::LinkPick;
-        let items = (self.side.every_tab(replica).into_iter())
+        let under = self.layout().side.map_or(1, |side| side.tabs.bottom());
+        let lead = self.icons_lead();
+        let items = (self.side.every_tab(replica, lead).into_iter())
             .map(|(name, pick)| {
                 let pick = match pick {
                     Ok(id) => LinkPick::ShowProgram(id),
@@ -110,15 +187,39 @@ impl Window {
             })
             .collect();
         let screen = Rect::new(0, 0, self.size.0.saturating_sub(1), self.size.1);
-        self.menu = Some(crate::menu::Menu::new((x, 1), items, measure, screen));
+        self.menu = Some(crate::menu::Menu::new((x, under), items, measure, screen));
     }
 
-    /// The columns of a tab row that ends at `right` they and the air before them take.
-    pub(super) fn corner_room(&self, replica: &Replica, right: u16, measure: &dyn Measure) -> u16 {
-        let icons = (self.corner(replica, measure).first())
-            .map(|cell| right.saturating_sub(cell.x - MARGIN));
-        let toggle = self.show_side().map(|_| TOGGLE + MARGIN);
-        icons.or(toggle).unwrap_or(0)
+    /// The columns of tab row `row` they and the air beside them take.
+    pub(super) fn corner_room(&self, replica: &Replica, row: Rect, measure: &dyn Measure) -> Room {
+        let cells = self.corner(replica, measure);
+        let here = |cell: &&Rect| cell.y == row.y;
+        let lead = self.icons_lead() && self.layout().side.is_some_and(|s| s.tabs.y == row.y);
+        if lead {
+            let last = cells.iter().filter(here).map(|cell| cell.right()).max();
+            return Room {
+                end: 0,
+                lead: last.map(|end| (end + 1).saturating_sub(row.x)),
+            };
+        }
+        let icons =
+            (cells.iter().find(here)).map(|cell| row.right().saturating_sub(cell.x - MARGIN));
+        let toggle = (self.show_side().map(|_| TOGGLE + MARGIN))
+            .or(self.panel_toggle().map(|_| LEADING + 2 * MARGIN));
+        Room {
+            end: icons.or(toggle.filter(|_| row.y == 0)).unwrap_or(0),
+            lead: None,
+        }
+    }
+
+    /// The same for the row of the side pane itself.
+    pub(super) fn side_room(
+        &self,
+        replica: &Replica,
+        side: super::SideArea,
+        measure: &dyn Measure,
+    ) -> Room {
+        self.corner_room(replica, side.tabs, measure)
     }
 
     /// Where the files' tabs go in their row: up to what stands at the window's top right,
@@ -126,8 +227,8 @@ impl Window {
     pub fn file_strip(&self, replica: &Replica, measure: &dyn Measure) -> Rect {
         let layout = self.layout();
         let kept = match layout.side {
-            Some(_) => 0,
-            None => self.corner_room(replica, layout.tabs.right(), measure),
+            Some(side) if !side.under => 0,
+            _ => self.corner_room(replica, layout.tabs, measure).end,
         };
         Rect::new(
             layout.tabs.x,
@@ -161,8 +262,49 @@ impl Window {
             crate::toolbar::draw_icon(grid, icon, mark, ink, ground);
             self.hits.push((cell, Hit::SideToggle));
         }
+        if let Some(cell) = self.panel_toggle() {
+            let hot = self.hover.is_some_and(|(x, y)| cell.contains(x, y));
+            let on = self.layout().side.is_some();
+            grid.fill(cell, ground);
+            if on || hot {
+                let fill = if on { theme.tint } else { theme.row_hover };
+                let left = f32::from(cell.x) + (f32::from(cell.w) - PILL) / 2.0;
+                let round = (crate::tabs::PILL_RADIUS, fill);
+                crate::measures::bar_chip(grid, (left, cell.y, PILL), round, look.measure);
+            }
+            let ink = if on || hot {
+                theme.text.fg
+            } else {
+                theme.activity.fg
+            };
+            if look.measure.in_cells() {
+                crate::console::draw_action(grid, (Icon::Panel, false), cell, ink, ground, on);
+            } else {
+                let icon = (Icon::Panel, cellix_render::GLYPH);
+                crate::toolbar::draw_icon(grid, icon, cell, ink, ground);
+            }
+            self.hits.push((cell, Hit::SideToggle));
+        }
+        let lead = self.icons_lead();
         for (i, (cell, (icon, command, _))) in cells.into_iter().zip(ACTIONS).enumerate() {
             if cell.w == 0 {
+                continue;
+            }
+            let name = lead.then(|| self.named(replica, command)).flatten();
+            if let Some(name) = name {
+                // Named beside its icon, as its own tab was.
+                grid.fill(cell, ground);
+                let mark = Rect::new(cell.x, cell.y, LEADING, 1);
+                let icon = (icon, cellix_render::GLYPH);
+                crate::toolbar::draw_icon(grid, icon, mark, theme.accent, ground);
+                let style = cellix_render::Style {
+                    fg: theme.accent,
+                    ..ground
+                };
+                let start = cell.x + LEADING;
+                let at = f32::from(start);
+                grid.label_at(at, start, cell.y, &name, style, cell.right(), 100);
+                self.hits.push((cell, Hit::Corner(i)));
                 continue;
             }
             let hot = self.hover.is_some_and(|(x, y)| cell.contains(x, y));
@@ -211,6 +353,10 @@ impl Window {
             }
             self.hits.push((cell, Hit::Corner(i)));
         }
+        // An empty stretch of the row of a pane under the file moves it, as its line does.
+        if let Some(side) = self.layout().side.filter(|side| side.under) {
+            self.hits.push((side.tabs, Hit::SideLine));
+        }
     }
 
     pub(super) fn corner_tip(&self, grid: &mut Grid, look: Look) {
@@ -218,13 +364,18 @@ impl Window {
         let layout = self.layout();
         let (cell, words) = match self.hit_cell(x, y) {
             Some((cell, Hit::Corner(i))) => (cell, ACTIONS[i].2),
+            Some((cell, Hit::SideToggle)) if self.panel_toggle() == Some(cell) => {
+                (cell, "Toggle Panel")
+            }
             Some((cell, Hit::SideToggle)) if layout.side.is_some() => {
                 (cell, "Hide pane. What runs here keeps running.")
             }
             Some((cell, Hit::SideToggle)) => (cell, "Show Side Pane"),
             _ => return,
         };
-        let row = layout.side.map_or(layout.tabs, |side| side.tabs);
+        let row = (layout.side.map(|side| side.tabs))
+            .filter(|row| row.y == cell.y)
+            .unwrap_or(layout.tabs);
         let middle = f32::from(cell.x) + f32::from(cell.w) / 2.0;
         let within = (row.x, row.right());
         crate::tip::draw(grid, look, words, (middle, row.bottom()), within);
@@ -238,11 +389,17 @@ impl Window {
         if !area.tabs.contains(x, y) || !self.side.group_rects(area).is_empty() {
             return;
         }
-        let kept = self.corner_room(replica, area.tabs.right(), look.measure);
+        let kept = self.side_room(replica, area, look.measure);
         let row = self.side.row(replica, (area, kept), look.measure);
         if let Some(name) = row.cut_name(x) {
             let within = (area.tabs.x, area.tabs.right());
-            crate::tip::draw(grid, look, &name, (f32::from(x), 1), within);
+            crate::tip::draw(
+                grid,
+                look,
+                &name,
+                (f32::from(x), area.tabs.bottom()),
+                within,
+            );
         }
     }
 

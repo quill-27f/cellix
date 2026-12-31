@@ -7,10 +7,10 @@ use cellix_render::{Grid, Icon, Measure, Rect};
 use crate::field::TextBox;
 use crate::theme::Theme;
 
+use cellix_wire::folders::Row as FolderRow;
+
 use cellix_components::palette::{self as shared, ROWS, Row, Shown, command_parts};
-pub use cellix_components::palette::{
-    Parts, fuzzy_score, path_cut, path_cut_at, picked_out, raised,
-};
+pub use cellix_components::palette::{Parts, fuzzy_score, path_cut_at, picked_out, raised};
 
 pub enum Press {
     Pick,
@@ -125,6 +125,35 @@ pub use shared::kind_icon;
 
 impl Item {
     /// A row that only divides the others, which the keyboard and filtering step over.
+    /// A row of the folder finder as it's drawn, None for any other list's.
+    fn folder_row(&self) -> Option<FolderRow> {
+        use crate::folders::{Making, NewOption};
+        Some(match self {
+            Self::Gap => FolderRow::Gap,
+            Self::Note(words) => FolderRow::Note(words.clone()),
+            Self::Folder(path, written, note) => FolderRow::Folder {
+                written: written.clone(),
+                name: (path.file_name())
+                    .map(|name| name.to_string_lossy().into_owned())
+                    .unwrap_or_default(),
+                note: note.to_string(),
+            },
+            Self::NewFolder(_, written, making) => match making.clone() {
+                Making::Make { harness, .. } => FolderRow::New {
+                    written: written.clone(),
+                    harness,
+                },
+                Making::Cant(why) => FolderRow::Cant {
+                    written: written.clone(),
+                    why,
+                },
+            },
+            Self::NewOption(NewOption::Git, on) => FolderRow::Git(*on),
+            Self::NewOption(NewOption::Harness, on) => FolderRow::Harness(*on),
+            _ => return None,
+        })
+    }
+
     pub fn divider(&self) -> bool {
         matches!(self, Self::Gap | Self::Header(_) | Self::Note(_))
     }
@@ -192,13 +221,6 @@ impl Item {
 }
 
 pub use cellix_components::commands::*;
-
-/// What the folder finder's field says the keys do with the folder picked, while a name or
-/// a path is typed.
-pub const GOES_IN: &str = "Tab goes into it · Enter opens it";
-const OPENS: &str = "Enter opens it";
-const CREATES: &str = "Enter creates and opens it";
-const CREATES_AND_ASKS: &str = "Enter creates it and asks";
 
 /// Quick open and the command palette: a filtered list with a text box.
 pub struct Palette {
@@ -1105,23 +1127,38 @@ impl Palette {
     }
 
     /// What the field says at its far end: what's still happening, or in the folder finder
-    /// what the keys do with the folder picked. The hint in the empty field says Tab goes
-    /// into a folder, and it's gone with the first letter typed, which is when someone sees
-    /// the folder they meant in the list and wants to carry on into it.
+    /// what the keys do with the folder picked.
     fn status_now(&self) -> Option<&str> {
         if self.folders.is_none() || self.query.is_empty() {
             return self.status.as_deref();
         }
-        match self.current() {
-            // The folder what's typed names: there's nowhere further for Tab to go.
-            Some(Item::Folder(_, _, note)) if *note == crate::folders::THIS_FOLDER => Some(OPENS),
-            Some(Item::Folder(..)) => Some(GOES_IN),
-            Some(Item::NewFolder(_, _, crate::folders::Making::Make { harness, .. })) => {
-                Some(if *harness { CREATES_AND_ASKS } else { CREATES })
+        shared::folder_status(&self.current()?.folder_row()?)
+    }
+
+    /// Lists what fits what a state window typed in its folder finder: the rows it shows,
+    /// and the one picked first.
+    pub fn list_folders(
+        &mut self,
+        typed: &str,
+        starts: cellix_wire::folders::Starts,
+    ) -> (Vec<FolderRow>, u32) {
+        (self.new_git, self.new_harness) = (starts.git, starts.harness);
+        self.query.set(typed);
+        self.refresh();
+        let rows = self.matches.iter().map(|&i| &self.items[i]);
+        let rows = rows.map(|item| item.folder_row().unwrap_or(FolderRow::Gap));
+        (rows.collect(), self.selected as u32)
+    }
+
+    /// What Enter opens on the row a state window names, or for what it typed with none.
+    pub fn listed_folder(&mut self, row: Option<u32>) -> Result<Item, String> {
+        if let Some(row) = row {
+            self.selected = row as usize;
+            if self.current().is_none() {
+                return Err("Look for the folder again".into());
             }
-            Some(Item::NewOption(..)) => Some("Enter ticks or unticks it"),
-            _ => None,
         }
+        self.folder_item()
     }
 
     /// What a row shows, for the item it is.
@@ -1166,39 +1203,12 @@ impl Palette {
                 parts.icon = if *is_folder { folder(path) } else { file(path) };
                 named(&mut parts, label, self.typed());
             }
-            Item::NewFolder(_, written, making) => {
-                use crate::folders::Making;
-                match making {
-                    Making::Make { harness, .. } => {
-                        parts.icon = Some((Icon::Folder, "+", theme.accent));
-                        parts.words = match harness {
-                            true => format!("Create folder {written} and set up its harness"),
-                            false => format!("Create folder {written} and open it"),
-                        };
-                    }
-                    Making::Cant(why) => {
-                        parts.icon = Some((Icon::CircleX, "!", theme.error));
-                        parts.words = format!("Can't create {written}: {why}");
-                        parts.tone = Some(theme.error);
-                    }
+            Item::NewFolder(..) | Item::NewOption(..) | Item::Folder(..) => {
+                if let Some(row) = item.folder_row() {
+                    return shared::folder_parts(&row, self.typed(), theme);
                 }
             }
-            Item::NewOption(option, on) => {
-                let (name, does) = option.words();
-                parts.icon = Some(match option {
-                    crate::folders::NewOption::Git => (Icon::Git, "⎇", theme.accent),
-                    crate::folders::NewOption::Harness => (Icon::Folder, "▸", theme.accent),
-                });
-                parts.words = format!("{} {name}", if *on { "☑" } else { "☐" });
-                parts.tick = true;
-                parts.aside = does.to_string();
-            }
             Item::Note(_) => {}
-            Item::Folder(path, ..) => {
-                parts.icon = folder(path);
-                parts.path = true;
-                parts.hits = picked_out(self.typed(), &parts.words, true);
-            }
             Item::Symbol(symbol) => {
                 let (icon, fallback, colour) = kind_icon(symbol.kind, theme);
                 parts.icon = Some((icon, fallback, colour));
@@ -1606,7 +1616,7 @@ mod tests {
     #[test]
     fn a_long_path_is_cut_at_its_left_by_whole_folders() {
         let cells = cellix_render::CellMeasure;
-        let cut = |text: &str, room: f32| path_cut(text, room, &cells);
+        let cut = |text: &str, room: f32| shared::path_cut(text, room, &cells);
         assert_eq!(cut("~/dev/queue/src", 20.0), "~/dev/queue/src", "it fits");
         assert_eq!(cut("~/dev/projects/queue/src", 14.0), "~/…/queue/src");
         assert_eq!(

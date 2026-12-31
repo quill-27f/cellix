@@ -309,6 +309,7 @@ impl App {
                 .unwrap_or_default(),
             branch: self.branch.clone(),
             memory_tip: self.memory_tip().map(Into::into),
+            start: (self.editors.is_empty()).then(|| Box::new(self.start_facts())),
             consent: self.consent().map(|ask| Box::new(ask.trimmed())),
             changed_files: self.changed_count() as u16,
             waits: (self.waiting()).map(|words| {

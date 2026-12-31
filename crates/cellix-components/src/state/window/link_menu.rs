@@ -373,7 +373,7 @@ impl Window {
             }
             LinkPick::Run(command) => self.pane_command(replica, command).unwrap_or_default(),
             LinkPick::ShowPanel(panel) => {
-                self.side.show(panel, self.compact());
+                self.show_panel(panel);
                 Vec::new()
             }
             LinkPick::ShowProgram(id) => {

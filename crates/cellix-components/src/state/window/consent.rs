@@ -130,6 +130,15 @@ impl Window {
             || question::asked(replica).is_some()
     }
 
+    /// Whether anything stands over the window's files and pages, for the client's own tips.
+    pub fn overlay_is_open(&self, replica: &Replica) -> bool {
+        self.worktree.is_some()
+            || self.editing_runner()
+            || self.comments.todo.is_some()
+            || self.comments.inspecting.is_some()
+            || self.consent_waits(replica)
+    }
+
     pub(super) fn draw_consent(&mut self, grid: &mut Grid, look: Look, replica: &Replica) {
         let Some(ask) = replica.shell.consent.as_deref() else {
             return;

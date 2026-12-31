@@ -712,6 +712,9 @@ pub struct Shell {
     /// Present only while this window has the Agents tab (1.107).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agents: Option<Box<crate::agents_list::Panel>>,
+    /// The page of a window with nothing open, while no file is (1.107).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start: Option<Box<crate::start_page::Page>>,
     /// What an agent asks to start, first of those that ask (1.107).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub consent: Option<Box<crate::consent::Consent>>,
@@ -1041,6 +1044,8 @@ pub enum Change {
         lines: Vec<EditedLines>,
     },
     QuickList(QuickList),
+    /// What the folder finder lists, for the window that searched (1.107).
+    Folders(crate::folders::List),
     QuickPicked {
         serial: u64,
         id: ObjectId,
@@ -1336,6 +1341,7 @@ pub enum Action {
         index: u32,
     },
     Quick(Quick),
+    Folders(crate::folders::Press),
     ReviewWith(ReviewWith),
     Worktree(WorktreePress),
     /// As Edit, for a typed character. Only a preceding character from
@@ -1404,6 +1410,8 @@ pub enum Action {
         serial: u64,
         path: Vec<u16>,
     },
+    /// A press on the page of a window with nothing open.
+    StartPage(crate::start_page::Press),
     /// The answer to the card `card` (`Shell::consent`), which had stood whole on the
     /// person's screen for `ms`.
     Consent {

@@ -91,7 +91,7 @@ impl Window {
                 self.said = Some(notice.clone());
                 if let Some(path) = open {
                     self.remote.refused(read.serial);
-                    self.side.show(Panel::Comments, self.compact());
+                    self.show_panel(Panel::Comments);
                     self.side.focused = false;
                     return self.open(replica, path.clone());
                 }

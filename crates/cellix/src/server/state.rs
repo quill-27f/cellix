@@ -194,6 +194,7 @@ pub(super) struct Link {
     source: Option<Box<crate::app::source_state::Subscription>>,
     outline: Option<Box<crate::app::outline::Subscription>>,
     quick: Option<crate::app::quick::Picker>,
+    folders: crate::folders::Finder,
     definitions: bool,
     add_comments: bool,
     agent_form: bool,
@@ -821,6 +822,7 @@ impl Link {
             source: None,
             outline: None,
             quick: None,
+            folders: Default::default(),
             definitions: false,
             add_comments: false,
             agent_form: false,
@@ -990,6 +992,7 @@ impl Link {
         if !self.agents {
             shell.agents = None;
             shell.consent = None;
+            shell.start = None;
         }
         if !self.plans {
             shell.plan = None;
@@ -1294,6 +1297,7 @@ impl Link {
         if let Some(recent) = &mut self.recent {
             *recent = Default::default();
         }
+        self.folders = Default::default();
         self.reviewers = None;
         self.starters = None;
         self.offered = None;
@@ -2005,6 +2009,53 @@ impl Link {
                 (self.offered.take_if(|(of, _)| *of == serial))
                     .ok_or_else(|| "Open the menu again".to_string())
                     .and_then(|(_, items)| app.pick_state_menu(&items, &path))
+                    .map_err(|why| (Outcome::Rejected, why))
+            }
+            Action::Folders(press)
+                if self.agents
+                    && id == SHELL
+                    && self.opened_workspace.is_none()
+                    && app.state_question().is_none() =>
+            {
+                let done = (self.folders).press(act.serial, press, || app.folder_palette());
+                done.map(|done| match done {
+                    Ok(list) => self.programs.pending.push(Change::Folders(list)),
+                    Err(chosen) => {
+                        let (request, note) = chosen.request();
+                        self.opened_workspace = Some(crate::app::App::workspace_ask(request));
+                        if let Some(note) = note {
+                            self.tell(note);
+                        }
+                    }
+                })
+                .map_err(|why| (Outcome::Rejected, why))
+            }
+            Action::StartPage(press)
+                if self.agents
+                    && id == SHELL
+                    && self.opened_workspace.is_none()
+                    && app.state_question().is_none() =>
+            {
+                use crate::app::start_page::Opened;
+                let sent = self.shell.as_ref().and_then(|s| s.start.as_deref());
+                app.state_start_press(sent, press)
+                    .and_then(|opened| {
+                        match opened {
+                            Opened::Nothing => {}
+                            Opened::Workspace(request) => {
+                                self.opened_workspace =
+                                    Some(crate::app::App::workspace_ask(request));
+                            }
+                            Opened::Path(path) => {
+                                let id = app
+                                    .state_id_of(&path)
+                                    .ok_or("That file could not be opened as text")?;
+                                let opened = Change::Opened { id, line: None };
+                                self.programs.pending.push(opened);
+                            }
+                        }
+                        Ok(())
+                    })
                     .map_err(|why| (Outcome::Rejected, why))
             }
             Action::Consent { card, choice, ms } if self.agents && id == SHELL => {
@@ -2901,6 +2952,8 @@ impl Link {
             | Action::Agents { .. }
             | Action::PickMenu { .. }
             | Action::Consent { .. }
+            | Action::StartPage(_)
+            | Action::Folders(_)
             | Action::Port { .. }
             | Action::Plan { .. }
             | Action::Setup(_)

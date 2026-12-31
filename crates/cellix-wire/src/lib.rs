@@ -21,6 +21,7 @@ mod conn;
 pub mod consent;
 pub mod figures;
 pub mod files;
+pub mod folders;
 mod frames;
 pub mod grid;
 mod history;
@@ -39,6 +40,7 @@ pub mod settings;
 pub mod setup;
 pub mod source;
 pub mod staging;
+pub mod start_page;
 pub mod state;
 mod writer;
 

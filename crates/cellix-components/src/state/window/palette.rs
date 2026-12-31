@@ -10,6 +10,7 @@
 //! The rest open surfaces of the server's own view, which a state window doesn't draw yet, or
 //! act on the server's process, as Quit would.
 
+mod folders;
 mod quick;
 
 use std::collections::HashMap;
@@ -137,11 +138,16 @@ enum Entry {
     Task(usize),
     Recent(usize),
     Todo(usize),
+    Folder(usize),
+    FolderNote(usize),
 }
 
 impl Entry {
     fn divider(self) -> bool {
-        matches!(self, Self::Gap | Self::Header(_) | Self::TaskHeader(_))
+        matches!(
+            self,
+            Self::Gap | Self::Header(_) | Self::TaskHeader(_) | Self::FolderNote(_)
+        )
     }
 }
 
@@ -149,6 +155,7 @@ impl Entry {
 /// the first in view.
 #[derive(Debug, Default)]
 struct Open {
+    folders: Option<Box<folders::Folders>>,
     files: Option<Box<quick::Files>>,
     tasks: Option<TaskList>,
     recent: Option<RecentList>,
@@ -181,6 +188,10 @@ pub struct Palette {
     pub(super) quick: bool,
     disabled_starters: cellix_wire::state::DisabledStarters,
     tasks: bool,
+    /// New Document, the guide and VS Code's settings (1.107).
+    start: bool,
+    /// A terminal's window: Desktop opens folders itself.
+    framed: bool,
     recent: bool,
     walking: bool,
     preview: Option<quick::Origin>,
@@ -286,6 +297,8 @@ impl Palette {
                             | Command::ListAgents
                             | Command::ToggleSidebar
                     ))
+                || (self.start && super::start_page::command(command))
+                || (self.start && self.framed && command == Command::OpenWorkspace)
                 || (self.recent && command == Command::OpenRecent)
                 || (self.tasks
                     && matches!(
@@ -338,6 +351,7 @@ impl Palette {
         let keys = crate::keys::shortcuts(&self.keybindings).into_iter();
         let keys = keys.filter_map(|s| Some((s.command, s.keys.first()?.clone())));
         let mut open = Open {
+            folders: None,
             files: None,
             quick_commands: false,
             agents: None,
@@ -366,6 +380,7 @@ impl Palette {
 
     pub(super) fn browse_pictures(&mut self, serial: u64) {
         self.open = Some(Open {
+            folders: None,
             files: None,
             quick_commands: false,
             agents: None,
@@ -433,6 +448,9 @@ impl Palette {
             let shown = match open.items[index] {
                 Entry::Gap => Row::Gap,
                 Entry::Header(name) => Row::Header(name.into()),
+                Entry::Folder(index) | Entry::FolderNote(index) => {
+                    open.folders.as_ref().unwrap().row(index, typed, theme)
+                }
                 Entry::File(index) => open.files.as_ref().unwrap().row(index, _picked, theme),
                 Entry::Todo(index) => {
                     let row = &open.todo_choices.as_ref().unwrap()[index];
@@ -497,6 +515,8 @@ impl Open {
             query: &self.query,
             hint: if files.is_some() {
                 palette::QUICK_HINT
+            } else if self.folders.is_some() {
+                palette::FOLDERS_HINT
             } else if self.todo_choices.is_some() {
                 "Open a to-do"
             } else if self.recent.is_some() {
@@ -521,12 +541,19 @@ impl Open {
                         .as_ref()
                         .filter(|p| p.limited)
                         .map(|_| "First pictures only")
+                })
+                .or_else(|| {
+                    let row = self.picked_folder().filter(|_| !self.query.is_empty())?;
+                    palette::folder_status(row)
                 }),
-            icons: files.is_some() || self.recent.is_some(),
-            floating: false,
+            icons: files.is_some() || self.recent.is_some() || self.folders.is_some(),
+            floating: self.folders.is_some(),
             nothing: match self.query.is_empty() {
                 _ if files.is_some_and(|f| f.list.as_ref().is_none_or(|l| l.walking)) => {
                     "Looking for files…"
+                }
+                _ if self.folders.as_ref().is_some_and(|f| f.list.is_none()) => {
+                    "Looking for folders…"
                 }
                 _ if self.tasks.as_ref().is_some_and(|t| t.rows.is_empty()) => {
                     "Looking for project commands…"
@@ -563,6 +590,11 @@ impl Open {
     /// Lists what fits what's typed, best first, from the top: with nothing typed, the list
     /// in its own order, the first command picked.
     fn filter(&mut self) {
+        // The rows stay until those for what's typed now are here.
+        if let Some(folders) = &mut self.folders {
+            folders.changed();
+            return;
+        }
         if let Some(files) = &mut self.files {
             files.changed();
             self.items.clear();
@@ -586,7 +618,12 @@ impl Open {
                     Entry::Layout(at) => {
                         Some((palette::fuzzy_score(&typed, &self.layouts[*at].0)?, i))
                     }
-                    Entry::Gap | Entry::Header(_) | Entry::File(_) | Entry::TaskHeader(_) => None,
+                    Entry::Gap
+                    | Entry::Header(_)
+                    | Entry::File(_)
+                    | Entry::Folder(_)
+                    | Entry::FolderNote(_)
+                    | Entry::TaskHeader(_) => None,
                     Entry::Todo(index) => Some((
                         palette::fuzzy_score(&typed, &self.todo_choices.as_ref()?[*index].label)?,
                         i,
@@ -677,10 +714,9 @@ impl Open {
 
 impl Window {
     fn task_size(&self) -> (u16, u16) {
-        self.side
-            .open_area(self.size, self.tree_width(), self.compact())
-            .map(|area| self.side.grouped(area))
-            .map_or((80, 24), |area| (area.body.w.max(1), area.body.h.max(1)))
+        let area = self.side.open_area(self.size, self.side_left(), false);
+        let body = self.side.grouped(area).body;
+        (body.w.max(1), body.h.max(1))
     }
 
     /// The query can be edited before the rows arrive. A late reply
@@ -772,6 +808,8 @@ impl Window {
 
     pub(super) fn open_commands(&mut self, replica: &Replica) {
         self.palette.recent = replica.minor >= RECENT_SINCE;
+        self.palette.framed = self.foot.framed;
+        self.palette.start = replica.minor >= cellix_wire::start_page::SINCE;
         self.palette.tasks = replica.minor >= PROJECT_TASKS_SINCE;
         self.palette.disabled_starters = replica.shell.disabled_starters;
         self.palette.quick = replica.minor >= cellix_wire::state::QUICK_SINCE;
@@ -886,6 +924,7 @@ impl Window {
             match key.key {
                 InputKey::Esc => self.palette.close(),
                 InputKey::Enter => out.extend(self.run_picked(replica, measure)),
+                key if folders::goes_in(key) && open.folders.is_some() => open.enter_folder(),
                 _ => {
                     open.key(key);
                     self.quick_mode(replica);
@@ -915,6 +954,8 @@ impl Window {
             MouseKind::ScrollUp => open.wheel(-1),
             MouseKind::ScrollDown => open.wheel(1),
             MouseKind::Left => match open.press(screen, (x, y), measure) {
+                // The rows of an earlier search go as this one's come.
+                Pressed::Pick if open.folders.as_ref().is_some_and(|f| !f.current()) => {}
                 Pressed::Pick => return self.run_picked(replica, measure),
                 Pressed::Stay => {}
                 Pressed::Outside => self.palette.close(),
@@ -929,6 +970,10 @@ impl Window {
     fn run_picked(&mut self, replica: &mut Replica, measure: &dyn Measure) -> Vec<Out> {
         if let Some(files) = self.palette.open.as_mut().and_then(|o| o.files.as_mut()) {
             files.enter = true;
+            return Vec::new();
+        }
+        if let Some(folders) = self.palette.open.as_mut().and_then(|o| o.folders.as_mut()) {
+            folders.enter = true;
             return Vec::new();
         }
         if let Some(open) = self.palette.open.as_ref() {
@@ -1131,6 +1176,12 @@ impl Window {
             });
             self.fill_todo_picker();
             return Some(self.watch_todos(replica));
+        }
+        if let Some(out) = self.folder_command(replica, command) {
+            return Some(out);
+        }
+        if let Some(out) = self.start_command(replica, command) {
+            return Some(out);
         }
         if command == Command::OpenRecent {
             if replica.minor < RECENT_SINCE {

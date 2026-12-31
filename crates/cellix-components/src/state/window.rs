@@ -51,6 +51,7 @@ mod side;
 mod side_groups;
 mod source;
 mod start;
+mod start_page;
 mod stopped;
 mod suggesting;
 mod todos;
@@ -142,6 +143,8 @@ pub fn token_colour(theme: &Theme, token: Token) -> Rgb {
 /// What a press at a place acts on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Hit {
+    /// A row of the page of a window with nothing open.
+    Start(crate::start_page::Do),
     AgentsHeader(crate::agents_page::Press),
     View(usize),
     Setup,
@@ -291,6 +294,8 @@ pub struct Window {
     going: Option<(ObjectId, Option<u32>)>,
     /// What's `going` was opened by an agent: the keyboard stays where it is (1.107).
     brought: bool,
+    /// It has said how to get back from the side pane to the file.
+    explained: bool,
     /// Ctrl or Cmd was held at the last move, so a press opens what the output names there.
     pub opens_links: bool,
     /// The workspace's question, over everything while it's asked.
@@ -462,6 +467,7 @@ impl Window {
             views_above: false,
             opening: None,
             launching: None,
+            explained: false,
             going: None,
             brought: false,
             opens_links: false,
@@ -704,6 +710,49 @@ impl Window {
             ) && self.size.0 < crate::tree::PAGE_COMPACT_WIDTH)
     }
 
+    /// Whether the side pane takes the editor's whole room without being maximized, so what
+    /// opens there needs the keyboard to be seen.
+    fn side_covers(&self) -> bool {
+        self.side.covers(self.size, self.side_left(), false)
+    }
+
+    /// Brings a view up in the side pane, from behind a drawer over a narrow window.
+    fn show_panel(&mut self, panel: side::Panel) {
+        self.drawer_away();
+        let covers = self.side_covers();
+        self.side.show(panel, covers);
+    }
+
+    /// Puts away a drawer that stands over the whole of a narrow window.
+    fn drawer_away(&mut self) {
+        if self.compact() && self.tree_width() > 0 {
+            self.sidebar_drawer = false;
+            self.tree_hidden = true;
+        }
+    }
+
+    /// Whether its cards are short: in a window about as narrow as Claude Code leaves, or
+    /// under the file.
+    fn short_cards(&self) -> bool {
+        self.size.0 < crate::page_menu::DOCK_WIDTH
+            || self.layout().side.is_some_and(|side| side.under)
+    }
+
+    /// The columns left of the side pane. A drawer in a crowded window stands over the file
+    /// and not the pane, which keeps its place as one comes and goes.
+    fn side_left(&self) -> u16 {
+        let sidebar = if self.needs_drawer() && !self.compact() {
+            0
+        } else {
+            self.tree_width()
+        };
+        if sidebar > 0 {
+            sidebar
+        } else {
+            self.rail_alone()
+        }
+    }
+
     fn needs_drawer(&self) -> bool {
         self.compact() || self.side.crowded(self.size.0)
     }
@@ -728,14 +777,6 @@ impl Window {
                 (w / 4).clamp(crate::tree::LEAST_WIDTH, crate::tree::WIDTH)
             }
             .min(w.saturating_sub(1));
-            // Preserve a pane that fitted before the rail. Narrow the drawer
-            // to its minimum first, then leave out the rail if necessary.
-            if rail != 0 && self.side.area(self.size, width, false).is_some() {
-                return (crate::tree::LEAST_WIDTH + rail..=width + rail)
-                    .rev()
-                    .find(|&left| self.side.area(self.size, left, false).is_some())
-                    .unwrap_or(width);
-            }
             return width + rail;
         }
         if !self.tree_on || self.tree_hidden || self.needs_drawer() {
@@ -766,26 +807,33 @@ impl Window {
         let left = if sidebar > 0 {
             sidebar
         } else {
-            self.rail_alone(full)
+            self.rail_alone()
         };
-        // The side pane takes its room off the right first; the editor has what's left.
-        let compact = full || self.compact();
-        let side = (!alone)
-            .then(|| self.side.area(self.size, left, compact))
+        // The side pane takes its room off the right first, or off the foot; the editor has
+        // what's left. A drawer over a narrow window stands over it, unless it has the keys.
+        let hidden = alone || self.compact() && sidebar > 0 && !self.side.focused;
+        let beside = if full { left } else { self.side_left() };
+        let side = (!hidden)
+            .then(|| self.side.area(self.size, beside, full))
             .flatten()
             .map(|area| self.side.grouped(area));
-        let right = side.map_or(w, |s| s.divider.x);
+        let under = side.filter(|s| s.under);
+        let right = (side.filter(|s| !s.under))
+            .map_or(w, |s| s.divider.x)
+            .max(left);
+        // The row the editor's part ends at.
+        let foot = under.map_or(h.saturating_sub(1), |s| s.divider.y);
         let width = right.saturating_sub(left);
         let strip = self.strip_row();
         let body = Rect::new(
             left,
             1 + strip,
             width,
-            h.saturating_sub(2 + strip + self.plan_rows(width)),
+            foot.saturating_sub(1 + strip + self.plan_rows(width)),
         );
         let panes = self.pane_areas(body);
         Layout {
-            tree: (sidebar > 0).then(|| self.sidebar_body(sidebar, h.saturating_sub(1))),
+            tree: (sidebar > 0).then(|| self.sidebar_body(sidebar, foot)),
             tabs: Rect::new(left, 0, right.saturating_sub(left), 1),
             panes,
             status: Rect::new(0, h.saturating_sub(1), w, 1),
@@ -989,6 +1037,7 @@ impl Window {
         self.take_todo_dialog(applied);
         self.take_picker_list(replica, applied);
         self.take_quick(replica, applied);
+        self.take_folders(replica, applied);
         self.go(replica);
         self.found(replica, applied);
         self.suggested(replica, applied);
@@ -1203,6 +1252,7 @@ impl Window {
         out.extend(self.follow_find(replica));
         out.extend(self.watch_words(replica));
         out.extend(self.watch_quick(replica));
+        out.extend(self.watch_folders(replica));
         out
     }
 
@@ -1252,6 +1302,7 @@ impl Window {
             self.said = Some(words);
         }
         self.remote.refused(reply.serial);
+        self.folders_reply(reply.serial);
         if !matches!(reply.outcome, cellix_wire::state::Outcome::Done) {
             self.quick_refused(reply.serial);
             if self.asking_reviewers == Some(reply.serial) {
@@ -1475,7 +1526,10 @@ impl Window {
                 self.project.panel.draw(grid, area, hover, measure, &theme);
                 self.project.panel.focus = focus;
             } else {
-                (self.tree).draw(look, replica, area, hover, grid, &mut self.hits);
+                let new_keys =
+                    (self.bindings).hint(cellix_input::Command::NewDocument, "Ctrl+N", false);
+                let about = (hover, new_keys.as_deref());
+                (self.tree).draw(look, replica, area, about, grid, &mut self.hits);
             }
             if area.y > 1 {
                 crate::tree::raise_heading(grid, painted, area);
@@ -1534,6 +1588,9 @@ impl Window {
                 grid,
                 &mut self.hits,
             );
+        }
+        if !page {
+            self.draw_start(replica, &layout, look, grid);
         }
         for (i, area) in layout.panes.iter().enumerate() {
             // Behind the one that has the window.
@@ -1610,7 +1667,7 @@ impl Window {
             // The + stays lit for its menu, including while the pointer is over a row.
             let strip_hover = self.menu.as_ref().map_or(hover, |menu| menu.from);
             let from = grid.painted_so_far();
-            let kept = self.corner_room(replica, area.tabs.right(), measure);
+            let kept = self.side_room(replica, area, measure);
             let grouped = !self.side.group_rects(area).is_empty();
             if grouped {
                 self.draw_groups(look, replica, (area, kept), strip_hover, grid);
@@ -1677,10 +1734,12 @@ impl Window {
                     // Maximizing gives this pane width and no height, so it's offered only
                     // where width is what the command wants for.
                     let full = self.side.open_area(self.size, 0, true);
-                    let by = full.map_or(0, |full| full.body.w.saturating_sub(area.body.w));
+                    let by = full.body.w.saturating_sub(area.body.w);
+                    // Under the file it gives it the file's rows too.
+                    let taller = area.under && full.body.h > area.body.h;
                     let helps = !self.side.maximized
-                        && by > 0
-                        && part.permission_shows_if_wider(ask, by, look.measure);
+                        && (taller
+                            || by > 0 && part.permission_shows_if_wider(ask, by, look.measure));
                     let command = crate::acp::asks_command(&ask.heading);
                     cramped = Some((crate::acp::cramped_words(command, !helps), helps));
                 }
@@ -1688,6 +1747,12 @@ impl Window {
             // The window's own ground between the file and the pane, as on frames. Last, as cards
             // fill their whole panel, this column too.
             grid.fill(area.divider, theme.activity);
+            if area.under {
+                self.side.draw_stacked_lines(look, area, grid);
+                // First of all, over the file's last row. The rest of its own row comes last.
+                let line = Rect::new(area.tabs.x, area.tabs.y - 1, area.tabs.w, 1);
+                self.hits.insert(0, (line, Hit::SideLine));
+            }
         }
         self.draw_corner(grid, look, replica);
         self.draw_plan(
@@ -1700,6 +1765,9 @@ impl Window {
         // frame route draws them: their edges after what's on them, before what floats over.
         if !measure.in_cells() && !agents {
             sheet_edges(&theme, &layout, w, grid);
+        }
+        if let Some(area) = layout.side {
+            self.side.draw_drag(look, area, grid);
         }
         self.draw_stopped(grid, look, replica);
         // As the frame route's status row: what's said at the left, where the caret is at the
@@ -1799,6 +1867,10 @@ impl Window {
         let attention = said.is_empty() && self.foot.waiting > 0 && !inspecting;
         if attention {
             said = format!("An agent needs you ({})", self.foot.waiting);
+        }
+        // Hints only help a window with nothing in it yet.
+        if said.is_empty() && !inspecting && !page && replica.shell.start.is_some() {
+            said = self.start_hints();
         }
         // As the frame route's foot: the branch and the count of problems at its start, and
         // Workspaces, Compass, the bell, Settings and Quit at its end, by the same pixels.
@@ -1991,8 +2063,13 @@ impl Window {
     /// elsewhere and while a question, the palette or a menu stands over the window. Clients ask for
     /// it after each input.
     pub fn pointer(&self, replica: &Replica) -> Pointer {
+        let across = if self.layout().side.is_some_and(|side| side.under) {
+            Pointer::NsResize
+        } else {
+            Pointer::EwResize
+        };
         if self.side.dragging {
-            return Pointer::EwResize;
+            return across;
         }
         if let (Some(pointer), true) = (self.cut_pointer(None), self.side.cut.is_some()) {
             return pointer;
@@ -2068,7 +2145,7 @@ impl Window {
             return Pointer::Pointer;
         }
         match self.hit(x, y) {
-            Some(Hit::SideLine) => Pointer::EwResize,
+            Some(Hit::SideLine) => across,
             // The bar's words take a bar, as a box's do; its buttons and switches the arrow,
             // as the frame route's.
             Some(Hit::Find) => {
@@ -3021,8 +3098,8 @@ impl Window {
                 if self.side.dragging {
                     match kind {
                         MouseKind::Drag => {
-                            let left = self.layout().tabs.x;
-                            self.side.drag(at.0, self.size.0, left);
+                            let left = self.side_left();
+                            self.side.drag(at, self.size, left);
                         }
                         MouseKind::Up => self.side.dragging = false,
                         _ => {}
@@ -3667,6 +3744,7 @@ impl Window {
                     Vec::new()
                 }
                 Some(Hit::Close(id)) => self.act_on(replica, id, Action::Close),
+                Some(Hit::Start(what)) => self.press_start(replica, what),
                 Some(Hit::Entry(row)) => {
                     match self.tree.press(replica, row, (mods.ctrl, mods.shift)) {
                         // The file comes in front of Compass's page or Review's, which closes.
@@ -3982,11 +4060,14 @@ impl Window {
             self.opening = None;
             self.side.bring();
             // The output of a build is watched while the editor keeps the keys.
-            self.side.focused = !program.task || self.compact();
+            self.side.focused = !program.task || self.side_covers();
             self.side.active = Some(id);
-            if program.acp
-                && self.file().is_some()
+            // The first time something starts, how the two sides work together, its key first:
+            // where there's little room, what's cut is the name and not the key.
+            if !program.task
+                && !program.browser
                 && self.said.is_none()
+                && !std::mem::replace(&mut self.explained, true)
                 && let Some(key) =
                     self.bindings
                         .hint(cellix_input::Command::FocusAgent, "Ctrl+`", false)
@@ -4106,9 +4187,19 @@ const SHEET_RADIUS: u8 = 28;
 fn sheet_edges(theme: &Theme, layout: &Layout, w: u16, grid: &mut Grid) {
     let rows = f32::from(layout.status.y);
     let left = f32::from(layout.tabs.x);
-    let right = layout.side.map_or(w, |side| side.divider.x);
+    let under = layout.side.is_some_and(|side| side.under);
+    // Under the file, the pane is the lower part of the file's sheet. A drawer over the file
+    // stands where that was.
+    if layout
+        .side
+        .is_some_and(|side| side.under && side.tabs.x != layout.tabs.x)
+    {
+        return;
+    }
+    let beside = layout.side.filter(|_| !under);
+    let right = beside.map_or(w, |side| side.divider.x);
     let main = Bounds::cells(left, 0.0, f32::from(right) - left, rows);
-    let side = layout.side.map(|side| {
+    let side = beside.map(|side| {
         let x = f32::from(side.divider.x) + if side.divider.w > 0 { 0.5 } else { 0.0 };
         Bounds::cells(x, 0.0, f32::from(w) - x, rows)
     });

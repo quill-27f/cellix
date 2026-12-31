@@ -58,7 +58,7 @@ fn keys(programs: &[ProgramTab]) -> Vec<String> {
 /// Whether `area` is the Agents layout's: its panes stand under the header, and the side
 /// pane's start at the window's top.
 fn agents(area: SideArea) -> bool {
-    area.divider.y > 0
+    area.divider.y > 0 && !area.under
 }
 
 impl Side {
@@ -119,7 +119,7 @@ impl Side {
                 return inner;
             }
         }
-        let beside = r.x == area.divider.x && r.w > 1;
+        let beside = !area.under && r.x == area.divider.x && r.w > 1;
         let left = match self.sheet.filter(|_| beside) {
             Some((col, line)) => crate::side_pane::sheet_air(r.w, col, line),
             None => 1,
@@ -266,7 +266,7 @@ impl Window {
         &mut self,
         look: Look,
         replica: &Replica,
-        (area, kept): (SideArea, u16),
+        (area, kept): (SideArea, super::side::Room),
         hover: Option<(u16, u16)>,
         grid: &mut Grid,
     ) {
@@ -278,7 +278,7 @@ impl Window {
         for &(g, r) in &rects {
             grid.fill(r, look.theme.sidebar);
             let end = if r.y == whole.y && r.right() == whole.right() {
-                r.right().saturating_sub(kept)
+                r.right().saturating_sub(kept.end)
             } else {
                 r.right()
             };
@@ -353,6 +353,7 @@ impl Window {
             divider: Rect::new(whole.x, whole.y, 0, whole.h),
             tabs: Rect::new(whole.x, whole.y, whole.w, 1),
             body: Rect::new(whole.x, whole.y + 1, whole.w, whole.h.saturating_sub(1)),
+            under: false,
         }
     }
 

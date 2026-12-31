@@ -10,6 +10,7 @@ use cellix_wire::state::{ObjectId, TREE, Watch};
 
 use super::Hit;
 use crate::look::Look;
+use crate::start_page::Do;
 use crate::state::replica::Replica;
 use crate::tree::{self as drawn, HEADER_ROWS};
 
@@ -167,7 +168,7 @@ impl Tree {
         look: Look,
         replica: &Replica,
         area: Rect,
-        hover: Option<(u16, u16)>,
+        (hover, new_keys): (Option<(u16, u16)>, Option<&str>),
         grid: &mut Grid,
         hits: &mut Vec<(Rect, Hit)>,
     ) {
@@ -175,6 +176,12 @@ impl Tree {
         let header = (shell.root.as_str(), shell.branch.as_deref());
         drawn::draw_header(look, area, header, (hover, false), grid);
         let items = self.items(replica);
+        let offers = replica.minor >= cellix_wire::start_page::SINCE;
+        if items.is_empty() && replica.folder(TREE).is_some() && offers {
+            drawn::draw_empty(look, area, new_keys, hover, grid);
+            let rows = drawn::empty_rows(area);
+            hits.extend(rows.map(|(row, (_, command))| (row, Hit::Start(Do::Run(command)))));
+        }
         self.top = self.top.min(items.len().saturating_sub(1));
         let shown = &items[self.top.min(items.len())..];
         let shown = &shown[..shown.len().min(Self::rows(area))];

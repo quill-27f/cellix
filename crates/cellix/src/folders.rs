@@ -12,7 +12,7 @@ pub const OPEN_LAST: &str = "open last time";
 const BESIDE: &str = "beside this one";
 const IN_HOME: &str = "in home";
 /// The folder a typed path names, offered first.
-pub const THIS_FOLDER: &str = "this folder";
+pub use cellix_wire::folders::THIS_FOLDER;
 /// Enough to choose from without walking anything big.
 const MOST: usize = 400;
 
@@ -59,8 +59,7 @@ impl Picker {
 
     pub fn palette(mut self) -> Palette {
         let items = self.items_for("").unwrap_or_default();
-        let mut palette =
-            Palette::asking(items, "Folder or path to open or create · Tab goes into it");
+        let mut palette = Palette::asking(items, cellix_components::palette::FOLDERS_HINT);
         palette.folders = Some(Box::new(self));
         palette
     }
@@ -197,6 +196,59 @@ impl Picker {
     }
 }
 
+/// What one state window's folder finder lists. The paths stay here, and a pick names a row
+/// of the last search.
+#[derive(Default)]
+pub(crate) struct Finder {
+    search: u64,
+    palette: Option<Box<Palette>>,
+}
+
+impl std::fmt::Debug for Finder {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let mut shown = f.debug_struct("Finder");
+        shown.field("search", &self.search).finish_non_exhaustive()
+    }
+}
+
+impl Finder {
+    /// Gives the list of a search, or the folder picked.
+    pub(crate) fn press(
+        &mut self,
+        serial: u64,
+        press: cellix_wire::folders::Press,
+        open: impl FnOnce() -> Palette,
+    ) -> Result<Result<cellix_wire::folders::List, Chosen>, String> {
+        use cellix_wire::folders::{List, Press};
+        match press {
+            Press::Search {
+                fresh,
+                text,
+                starts,
+            } => {
+                if fresh {
+                    self.palette = None;
+                }
+                let palette = self.palette.get_or_insert_with(|| Box::new(open()));
+                let (rows, selected) = palette.list_folders(&text, starts);
+                self.search = serial;
+                Ok(Ok(List {
+                    search: serial,
+                    rows,
+                    selected,
+                }))
+            }
+            Press::Pick { search, row } => {
+                let mut palette = (self.palette.take())
+                    .filter(|_| search == self.search)
+                    .ok_or("Look for the folder again")?;
+                Chosen::open(palette.listed_folder(row)?).map(Err)
+            }
+            Press::Unknown => Err("Not something this server does".into()),
+        }
+    }
+}
+
 /// The folder to open, with the optional survey and the result of git init.
 pub struct Chosen {
     pub path: PathBuf,
@@ -226,6 +278,17 @@ impl Chosen {
             .filter(|p| p.is_dir())
             .ok_or_else(|| format!("Workspace folder is unavailable: {}", path.display()))?;
         Ok(Self { path, survey, note })
+    }
+
+    /// What it asks of the client's workspaces, and what to say of it.
+    pub(crate) fn request(self) -> (crate::app::WorkspaceRequest, Option<String>) {
+        use crate::app::WorkspaceRequest;
+        let request = if self.survey {
+            WorkspaceRequest::SetupHarness(self.path)
+        } else {
+            WorkspaceRequest::Open(self.path)
+        };
+        (request, self.note)
     }
 }
 
@@ -263,8 +326,8 @@ impl NewOption {
     /// What it's called, with what it does after it.
     pub fn words(self) -> (&'static str, &'static str) {
         match self {
-            Self::Git => ("Start a git repository", "to track changes"),
-            Self::Harness => ("Set up a project harness", "agents and a reviewer"),
+            Self::Git => cellix_components::palette::START_GIT,
+            Self::Harness => cellix_components::palette::START_HARNESS,
         }
     }
 }

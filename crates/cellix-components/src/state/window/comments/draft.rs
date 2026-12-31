@@ -198,7 +198,7 @@ impl Window {
         match self.comment_on_file(replica) {
             Err(why) => self.said = Some(why.into()),
             Ok(writing) => {
-                self.side.show(Panel::Comments, self.compact());
+                self.show_panel(Panel::Comments);
                 self.side.focused = true;
                 self.comments.lit = None;
                 self.comments.words = None;
@@ -224,7 +224,7 @@ impl Window {
         }
         let selection = format!("Compass recommendation {}\n{}", rec.id, rec.title);
         self.compass.sidebar = false;
-        self.side.show(Panel::Comments, self.compact());
+        self.show_panel(Panel::Comments);
         if let Some(card) = replica.comments.as_ref().and_then(|s| {
             s.threads
                 .iter()
@@ -355,7 +355,7 @@ impl Window {
         self.comments.pictures.clear_draft();
         self.comments.emoji = None;
         self.comments.reveal = false;
-        self.side.focused = self.compact();
+        self.side.focused = self.side_covers();
     }
 
     fn send_comment(&mut self, replica: &Replica) -> Vec<Out> {
@@ -596,7 +596,7 @@ impl Window {
                 let (hit, at, origin) = self.comments.with_list(
                     shown,
                     path(self, replica).as_deref(),
-                    self.compact(),
+                    self.short_cards(),
                     (area, measure),
                     |list| {
                         let top = self.comments.top;

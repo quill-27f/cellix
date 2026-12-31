@@ -131,7 +131,7 @@ fn the_rail_leaves_room_for_comments_beside_the_tasks() {
         );
         let tree = a.state.window.layout().tree.unwrap();
         assert!(tree.w >= cellix_components::tree::LEAST_WIDTH);
-        assert_eq!(tree.x > 0, width >= 100);
+        assert!(tree.x > 0, "the rail stays, as on frames: {width}");
     }
 }
 
@@ -639,6 +639,21 @@ fn state_todo_compact_discussion_never_paints_a_hidden_tabs_close_on_the_task_co
     linked_row(dir.path(), "Publish", "notes.txt");
     let mut a = StateClient::attach(&mut core, (58, 34));
     settle(&mut core, &mut [&mut a]);
+    // With room to stand under the file, the discussion takes the drawer's place.
+    choose(&mut a, "Show To-dos");
+    settle(&mut core, &mut [&mut a]);
+    right_click_task(&mut a, "Publish");
+    press_word(&mut a, "Open Discussion");
+    settle(&mut core, &mut [&mut a]);
+    assert_eq!(a.state.window.lit_comment(), Some(47));
+    assert!(a.state.window.layout().tree.is_none());
+    let side = a.state.window.layout().side.unwrap();
+    assert!(side.under && a.grid.text().contains("Discussion"));
+    // In a window too short for that it covers it.
+    a.state.window.side.put_away();
+    let out = a.state.resize((58, 16));
+    a.out(out);
+    settle(&mut core, &mut [&mut a]);
     choose(&mut a, "Show To-dos");
     settle(&mut core, &mut [&mut a]);
     let area = a.state.window.layout().tree.unwrap();
@@ -651,10 +666,9 @@ fn state_todo_compact_discussion_never_paints_a_hidden_tabs_close_on_the_task_co
     };
     let title = header(&a);
     assert!(title.contains("0 of 1"), "{title}");
-    right_click_task(&mut a, "Publish");
-    press_word(&mut a, "Open Discussion");
+    a.state.window.side.bring();
     settle(&mut core, &mut [&mut a]);
-    assert_eq!(a.state.window.lit_comment(), Some(47));
+    a.draw();
     assert_eq!(a.state.window.layout().tabs.w, 0);
     assert_eq!(header(&a), title);
     let measure = cellix_render::FontMeasure::new(19, 56).with_type_row(40);
