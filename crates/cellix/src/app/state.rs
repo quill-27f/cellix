@@ -702,6 +702,29 @@ impl App {
         })
     }
 
+    pub(crate) fn state_mention(
+        &mut self,
+        id: ObjectId,
+        revision: u64,
+        from: u64,
+        to: u64,
+    ) -> Result<(), String> {
+        let index = self.state_index(id).ok_or("That file was closed")?;
+        self.state_in_view(index)?;
+        let buffer = &self.editors[index].buffer;
+        let rope = buffer.rope();
+        let boundary = |at: u64| {
+            at <= rope.len_bytes() as u64
+                && rope.char_to_byte(rope.byte_to_char(at as usize)) == at as usize
+        };
+        if buffer.revision() != revision || from >= to || !boundary(from) || !boundary(to) {
+            return Err("The selection changed. Select the words again".into());
+        }
+        let line = |at| rope.byte_to_line(at as usize);
+        self.mention_lines(index, line(from), line(to))?;
+        Ok(())
+    }
+
     pub(crate) fn state_buffer(&self, id: ObjectId) -> Option<&Buffer> {
         self.state_index(id).map(|i| &self.editors[i].buffer)
     }

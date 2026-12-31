@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use cellix_components::margin::{self, Edited};
+pub use cellix_core::cells::{CellBlock, CellForm};
 use cellix_core::{Buffer, Motion, Selection, Selections};
 use cellix_doc::cells::{Area, CellEdit, Package};
 use cellix_doc::changes::{self, Change, Kind, Syntax};
@@ -162,27 +163,6 @@ struct PageCache {
 
 /// The table or block of code each row is part of, as the source line it starts on, how far
 /// right it reaches, and whether the row moves sideways with it. None for the rest.
-/// What a table is written as, for merging and colouring its cells.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum CellForm {
-    Tex,
-    Html,
-    /// A Markdown table, which can't merge or colour cells until it's an HTML table.
-    Markdown,
-}
-
-/// The cells a selection takes in a table, from one place to another, each a row and a column.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct CellBlock {
-    pub form: CellForm,
-    pub from: (usize, usize),
-    pub to: (usize, usize),
-    /// How many cells it takes.
-    pub cells: usize,
-    /// Whether any of them is merged.
-    pub merged: bool,
-}
-
 fn blocks_of(rows: &[Row]) -> Vec<Option<(usize, f32, bool)>> {
     let mut blocks = vec![None; rows.len()];
     let mut index = 0;
@@ -5276,6 +5256,19 @@ impl Editor {
         let first = (0..=line).rev().find(opens)?;
         let last = (line..rope.len_lines()).find(closes)?;
         (first..=last).find(names)
+    }
+
+    pub fn menu_about(&self, notebook: bool) -> cellix_components::page_menu::About {
+        cellix_components::page_menu::About {
+            selected: self.selected_text().is_some(),
+            change: self.change_at_caret().is_some(),
+            image: self.image_at_caret(),
+            notebook,
+            table: self.table_at_caret().is_some(),
+            block: self.cell_block(),
+            data: !self.dialect().is_writing(),
+            latex: self.dialect() == Dialect::Latex,
+        }
     }
 
     pub fn image_at_caret(&self) -> bool {

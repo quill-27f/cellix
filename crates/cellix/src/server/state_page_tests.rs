@@ -546,3 +546,163 @@ fn a_state_windows_menu_leaves_no_word_as_a_shard_beside_it() {
         a.key(cellix_wire::Key::Esc, false);
     }
 }
+
+fn page_mouse(a: &mut StateClient, word: &str, kind: MouseKind, mods: Mods) {
+    let area = a.state.window.layout().panes[0];
+    let (x, y) = (area.y..area.bottom())
+        .find_map(|y| {
+            let row = a.grid.row_text(y);
+            row.find(word).map(|i| (row[..i].chars().count(), y))
+        })
+        .unwrap_or_else(|| panic!("missing {word} in {}", a.grid.text()));
+    a.input(Input::Mouse {
+        kind,
+        // The left edge is the insertion point before this letter, as in App::mouse.
+        x: x as f32,
+        y: y as f32 + 0.5,
+        steps: 1,
+        mods,
+    });
+}
+
+#[test]
+fn a_state_pages_menu_keeps_the_selection_and_folds_its_tools_when_docked() {
+    for size in [(70, 32), (120, 45)] {
+        let (_dir, mut core, mut a) = opened(README, size);
+        press_word(&mut a, "words");
+        for _ in 0..5 {
+            a.input(Input::Key {
+                key: Key::Right,
+                mods: Mods {
+                    shift: true,
+                    ..Default::default()
+                },
+                repeat: false,
+            });
+        }
+        page_mouse(&mut a, "ords", MouseKind::Right, Default::default());
+        let shown = a.grid.text();
+        for label in [
+            "Cut",
+            "Copy",
+            "Paste",
+            "Show Source",
+            "Add Comment",
+            "Send Selection to Agent",
+        ] {
+            assert!(shown.contains(label), "{label} missing in {shown}");
+        }
+        if size.0 < 80 {
+            assert!(
+                shown.contains("Format") && shown.contains("Insert") && !shown.contains("Bold"),
+                "{shown}"
+            );
+            press_word(&mut a, "Format");
+            assert!(a.grid.text().contains("Code Block"), "{}", a.grid.text());
+        } else {
+            assert!(shown.contains("Insert Table"), "{shown}");
+        }
+        press_word(&mut a, "Bold");
+        settle(&mut core, &mut [&mut a]);
+        assert_eq!(
+            buffer_text(&core, "README.md"),
+            README.replace("words", "**words**")
+        );
+    }
+}
+
+#[test]
+fn a_state_pages_menu_never_edits_a_replacement() {
+    let (_dir, mut core, mut a) = opened(README, (120, 45));
+    let mut b = StateClient::attach(&mut core, (120, 45));
+    settle(&mut core, &mut [&mut a, &mut b]);
+    page_mouse(&mut a, "words", MouseKind::Right, Default::default());
+    b.typed("Replaced ");
+    settle(&mut core, &mut [&mut a, &mut b]);
+    press_word(&mut a, "Bold");
+    settle(&mut core, &mut [&mut a, &mut b]);
+    assert_eq!(
+        buffer_text(&core, "README.md"),
+        format!("Replaced {README}")
+    );
+    assert!(a.grid.text().contains("page changed"), "{}", a.grid.text());
+}
+
+#[test]
+fn a_state_pages_table_conversion_waits_for_its_own_answer() {
+    let table = "| Alpha | Beta |\n|---|---|\n| one | two |\n";
+    let (_dir, mut core, mut a) = opened(table, (150, 44));
+    let mut b = StateClient::attach(&mut core, (150, 44));
+    settle(&mut core, &mut [&mut a, &mut b]);
+    for key in [Key::Esc, Key::Enter] {
+        page_mouse(&mut a, "two", MouseKind::Right, Default::default());
+        press_word(&mut a, "Cell Colour");
+        press_word(&mut a, "Green");
+        settle(&mut core, &mut [&mut a, &mut b]);
+        assert!(a.grid.text().contains("Write as HTML"), "{}", a.grid.text());
+        assert!(!b.grid.text().contains("Write as HTML"));
+        assert_eq!(buffer_text(&core, "README.md"), table);
+        a.key(key, false);
+        settle(&mut core, &mut [&mut a, &mut b]);
+    }
+    let text = buffer_text(&core, "README.md");
+    assert!(
+        text.contains("<td style=\"background:#ccffcc\">two</td>"),
+        "{text}"
+    );
+    a.key(Key::Char('z'), true);
+    settle(&mut core, &mut [&mut a]);
+    assert_eq!(buffer_text(&core, "README.md"), table);
+}
+
+#[test]
+fn a_state_page_does_not_offer_an_unseen_rows_menu() {
+    let (_dir, mut core, mut a) = opened(README, (120, 45));
+    let mut b = StateClient::attach(&mut core, (120, 45));
+    settle(&mut core, &mut [&mut a, &mut b]);
+    a.hold_picture = true;
+    b.typed("Replaced ");
+    settle(&mut core, &mut [&mut a, &mut b]);
+    page_mouse(&mut a, "words", MouseKind::Right, Default::default());
+    assert!(!a.grid.text().contains("Insert Table"), "{}", a.grid.text());
+}
+
+#[test]
+fn the_page_menu_cuts_copies_and_pastes_the_same_words() {
+    let source = "alpha beta gamma\n";
+    let (_dir, mut core, mut a) = opened(source, (120, 44));
+    press_word(&mut a, "beta");
+    // Take the trailing space too so the paste target has one unambiguous boundary.
+    for _ in 0..5 {
+        a.input(Input::Key {
+            key: Key::Right,
+            mods: Mods {
+                shift: true,
+                ..Default::default()
+            },
+            repeat: false,
+        });
+    }
+    for (i, pick) in ["Send Selection to Agent", "Copy", "Cut"]
+        .iter()
+        .enumerate()
+    {
+        page_mouse(&mut a, "eta", MouseKind::Right, Default::default());
+        press_word(&mut a, pick);
+        settle(&mut core, &mut [&mut a]);
+        if i == 0 {
+            assert!(
+                a.grid.text().contains("Claude Code isn't connected"),
+                "{}",
+                a.grid.text()
+            );
+        } else {
+            assert_eq!(a.copied.last().map(String::as_str), Some("beta "));
+        }
+    }
+    assert_eq!(buffer_text(&core, "README.md"), "alpha gamma\n");
+    page_mouse(&mut a, "gamma", MouseKind::Right, Default::default());
+    press_word(&mut a, "Paste");
+    settle(&mut core, &mut [&mut a]);
+    assert_eq!(buffer_text(&core, "README.md"), source);
+}

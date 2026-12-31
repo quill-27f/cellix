@@ -117,12 +117,12 @@ impl Asking {
     pub fn draw(
         &mut self,
         look: Look,
-        replica: &Replica,
+        question: Option<&Question>,
         screen: Rect,
         pointer: Option<(f32, f32)>,
         grid: &mut Grid,
     ) -> bool {
-        let Some(question) = asked(replica) else {
+        let Some(question) = question else {
             self.shown = None;
             self.drawn = None;
             return false;
@@ -186,8 +186,8 @@ impl Asking {
 
     /// The question up, if it's the one presented on `screen`: input in the meantime, between
     /// a question coming and its being seen, answers nothing.
-    fn seen<'a>(&self, replica: &'a Replica, screen: Rect) -> Option<&'a Question> {
-        asked(replica)
+    fn seen<'a>(&self, question: &'a Question, screen: Rect) -> Option<&'a Question> {
+        Some(question)
             .filter(|q| self.presented == Some((q.id, screen)) && self.shown == Some(q.id))
     }
 
@@ -199,11 +199,12 @@ impl Asking {
     pub fn key(
         &mut self,
         measure: &dyn Measure,
-        replica: &Replica,
+        question: &Question,
+        comment: bool,
         screen: Rect,
         key: Key,
     ) -> Option<(ObjectId, usize)> {
-        let question = self.seen(replica, screen)?;
+        let question = self.seen(question, screen)?;
         let (lines, buttons) = parts(measure, screen, question);
         let dialog = shown(question, &lines, &buttons, self.selected, None);
         let on = dialog::shown(measure, screen, &dialog);
@@ -226,7 +227,7 @@ impl Asking {
                 None
             }
             // The local comment confirmation has an explicit Yes key.
-            Key::Char('y' | 'Y') if replica.questions.is_empty() => Some(0),
+            Key::Char('y' | 'Y') if comment => Some(0),
             Key::Char(c) => dialog::letter(
                 question
                     .buttons
@@ -244,11 +245,11 @@ impl Asking {
     pub fn press(
         &mut self,
         measure: &dyn Measure,
-        replica: &Replica,
+        question: &Question,
         screen: Rect,
         at: (f32, f32),
     ) -> Option<(ObjectId, usize)> {
-        let question = self.seen(replica, screen)?;
+        let question = self.seen(question, screen)?;
         let (lines, buttons) = parts(measure, screen, question);
         let dialog = shown(question, &lines, &buttons, self.selected, None);
         dialog::pressed(measure, screen, &dialog, at).map(|i| (question.id, i))

@@ -14,6 +14,7 @@ use crate::state::replica::Replica;
 /// What a row of a link's menu does.
 #[derive(Clone, Debug, PartialEq)]
 pub enum LinkPick {
+    Page(super::page::menu::Target),
     Source(u64, cellix_input::Command),
     EndReview(cellix_wire::remote::Doc, u64),
     Remote(cellix_wire::remote::Press),
@@ -86,6 +87,13 @@ pub enum LinkPick {
 }
 
 impl Choice for LinkPick {
+    fn keys(&self) -> Option<&'static str> {
+        match self {
+            Self::Page(target) => target.keys(),
+            _ => None,
+        }
+    }
+
     fn submenu() -> Self {
         LinkPick::Submenu
     }
@@ -265,6 +273,10 @@ impl Window {
         measure: &dyn Measure,
     ) -> Vec<Out> {
         match pick {
+            LinkPick::Page(target) if self.page.menu_seen => {
+                self.pick_page(replica, target, measure, false)
+            }
+            LinkPick::Page(_) => Vec::new(),
             LinkPick::Source(rev, cmd) => self.source_menu_pick(rev, cmd),
             LinkPick::StartProgram {
                 serial,

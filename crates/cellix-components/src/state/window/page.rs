@@ -3,6 +3,8 @@
 //! and selection as places in the source, so copying, Find, comments and an edit of someone
 //! else's need nothing of their own here.
 
+pub(super) mod menu;
+
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -22,6 +24,19 @@ use crate::theme::Theme;
 /// held, so a longer one is its source.
 const MOST: u64 = 256 << 10;
 
+/// Which layout of a page was actually shown. Another batch can be drawn
+/// under a press before the terminal has put it on the screen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Painted {
+    pane: usize,
+    id: ObjectId,
+    area: Rect,
+    revision: u64,
+    selection: (Place, Place),
+    top: usize,
+    predicted: Option<u64>,
+}
+
 #[derive(Debug)]
 struct Open {
     page: Box<dyn Document>,
@@ -33,6 +48,11 @@ struct Open {
 
 #[derive(Default)]
 pub(super) struct Part {
+    pub(super) painting: Vec<Painted>,
+    pub(super) visible: Vec<Painted>,
+    pub(super) menu_seen: bool,
+    pub(super) confirm: Option<(cellix_wire::state::Question, menu::Target)>,
+    pub(super) replacing: Option<menu::Target>,
     generation: u64,
     pub(super) drawn: Vec<Want>,
     watched: Vec<Want>,
@@ -72,6 +92,11 @@ impl Window {
     }
 
     pub(super) fn take_figures(&mut self, applied: &crate::state::replica::Applied) {
+        if applied.snapshot {
+            self.page.visible.clear();
+            self.page.confirm = None;
+            self.page.replacing = None;
+        }
         let page = &mut self.page;
         if applied.snapshot {
             page.watched.clear();
@@ -203,6 +228,15 @@ impl Window {
         open.page.mark(&found);
         open.page.changed(&changed);
         open.page.draw(grid, area, theme, focused && keys);
+        self.page.painting.push(Painted {
+            pane: i,
+            id,
+            area,
+            revision: open.doc.head.revision,
+            selection: open.at,
+            top: open.page.top(),
+            predicted: (self.prediction.len() != 0).then_some(self.serial),
+        });
         if replica.minor >= figures::SINCE && area.w > 0 && area.h > 0 {
             for slot in open.page.figures(area) {
                 let want = Want {

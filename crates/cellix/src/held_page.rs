@@ -35,6 +35,10 @@ const HISTORY: usize = 4 << 20;
 pub struct HeldPages;
 
 impl Documents for HeldPages {
+    fn clipboard(&self) -> Option<String> {
+        crate::app::system_clipboard()
+    }
+
     fn opens(&self, name: &str) -> bool {
         // A paper and a sheet need what only the server has.
         Dialect::of(Path::new(name)) == Some(Dialect::Markdown)
@@ -307,6 +311,14 @@ impl Document for HeldPage {
         self.editor.caret_cell(area)
     }
 
+    fn menu_about(&self) -> cellix_components::page_menu::About {
+        self.editor.menu_about(self.notebook.is_some())
+    }
+
+    fn holds(&self, byte: u64) -> bool {
+        self.editor.holds(self.char(byte))
+    }
+
     fn run(&mut self, command: Command, area: Rect) -> Option<Edit> {
         self.made(|editor| match command {
             Command::Format(format) => _ = editor.format(format, area),
@@ -325,6 +337,13 @@ impl Document for HeldPage {
                     }
                 }
                 Insert::Image(path) => editor.insert_image(&path),
+                Insert::ReplaceImage(path) => editor.replace_image(&path),
+                Insert::TableEdit(edit) => editor.edit_table(edit),
+                Insert::Cells(edit) => {
+                    editor.edit_cells(edit);
+                }
+                Insert::ImageWidth(width) => editor.set_image_width(width),
+                Insert::RemoveImage => editor.remove_image(),
                 Insert::Cell { code } => editor.insert_cell(code),
                 Insert::Diagram(index) => {
                     if let Some((_, language, source)) = TEMPLATES.get(index) {

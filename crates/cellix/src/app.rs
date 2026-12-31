@@ -34,11 +34,12 @@ use cellix_review::{
 use cellix_agent::hook::comments_message;
 use cellix_agent::ide::{IdeCall, IdeServer};
 use cellix_agent::{Decision, Request, SharedComments, TestRun};
-use cellix_doc::cells::{CellEdit, Package, Shade};
+use cellix_doc::cells::{CellEdit, Package};
 use cellix_doc::changes::Change;
 use cellix_doc::latex::ENGINES;
 use cellix_doc::notebook::{Marker, Notebook, Ran};
-use cellix_doc::table::{Align, Edit as TableEdit};
+#[cfg(test)]
+use cellix_doc::table::Edit as TableEdit;
 
 use serde_json::{Value, json};
 
@@ -480,9 +481,7 @@ const COMPACT_WIDTH: u16 = cellix_components::tree::COMPACT_WIDTH;
 const PAGE_COMPACT_WIDTH: u16 = cellix_components::tree::PAGE_COMPACT_WIDTH;
 /// Columns for the menu button at the start of the tab bar, in the compact layout.
 const MENU_BUTTON: u16 = 3;
-/// Below this width the window is laid out to be docked, as beside Claude Code's chat: the
-/// panels' icons move into the pane's header, and long menus fold into submenus.
-const DOCK_WIDTH: u16 = 80;
+use cellix_components::page_menu::DOCK_WIDTH;
 /// A transcript page over this opens as text: laying a bigger one out for the screen takes
 /// long enough to feel, and searching it is what Find in a chat is for.
 const RENDER_BYTES: u64 = 2_000_000;
@@ -1900,7 +1899,7 @@ fn clipboard_text_of(path: &Path) -> Option<String> {
     (!text.contains('\0')).then_some(text)
 }
 
-fn system_clipboard() -> Option<String> {
+pub(crate) fn system_clipboard() -> Option<String> {
     if cfg!(test) || crate::pane::over_ssh() {
         return None;
     }
@@ -6084,25 +6083,37 @@ impl App {
 
     /// `@`-mentions the selection in Claude Code's prompt.
     fn mention_selection(&mut self) {
-        let (Some(ide), Some(editor)) = (&self.ide, self.editors.get(self.active())) else {
-            self.say("Claude Code isn't connected");
-            return;
-        };
-        let Some(path) = editor.buffer.path().filter(|_| ide.connected()) else {
+        let index = self.active();
+        let Some(editor) = self.editors.get(index) else {
             self.say("Claude Code isn't connected");
             return;
         };
         let selection = editor.selections.primary();
         let rope = editor.buffer.rope();
+        let from = rope.char_to_line(selection.start());
+        let to = rope.char_to_line(selection.end());
+        if let Err(why) = self.mention_lines(index, from, to) {
+            self.say(why);
+        }
+    }
+
+    fn mention_lines(&mut self, index: usize, from: usize, to: usize) -> Result<(), String> {
+        let Some(ide) = self.ide.as_ref().filter(|ide| ide.connected()) else {
+            return Err("Claude Code isn't connected".into());
+        };
+        let Some(path) = self.editors[index].buffer.path() else {
+            return Err("Claude Code isn't connected".into());
+        };
         ide.notify(
             "at_mentioned",
             json!({
                 "filePath": path,
-                "lineStart": rope.char_to_line(selection.start()),
-                "lineEnd": rope.char_to_line(selection.end()),
+                "lineStart": from,
+                "lineEnd": to,
             }),
         );
         self.say("Sent the selection to Claude Code");
+        Ok(())
     }
 
     fn ide_call(&mut self, call: IdeCall) {
@@ -30186,147 +30197,11 @@ impl App {
                     item.rule = false;
                 }
             }
-            if editor.change_at_caret().is_some() {
-                items.extend([
-                    run("Accept Change", Command::AcceptChange),
-                    run("Reject Change", Command::RejectChange),
-                    run("Accept All Changes", Command::AcceptAllChanges).after_rule(),
-                    run("Reject All Changes", Command::RejectAllChanges),
-                ]);
-                items.extend(agent);
-                return items;
-            }
-            if editor.image_at_caret() {
-                let size = |name, percent| MenuItem::new(name, MenuAction::ImageWidth(percent));
-                items.extend([
-                    size("Small", 25),
-                    size("Medium", 50),
-                    size("Large", 75),
-                    size("Full Width", 100),
-                    MenuItem::new("Replace Image…", MenuAction::ReplaceImage).after_rule(),
-                    MenuItem::new("Delete Image", MenuAction::RemoveImage),
-                ]);
-                items.extend(agent);
-                return items;
-            }
-            if notebook {
-                items.extend([
-                    run("Run Cell", Command::RunCell),
-                    run("Run All Cells", Command::RunAllCells),
-                    run("Interrupt Kernel", Command::InterruptKernel),
-                    run("Restart Kernel", Command::RestartKernel),
-                    run("Clear All Outputs", Command::ClearOutputs),
-                    MenuItem::new("Add Code Cell", MenuAction::AddCodeCell).after_rule(),
-                ]);
-            }
-            items.push(run("Show Source", Command::MarkdownPreview));
-            items.extend(edit);
-            let format = |name, format| run(name, Command::Format(format));
-            let data = !editor.dialect().is_writing();
-            if data {
-                let table = |name, edit| MenuItem::new(name, MenuAction::Table(edit));
-                items.extend([
-                    table("Insert Row Above", TableEdit::RowAbove).after_rule(),
-                    table("Insert Row Below", TableEdit::RowBelow),
-                    table("Insert Column Left", TableEdit::ColumnLeft),
-                    table("Insert Column Right", TableEdit::ColumnRight),
-                    table("Delete Row", TableEdit::DeleteRow).after_rule(),
-                    table("Delete Column", TableEdit::DeleteColumn),
-                ]);
-                return items;
-            }
-            if editor.table_at_caret().is_some() {
-                let table = |name, edit| MenuItem::new(name, MenuAction::Table(edit));
-                // Cells merge and take colours where a selection takes them, in a paper's
-                // table or a page's, which becomes an HTML table to do it.
-                let block = editor.cell_block();
-                let cells = |name: &'static str, edit| MenuItem::new(name, MenuAction::Cells(edit));
-                let mut colours: Vec<MenuItem> = Shade::ALL
-                    .iter()
-                    .map(|shade| cells(shade.name(), CellEdit::Shade(Some(*shade))))
-                    .collect();
-                colours.push(cells("No Colour", CellEdit::Shade(None)).after_rule());
-                items.extend([
-                    table("Insert Row Above", TableEdit::RowAbove).after_rule(),
-                    table("Insert Row Below", TableEdit::RowBelow),
-                    table("Insert Column Left", TableEdit::ColumnLeft),
-                    table("Insert Column Right", TableEdit::ColumnRight),
-                    cells("Merge Cells", CellEdit::Merge)
-                        .after_rule()
-                        .when(block.is_some_and(|b| b.cells > 1)),
-                    cells("Split Cell", CellEdit::Split).when(block.is_some_and(|b| b.merged)),
-                    table("Align Left", TableEdit::Align(Align::Left)).after_rule(),
-                    table("Align Center", TableEdit::Align(Align::Centre)),
-                    table("Align Right", TableEdit::Align(Align::Right)),
-                    MenuItem::submenu("Cell Colour", colours).when(block.is_some()),
-                    table("Delete Row", TableEdit::DeleteRow).after_rule(),
-                    table("Delete Column", TableEdit::DeleteColumn),
-                    table("Delete Table", TableEdit::Delete),
-                ]);
-                items.extend(agent);
-                return items;
-            }
-            // Docked, the menu would reach the whole height of the window, so formatting
-            // and inserting fold into submenus, each named once.
-            let docked = self.docked();
-            let insert = |name: &'static str, short: &'static str, tool| {
-                MenuItem::new(if docked { short } else { name }, MenuAction::Tool(tool))
-            };
-            let grouped = |items: &mut Vec<MenuItem>, format: Vec<MenuItem>, inserts| {
-                items.push(MenuItem::submenu("Format", format).after_rule());
-                items.push(MenuItem::submenu("Insert", inserts));
-            };
-            // A paper's menu names LaTeX's own things, and builds.
-            if editor.dialect() == Dialect::Latex {
-                let formats = vec![
-                    format("Bold", Format::Bold).after_rule(),
-                    format("Italic", Format::Italic),
-                    format("Typewriter", Format::Code),
-                    format("Paragraph", Format::PlainText).after_rule(),
-                    format("Section", Format::Heading),
-                    format("Verbatim", Format::CodeBlock),
-                ];
-                let inserts = vec![
-                    insert("Insert Citation…", "Citation…", Tool::Cite).after_rule(),
-                    insert("Insert Formula…", "Formula…", Tool::Math),
-                    insert("Insert Table…", "Table…", Tool::Table),
-                    insert("Insert Figure…", "Figure…", Tool::Image),
-                ];
-                if docked {
-                    grouped(&mut items, formats, inserts);
-                } else {
-                    items.extend(formats);
-                    items.extend(inserts);
-                }
-                items.extend([
-                    run("Build PDF", Command::BuildPdf).after_rule(),
-                    run("Show in PDF", Command::ShowInPdf),
-                ]);
-                items.extend(agent);
-                return items;
-            }
-            let formats = vec![
-                format("Bold", Format::Bold).after_rule(),
-                format("Italic", Format::Italic),
-                format("Strikethrough", Format::Strikethrough),
-                format("Code", Format::Code),
-                format("Plain Text", Format::PlainText).after_rule(),
-                format("Heading", Format::Heading),
-                format("Code Block", Format::CodeBlock),
-            ];
-            let inserts = vec![
-                insert("Insert Table…", "Table…", Tool::Table),
-                insert("Insert Formula…", "Formula…", Tool::Math),
-                insert("Insert Image…", "Image…", Tool::Image),
-                insert("Insert Diagram…", "Diagram…", Tool::Diagram),
-            ];
-            if docked {
-                grouped(&mut items, formats, inserts);
-            } else {
-                items.extend(formats);
-                items.extend(inserts);
-            }
-            items.extend(agent);
+            items.extend(cellix_components::page_menu::items(
+                editor.menu_about(notebook),
+                self.docked(),
+                MenuAction::from,
+            ));
         } else {
             let server = language.is_some_and(|l| self.servers.contains_key(l));
             items.extend([
@@ -30378,13 +30253,10 @@ impl App {
         };
         if block.form == CellForm::Markdown && !asked {
             self.put_question(Confirm {
-                title: "Make this an HTML table?".to_string(),
-                detail: "A Markdown table can't merge or colour cells, so Cellix will write \
-                         this one as HTML in the file. GitHub shows the merged cells but not the \
-                         colours."
-                    .to_string(),
+                title: cellix_components::page_menu::HTML_TITLE.into(),
+                detail: cellix_components::page_menu::HTML_DETAIL.into(),
                 buttons: vec![
-                    ("Write as HTML", Choice::Cells(edit)),
+                    (cellix_components::page_menu::HTML_YES, Choice::Cells(edit)),
                     ("Cancel", Choice::Cancel),
                 ],
                 selected: 0,

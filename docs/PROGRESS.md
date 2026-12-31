@@ -11936,3 +11936,9 @@ right. The fifth is the narrow menu edge at (1524,352)–(1529,362),
 0 px, identical to the accepted frame crop. The three earlier marks
 on “Loss by step” are gone. All four frame and five state cell scenes passed
 air with no new marks. No baseline changes. Full verify is for the merge.
+
+## 2026-12-31 · A page’s menu in a state window (#486)
+
+Both routes build the page menu in cellix-components. Cell colours and the selection types moved to core so the menu and the editor share them. The menu names the pane, displayed text and selection. The same guard protects the HTML conversion question and replacing an image. Send Selection to Agent names a checked byte range in unshipped 1.107. The clipboard stays in the client.
+
+35 focused checks, four shared App checks on state and all 15 wire goldens passed. The older a_right_click_anywhere_in_the_cells_taken_keeps_them_and_merges stays unchanged. Its paper.tex case still shows source on state and it reads the frame overlay. The Markdown counterpart above checks the selection and presses Merge Cells. Spelling suggestions and tracked changes still depend on a page having those facts. Tour and whole crate suites follow with the other page actions.

@@ -2848,6 +2848,14 @@ fn golden_notebook() -> Vec<Either> {
     };
     let run = Press::Run { line: 7, code: 99 };
     vec![
+        // The page menu joined the unshipped 1.107. Older links never send this.
+        Either::Client(ClientMsg::Act(Act {
+            epoch: 3,
+            serial: 29,
+            target: 33,
+            revision: 4,
+            action: Action::Mention { from: 6, to: 55 },
+        })),
         press(30, run),
         press(31, Press::Interrupt),
         Either::Server(ServerMsg::Delta(Delta {

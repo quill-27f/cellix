@@ -2113,6 +2113,9 @@ impl Link {
                     ))
                 }
             }
+            Action::Mention { from, to } if self.wrap => app
+                .state_mention(id, act.revision, from, to)
+                .map_err(|why| (Outcome::Rejected, why)),
             Action::Cells(press) if self.notebooks => app
                 .state_cells(id, press)
                 .map_err(|why| (Outcome::Rejected, why)),
@@ -2811,6 +2814,7 @@ impl Link {
             | Action::Review(_)
             | Action::Replace { .. }
             | Action::Cells(_)
+            | Action::Mention { .. }
             | Action::Unknown(_) => {
                 Err((Outcome::Rejected, "Not something this server does".into()))
             }

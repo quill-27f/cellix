@@ -795,6 +795,9 @@ impl Window {
     }
 
     fn take_applied(&mut self, replica: &mut Replica, applied: &Applied) -> Vec<Out> {
+        if question::asked(replica).is_some() {
+            self.page.confirm = None;
+        }
         self.take_figures(applied);
         if applied.snapshot {
             self.readers.reset();
@@ -1313,6 +1316,7 @@ impl Window {
         now: std::time::Instant,
     ) {
         self.page.drawn.clear();
+        self.page.painting.clear();
         if self.drawn_cell != measure.cell_pixels() {
             self.drawn_cell = measure.cell_pixels();
             self.cancel_file_drag();
@@ -1725,8 +1729,13 @@ impl Window {
         }
         if inspecting {
             let pointer = self.hover.map(|_| self.pointer);
-            self.asking
-                .draw(look, replica, Rect::new(0, 0, w, h), pointer, grid);
+            self.asking.draw(
+                look,
+                question::asked(replica),
+                Rect::new(0, 0, w, h),
+                pointer,
+                grid,
+            );
             return;
         }
         // Over the file, as the frame route's, and pressed before what's under it.
@@ -1817,7 +1826,9 @@ impl Window {
         // The workspace's question, over all of it, as a frame window shows it.
         let pointer = self.hover.map(|_| self.pointer);
         let screen = self.question_screen(replica, Rect::new(0, 0, w, h));
-        (self.asking).draw(look, replica, screen, pointer, grid);
+        let question =
+            question::asked(replica).or_else(|| self.page.confirm.as_ref().map(|(q, _)| q));
+        (self.asking).draw(look, question, screen, pointer, grid);
         let covered = floats
             || self.plan.feedback.is_some()
             || self.menu.is_some()
@@ -1985,6 +1996,8 @@ impl Window {
 
     /// What was last drawn went on the person's screen at `now` (`presented`).
     pub fn presented_at(&mut self, now: std::time::Instant) {
+        self.page.visible.clone_from(&self.page.painting);
+        self.page.menu_seen = self.menu.is_some();
         self.outline.visible = self.outline.drawn;
         self.source.present();
         self.compass.present();
@@ -2009,6 +2022,8 @@ impl Window {
     /// The screen shows none of this window now, behind another or covered: a question in
     /// it waits to be presented again.
     pub fn unseen(&mut self) {
+        self.page.visible.clear();
+        self.page.menu_seen = false;
         self.readers.unseen();
         self.outline.visible = None;
         self.compass.unseen();
@@ -2047,7 +2062,10 @@ impl Window {
     /// A one-line box takes the first line as one edit. Replaying a paste as
     /// keys could run a command on Enter or press a Settings control on Space.
     pub fn paste(&mut self, replica: &mut Replica, text: &str, measure: &dyn Measure) -> Vec<Out> {
-        if self.comments.inspecting.is_some() || question::asked(replica).is_some() {
+        if self.comments.inspecting.is_some()
+            || question::asked(replica).is_some()
+            || self.page.confirm.is_some()
+        {
             return Vec::new();
         }
         if self.worktree.is_some() {
@@ -2212,7 +2230,7 @@ impl Window {
         if let Input::Mouse { mods, .. } = input {
             self.opens_links = mods.ctrl || mods.cmd;
         }
-        if question::asked(replica).is_some() {
+        if question::asked(replica).is_some() || self.page.confirm.is_some() {
             return self.question_input(replica, input, measure);
         }
         if self.worktree.is_some() {
@@ -2487,7 +2505,8 @@ impl Window {
             y,
             ..
         } = input
-            && self.comment_menu(replica, (*x, *y), measure)
+            && (self.page_menu(replica, (*x, *y), measure)
+                || self.comment_menu(replica, (*x, *y), measure))
         {
             return self.watch(replica);
         }
@@ -2890,16 +2909,25 @@ impl Window {
         measure: &dyn Measure,
     ) -> Vec<Out> {
         let screen = self.question_screen(replica, Rect::new(0, 0, self.size.0, self.size.1));
+        let local = question::asked(replica).is_none();
+        let Some(question) =
+            question::asked(replica).or_else(|| self.page.confirm.as_ref().map(|(q, _)| q))
+        else {
+            return Vec::new();
+        };
+        let comment = !local && replica.questions.is_empty();
         let answer = match input {
             Input::Key {
                 key: Key::Char(_),
                 mods,
                 ..
             } if mods.ctrl || mods.alt || mods.cmd => None,
-            Input::Key { key, .. } => self.asking.key(measure, replica, screen, *key),
+            Input::Key { key, .. } => self.asking.key(measure, question, comment, screen, *key),
             // A letter typed is a key to the question.
             Input::Text(text) => match text.chars().collect::<Vec<_>>()[..] {
-                [c] => self.asking.key(measure, replica, screen, Key::Char(c)),
+                [c] => self
+                    .asking
+                    .key(measure, question, comment, screen, Key::Char(c)),
                 _ => None,
             },
             Input::Mouse { kind, x, y, .. } => match kind {
@@ -2908,11 +2936,20 @@ impl Window {
                     self.pointer = (*x, *y);
                     None
                 }
-                MouseKind::Left => self.asking.press(measure, replica, screen, (*x, *y)),
+                MouseKind::Left => self.asking.press(measure, question, screen, (*x, *y)),
                 _ => None,
             },
         };
         match answer {
+            Some((_, index)) if local => {
+                let (_, target) = self.page.confirm.take().expect("local question");
+                self.asking = Asking::default();
+                if index == 0 {
+                    self.pick_page(replica, target, measure, true)
+                } else {
+                    Vec::new()
+                }
+            }
             // Read now: how long the question had stood, for a server that times it (1.35).
             Some((id, index)) if replica.minor >= ANSWER_SEEN_MINOR => {
                 // One that can't be taken back, too soon: dimmed, and not sent.

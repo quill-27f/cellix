@@ -39,12 +39,23 @@ pub enum Insert {
     Diagram(usize),
     /// By its path from the document.
     Image(String),
+    ReplaceImage(String),
+    TableEdit(cellix_core::table::Edit),
+    Cells(cellix_core::cells::CellEdit),
+    ImageWidth(u32),
+    RemoveImage,
     /// A notebook's cell, of code or of words, after the one the caret is in.
-    Cell { code: bool },
+    Cell {
+        code: bool,
+    },
 }
 
 /// Opens documents as pages.
 pub trait Documents: Debug {
+    /// The local client's text clipboard, when available.
+    fn clipboard(&self) -> Option<String> {
+        None
+    }
     /// Whether a file of this name can be shown as a page here.
     fn opens(&self, name: &str) -> bool;
     /// A page for a file of this name, or none where it's shown as its source. The name says
@@ -92,6 +103,9 @@ pub trait Document: Debug {
     /// The place in the text at a spot of the screen.
     fn place_at(&self, area: Rect, spot: (f32, u16)) -> u64;
     fn caret_cell(&self, area: Rect) -> Option<(f32, u16)>;
+    /// The menu at the caret and whether a press keeps the selection.
+    fn menu_about(&self) -> crate::page_menu::About;
+    fn holds(&self, byte: u64) -> bool;
     /// Moves, or changes the text, as the page does, and says what changed for the window to
     /// send. A change here is only its prediction: the next `set` says what holds.
     fn run(&mut self, command: Command, area: Rect) -> Option<Edit>;

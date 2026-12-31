@@ -205,7 +205,15 @@ impl Window {
             .and_then(|id| replica.shell.tabs.iter().find(|t| t.id == id))
             .map(|t| t.path.clone());
         let path = from_page(&page.unwrap_or_default(), name);
-        self.page_insert(replica, Insert::Image(path))
+        let what = if let Some(target) = self.page.replacing.take() {
+            if !self.check_page(replica, &target) {
+                return Vec::new();
+            }
+            Insert::ReplaceImage(path)
+        } else {
+            Insert::Image(path)
+        };
+        self.page_insert(replica, what)
     }
 
     /// Makes the words chosen, or the word at the caret, a link to `address`.

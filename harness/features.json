@@ -30247,5 +30247,40 @@
     "title": "A notebook shows the chart the kernel printed in place of its text alternative (#486)",
     "test": "the_notebook_page_draws_its_printed_chart_in_place_of_the_text_alternative",
     "passes": true
+  },
+  {
+    "id": "page-state-menu",
+    "milestone": 17,
+    "title": "A page has its menu in a state window, over the selection and folded on narrow screens (#486)",
+    "test": "a_state_pages_menu_keeps_the_selection_and_folds_its_tools_when_docked",
+    "passes": true
+  },
+  {
+    "id": "page-state-menu-old",
+    "milestone": 17,
+    "title": "An old page menu cannot change a different revision (#486)",
+    "test": "a_state_pages_menu_never_edits_a_replacement",
+    "passes": true
+  },
+  {
+    "id": "page-state-menu-clipboard",
+    "milestone": 17,
+    "title": "The page menu sends the selection to the connected agent or says why, and cuts, copies and pastes (#486)",
+    "test": "the_page_menu_cuts_copies_and_pastes_the_same_words",
+    "passes": true
+  },
+  {
+    "id": "page-state-menu-convert",
+    "milestone": 17,
+    "title": "Only the asking window converts a Markdown table and Undo restores it (#486)",
+    "test": "a_state_pages_table_conversion_waits_for_its_own_answer",
+    "passes": true
+  },
+  {
+    "id": "page-menu-past-words",
+    "milestone": 17,
+    "title": "A right click past the letters keeps a table selection for Merge Cells on either route (#486)",
+    "test": "the_page_menu_merges_the_cells_selected_even_past_their_letters",
+    "passes": true
   }
 ]
