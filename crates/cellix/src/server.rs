@@ -38,6 +38,7 @@ mod state;
 mod state_comments;
 mod state_compass;
 mod state_machine;
+mod state_preview;
 mod state_program;
 mod state_review;
 mod state_settings;
@@ -1666,6 +1667,8 @@ impl Core {
         let view = self.app.add_view(&hello.display);
         self.app.with_view(view, |app| {
             app.view.arriving = true;
+            app.view.draws_previews =
+                state::offered(&hello) && hello.minor >= cellix_wire::preview::SINCE;
             app.view.draws_setup =
                 state::offered(&hello) && hello.minor >= cellix_wire::state::SETUP_SINCE;
             app.view.direct_desktop = hello.client == ClientKind::Desktop;

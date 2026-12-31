@@ -11671,3 +11671,31 @@ a 1.106 link and a 1.107 one. Only the unshipped 1.107 fixture changed.
 Next come server decoding and delivery, PDF tabs and the image side pane.
 Go to Source and PDF anchors with their comments, including region
 comments, remain gaps before switching the default.
+
+## 2026-12-31 · Server delivery of PDF pages and pictures (#486)
+
+On 1.107 a preview watch resolves an id in the offered shell to an open
+file. A worker per watching connection reads regular files and checks
+for rewrites and removal. Explicit opens follow links and can name files
+outside the workspace, as on frames. A stand-in buffer needs only a stat.
+The file limit is 64 MiB, an image 32 million pixels and a PDF now
+16,384 pages. The server checks dimensions, words and error text before
+sending anything. Sizes go once per revision. Even a watch crossing a
+picture gets its bitmap name again. A new width keeps the text layer.
+
+Compass figures and previews share the existing quarter of the ledger,
+16 MiB over a remote link and 64 MiB locally. It charges RGBA before
+compression. Under contention each gets half, with unused figure space
+available to pages. The oldest unreferenced pictures go first. Only the
+visible pages are sent. Resolution allows for the sheets that can fit
+simultaneously so scrolling alone doesn't change it. Two one-page PDFs
+at 1,500 × 1,941 cost 11,646,000 bytes each before fitting. Beside a
+320 × 144 plot on Remote, each fits at 1,264 × 1,635 and 8,266,560 bytes.
+
+Ten sheets of text scrolled at one width sent ten pictures at 1,271 px,
+451,782–452,247 bytes each after compression and framing. The crossing
+test initially expected an uncapped 1,280 px. It now checks the exact
+two-sheet cap as well as the first 640 px picture. Focused tests passed
+(71 host, 8 component, 2 wire) and Clippy passed on five crates. Next
+are optimized transfer measurements, a first picture on slow links, PDF
+tabs and the image side pane. The lead runs full verification.

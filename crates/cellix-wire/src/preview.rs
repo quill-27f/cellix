@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use crate::state::{ObjectId, Watch};
 
 pub const SINCE: u16 = 107;
-pub const MOST_PAGES: usize = 4096;
+pub const MOST_PAGES: usize = 16_384;
 pub const MOST_VISIBLE: usize = 64;
 pub const MOST_VIEWS: usize = 8;
 pub const MOST_TEXT: usize = 512 << 10;

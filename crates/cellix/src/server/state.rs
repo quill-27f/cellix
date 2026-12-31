@@ -163,7 +163,7 @@ pub(super) struct Link {
     /// What it was sent of Compass (1.32).
     pub compass: CompassLink,
     /// A window that reads page sizes, text layers and picture references.
-    previews: bool,
+    preview: Option<Box<super::state_preview::Link>>,
     /// The Settings page open in this window (1.37).
     pub settings: SettingsLink,
     pub comments: CommentsLink,
@@ -743,7 +743,7 @@ impl Link {
         );
         new.settings = SettingsLink::new(minor >= SETTINGS_MINOR);
         new.compass.sidebar = minor >= cellix_wire::compass::SIDEBAR_SINCE;
-        new.previews = minor >= cellix_wire::preview::SINCE;
+        new.preview = (minor >= cellix_wire::preview::SINCE).then(Box::default);
         new.comments = CommentsLink::new(minor, display);
         new.facts = minor >= cellix_wire::state::FACTS_MINOR;
         new.wrap = minor >= cellix_wire::state::WRAP_SINCE;
@@ -774,7 +774,7 @@ impl Link {
             tree: TreeLink::default(),
             programs: ProgramLink::default(),
             compass: CompassLink::default(),
-            previews: false,
+            preview: None,
             shows: Shows::default(),
             settings: SettingsLink::default(),
             comments: CommentsLink::default(),
@@ -852,7 +852,7 @@ impl Link {
         if self.settings.on() {
             kinds.push("Settings".into());
         }
-        if self.previews {
+        if self.preview.is_some() {
             kinds.push("Preview".into());
         }
         if self.review.on() {
@@ -878,6 +878,7 @@ impl Link {
         let shell = self.shell_of(app, app.state_shell());
         self.brought = app.state_brought().0;
         if let Some(id) = shell.active
+            && !shell.tabs.iter().any(|t| t.id == id && t.preview.is_some())
             && let Some(buffer) = app.state_buffer(id)
         {
             let lines = Lines::new(0, u32::from(rows) * 2);
@@ -903,7 +904,7 @@ impl Link {
     /// The shell as this client reads it: no programs before 1.30.
     fn shell_of(&self, app: &App, mut shell: Shell) -> Shell {
         shell.vim &= self.vim;
-        if !self.previews {
+        if self.preview.is_none() {
             for tab in &mut shell.tabs {
                 tab.preview = None;
             }
@@ -1016,6 +1017,9 @@ impl Link {
             self.compass
                 .object(app, Instant::now(), self.seq + 1, &mut budget),
         );
+        if let Some(view) = &mut self.preview {
+            objects.extend(view.snapshot(self.seq + 1, &mut budget));
+        }
         objects.extend(self.settings.object(app));
         objects.extend(self.setup.object(app));
         objects.extend(self.comments.object(app));
@@ -1041,6 +1045,11 @@ impl Link {
     }
 
     pub fn watch(&mut self, watch: Watch) {
+        if let (Some(preview), Some(shell)) = (&mut self.preview, &self.shell)
+            && preview.watch(shell, &watch)
+        {
+            return;
+        }
         if self.tree.watch(&watch) {
             return;
         }
@@ -1117,6 +1126,7 @@ impl Link {
             program: None,
             over: self.shows.over(),
             reviews: self.review.on(),
+            previews: self.preview.is_some(),
             setup: self.setup.on,
             running: false,
         }
@@ -1140,7 +1150,10 @@ impl Link {
     /// Each worker may have a result in the same turn. Take all three before
     /// building a delta, including picture lists opened outside Comments.
     pub fn poll_pictures(&mut self) -> bool {
-        self.compass.poll() | self.comments.pictures.poll() | self.comments.choices.poll()
+        self.compass.poll()
+            | self.comments.pictures.poll()
+            | self.comments.choices.poll()
+            | self.preview.as_mut().is_some_and(|p| p.poll())
     }
 
     pub fn poll_comment_delivery(&mut self, app: &mut App) -> bool {
@@ -1312,7 +1325,8 @@ impl Link {
         }
         // The pictures the batch names go before it, and those let go of with them.
         let mut pictures = self.programs.take_bitmaps();
-        pictures.extend(self.compass.take_bitmaps());
+        let visible = self.preview.iter().flat_map(|p| p.visible());
+        pictures.extend(self.compass.take_bitmaps(visible));
         pictures.extend(self.comments.pictures.take_bitmaps());
         out.splice(0..0, pictures);
         out.extend(self.replies.drain(..).map(ServerMsg::Reply));
@@ -1322,6 +1336,7 @@ impl Link {
         let owed = self.watched.values().any(|w| !w.need.is_empty())
             || self.programs.owed()
             || self.compass.owed
+            || self.preview.as_ref().is_some_and(|p| p.owed)
             || self.review.owed()
             || self.machine.as_ref().is_some_and(|m| m.owed())
             || self.source.as_ref().is_some_and(|s| s.owed())
@@ -1578,10 +1593,25 @@ impl Link {
         if let Some(count) = self.todo_badge.as_mut().and_then(|b| b.changed(&app.todos)) {
             changes.push(Change::TodosDoing(count));
         }
+        let room = self.compass.preview_room();
+        if let (Some(preview), Some(shell)) = (&mut self.preview, &self.shell) {
+            preview.changes(app, shell, room, &mut budget, &mut changes);
+            self.compass.reserve(
+                preview.visible().map(|b| b.pixels.len()).sum(),
+                preview.watching_pixels(),
+            );
+        }
         changes.extend(
             self.compass
                 .change(app, Instant::now(), self.seq + 1, &mut budget),
         );
+        // An offer may have released some of the previous chart's room.
+        if let Some(view) = &mut self.preview
+            && view.watching_pixels()
+            && room != self.compass.preview_room()
+        {
+            view.owed = true;
+        }
         changes.extend(self.comments.change(app));
         if let Some(patch) = self
             .todos

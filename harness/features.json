@@ -29848,5 +29848,68 @@
     "title": "A sharper picture can replace a held page without replacing its text (#486)",
     "test": "preview_resize_changes_only_the_bitmap_and_keeps_the_words",
     "passes": true
+  },
+  {
+    "id": "preview-remote-pages",
+    "milestone": 17,
+    "title": "Scrolling through ten sheets on a remote link keeps one resolution and sends one sharp bitmap per sheet (#486)",
+    "test": "scrolling_ten_remote_pages_sends_each_picture_once_at_one_resolution",
+    "passes": true
+  },
+  {
+    "id": "preview-bitmap-crossing",
+    "milestone": 17,
+    "title": "A watch crossing a picture receives its name again and keeps its words (#486)",
+    "test": "a_new_watch_crossing_the_first_or_a_sharper_picture_gets_its_name_again",
+    "passes": true
+  },
+  {
+    "id": "preview-share-figures",
+    "milestone": 17,
+    "title": "Two dense PDF panes and a Compass plot fit the same remote bitmap allowance (#486)",
+    "test": "two_remote_documents_and_a_compass_plot_stay_held_together",
+    "passes": true
+  },
+  {
+    "id": "preview-neighbours",
+    "milestone": 17,
+    "title": "At the page limit visible sheets take every slot before their neighbours (#486)",
+    "test": "sixty_four_visible_pages_leave_no_room_for_neighbours_on_either_side",
+    "passes": true
+  },
+  {
+    "id": "preview-layers",
+    "milestone": 17,
+    "title": "The word limit covers the pages retained across all watches in one window (#486)",
+    "test": "dense_word_layers_share_the_limit_even_when_a_watch_retains_some_pages",
+    "passes": true
+  },
+  {
+    "id": "preview-data-limits",
+    "milestone": 17,
+    "title": "A 16,384 page manual opens and larger manuals, invalid geometry and paths in errors cannot cause a resync (#486)",
+    "test": "preview_errors_and_hostile_geometry_never_require_a_resync",
+    "passes": true
+  },
+  {
+    "id": "preview-rebuild",
+    "milestone": 17,
+    "title": "A rebuilt PDF gets a fresh reading and a deleted PDF reports it is missing (#486)",
+    "test": "a_rebuilt_pdf_replaces_the_whole_revision_then_reports_a_missing_file",
+    "passes": true
+  },
+  {
+    "id": "preview-open-paths",
+    "milestone": 17,
+    "title": "Opening a preview explicitly follows frame rules for symlinks and files outside the workspace (#486)",
+    "test": "an_explicit_preview_follows_the_frame_open_for_an_outside_file_and_a_link",
+    "passes": true
+  },
+  {
+    "id": "preview-window-sizes",
+    "milestone": 17,
+    "title": "Two windows can ask for different widths of one PDF (#486)",
+    "test": "two_windows_keep_independent_resolutions_for_the_same_pdf",
+    "passes": true
   }
 ]

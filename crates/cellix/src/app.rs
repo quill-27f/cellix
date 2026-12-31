@@ -3885,6 +3885,9 @@ impl App {
     /// Gives each PDF tab in view the pane's width, loading its pages when that changes; on
     /// cells it reads the page's words once instead.
     fn fit_pdf_tabs(&mut self) {
+        if self.view.draws_previews || self.view.behalf.is_some_and(|w| w.previews) {
+            return;
+        }
         if self.panes.is_empty() {
             return;
         }
