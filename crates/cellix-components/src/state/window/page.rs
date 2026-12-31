@@ -9,6 +9,7 @@ use std::rc::Rc;
 use cellix_input::{Command, Direction};
 use cellix_render::{Grid, Measure, Rect};
 use cellix_wire::Key;
+use cellix_wire::figures::{self, Want};
 use cellix_wire::state::{Edited, Lines, ObjectId};
 
 use super::{Doc, Out, Place, Window};
@@ -32,6 +33,10 @@ struct Open {
 
 #[derive(Default)]
 pub(super) struct Part {
+    generation: u64,
+    pub(super) drawn: Vec<Want>,
+    watched: Vec<Want>,
+    shown: Vec<(Want, Option<figures::Picture>)>,
     documents: Option<&'static dyn Documents>,
     measure: Option<Rc<dyn Measure>>,
     open: HashMap<(usize, ObjectId), Open>,
@@ -51,6 +56,48 @@ fn places(view: &super::DocView) -> (Place, Place) {
 }
 
 impl Window {
+    /// Report the rows actually presented. A redraw that doesn't change
+    /// the visible slots asks for nothing, even on a slow link.
+    pub fn watch_figures(&mut self) -> Option<cellix_wire::ClientMsg> {
+        let page = &mut self.page;
+        if page.drawn == page.watched {
+            return None;
+        }
+        page.generation += 1;
+        page.watched.clone_from(&page.drawn);
+        Some(cellix_wire::ClientMsg::WatchFigures(figures::Watch {
+            generation: page.generation,
+            visible: page.watched.clone(),
+        }))
+    }
+
+    pub(super) fn take_figures(&mut self, applied: &crate::state::replica::Applied) {
+        let page = &mut self.page;
+        if applied.snapshot {
+            page.watched.clear();
+            page.shown.clear();
+        }
+        let Some(shown) = &applied.figures else {
+            return;
+        };
+        if shown.generation != page.generation || shown.pictures.len() != page.watched.len() {
+            return;
+        }
+        page.shown = page
+            .watched
+            .iter()
+            .copied()
+            .zip(shown.pictures.iter().map(|p| {
+                p.filter(|p| {
+                    p.width > 0
+                        && p.width <= u32::from(figures::MAX_WIDTH)
+                        && p.height > 0
+                        && p.height <= 32768
+                })
+            }))
+            .collect();
+    }
+
     /// What this client lays documents out with, and measures them by.
     pub fn set_documents(&mut self, with: Option<&'static dyn Documents>, by: &Rc<dyn Measure>) {
         let same = (self.page.measure.as_ref()).is_some_and(|m| Rc::ptr_eq(m, by));
@@ -156,6 +203,18 @@ impl Window {
         open.page.mark(&found);
         open.page.changed(&changed);
         open.page.draw(grid, area, theme, focused && keys);
+        if replica.minor >= figures::SINCE && area.w > 0 && area.h > 0 {
+            for slot in open.page.figures(area) {
+                let want = Want {
+                    id,
+                    revision: open.doc.head.revision,
+                    slot,
+                };
+                if self.page.drawn.len() < figures::MOST && !self.page.drawn.contains(&want) {
+                    self.page.drawn.push(want);
+                }
+            }
+        }
         if focused && keys {
             grid.cursor = open.page.caret_cell(area).map(|(x, y)| (x as u16, y));
         }
@@ -196,6 +255,13 @@ impl Window {
         // In the batch of the text that numbered them, so they're under the right cells.
         open.page
             .set_notebook(replica.doc(id).and_then(|d| d.notebook.as_ref()));
+        // Also seed a second pane opened on this document at the same width.
+        // Its visible set can be identical to the one already requested.
+        for &(want, picture) in &self.page.shown {
+            if want.id == id && want.revision == doc.head.revision {
+                open.page.set_figure(want.slot, picture);
+            }
+        }
         open.doc = doc.clone();
         open.at = at;
         // The caret moved in the same text, as Find and Go to Line move it. In text someone

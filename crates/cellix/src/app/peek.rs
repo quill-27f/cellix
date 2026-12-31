@@ -171,7 +171,10 @@ impl App {
     /// over the card (pictures are drawn over the cells, and theirs start outside it).
     fn peek_group(&self) -> Option<Rect> {
         let groups = self.group_rects();
-        let front = self.dock.session().map(|s| self.dock.splits.group(s));
+        let front = self
+            .dock
+            .session()
+            .map(|s| self.dock.splits.group(&layouts::key(s)));
         let pane = groups.iter().find(|(group, _)| Some(*group) == front);
         pane.map(|(_, rect)| *rect)
             .filter(|rect| in_group(*rect).is_some())

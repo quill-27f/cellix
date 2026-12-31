@@ -58,6 +58,8 @@ pub enum LinkPick {
         index: u32,
         launch: bool,
     },
+    /// A program whose tab its group's strip has no room for.
+    ShowProgram(cellix_wire::state::ObjectId),
     NewWorktree,
     Reviewer(cellix_wire::state::ReviewWith),
     Machine {
@@ -337,6 +339,10 @@ impl Window {
                 let out = self.browse_project_pictures(0);
                 self.picture_for = self.page_in_use(replica);
                 out
+            }
+            LinkPick::ShowProgram(id) => {
+                self.show_program(replica, id);
+                Vec::new()
             }
             LinkPick::PagePicturePath => {
                 self.prompt = Some((super::go_to_line::Prompt::Image, Default::default()));

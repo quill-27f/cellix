@@ -2043,3 +2043,81 @@ fn the_side_split_and_program_size_match_frames() {
         }
     }
 }
+
+/// The pane cut into groups gives each program the size and place frames give it, on cells and
+/// in pixels, as a chosen layout, split again by hand, and with one group zoomed.
+#[test]
+fn a_state_windows_groups_give_each_program_the_size_frames_do() {
+    use crate::server::{
+        Core,
+        state_harness::{StateClient, settle},
+    };
+    let size = (170, 48);
+    for cell in [None, Some((17u16, 36u16))] {
+        let (dir, mut app) = project(size);
+        let measure: Rc<dyn cellix_render::Measure> = match cell {
+            None => Rc::new(CellMeasure),
+            Some((w, h)) => Rc::new(FontMeasure::new(w.into(), h.into()).with_type_row(40)),
+        };
+        app.set_measure(measure.clone());
+        app.open(&dir.path().join("alpha.txt")).unwrap();
+        for name in ["One", "Two", "Three"] {
+            app.start_stand_in(name, "echo ready; cat");
+        }
+        let ids: Vec<_> = app.state_shell().programs.iter().map(|p| p.id).collect();
+        app.dock.active = Some(0);
+        let steps = [
+            Command::Layout(1),
+            Command::SplitSideRight,
+            Command::ZoomSplit,
+            Command::ZoomSplit,
+            Command::Layout(0),
+        ];
+        // Frames' own: which programs show, and the size each has.
+        let mut frames = Vec::new();
+        for step in steps {
+            app.run(step);
+            app.fit_dock();
+            let groups = app.group_rects();
+            let shown: Vec<_> = if groups.is_empty() {
+                vec![app.dock.active.unwrap()]
+            } else {
+                (groups.iter())
+                    .filter_map(|(g, _)| app.visible_tab(*g))
+                    .collect()
+            };
+            let sizes: Vec<_> = (shown.into_iter())
+                .map(|i| (ids[i], app.dock.sessions[i].size()))
+                .collect();
+            frames.push((step, sizes));
+        }
+        assert_eq!(frames[0].1.len(), 2, "two groups, each with a program");
+        assert_eq!(frames[2].1.len(), 1, "the one zoomed");
+
+        let mut core = Core::new(app, None);
+        let mut c = StateClient::attach_with_cell(&mut core, size, cellix_wire::MINOR, cell);
+        c.measure = measure.clone();
+        settle(&mut core, &mut [&mut c]);
+        for (step, expected) in frames {
+            let out = (c.state.window)
+                .command(&mut c.state.replica, step, &*measure)
+                .unwrap();
+            c.out(out);
+            settle(&mut core, &mut [&mut c]);
+            // Typing makes this the window that sizes the programs.
+            c.typed("x");
+            settle(&mut core, &mut [&mut c]);
+            for (id, size) in expected {
+                let now = core.app().state_session(id).unwrap().size();
+                assert_eq!(now, size, "{cell:?} {step:?} program {id}");
+            }
+            // The window's ground shows between the file and the pane, as on frames.
+            let gap = c.state.window.layout().side.unwrap().divider;
+            let ground = c.state.window.theme.activity.bg;
+            for y in [0, gap.h / 2, gap.h - 1] {
+                let at = c.grid.cell(gap.x, y).style.bg;
+                assert_eq!(at, ground, "{cell:?} {step:?} row {y}");
+            }
+        }
+    }
+}

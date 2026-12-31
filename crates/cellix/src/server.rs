@@ -2201,6 +2201,7 @@ impl Core {
                 | ClientMsg::Ack { .. }
                 | ClientMsg::Redraw
                 | ClientMsg::Watch(_)
+                | ClientMsg::WatchFigures(_)
                 | ClientMsg::Applied { .. }
                 | ClientMsg::Resync(_)
                 | ClientMsg::Shutdown { .. }
@@ -2299,6 +2300,14 @@ impl Core {
                 self.question_acked(index);
                 self.dialog_acked(index);
                 self.draw_acked(index);
+                return;
+            }
+            ClientMsg::WatchFigures(watch) => {
+                let client = &mut self.clients[index];
+                if let Some(link) = &mut client.state {
+                    link.watch_figures(watch);
+                    client.stale = true;
+                }
                 return;
             }
             ClientMsg::Watch(watch) => {

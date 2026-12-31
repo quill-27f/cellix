@@ -64,14 +64,14 @@ pub(super) struct Batch {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct Stamp {
+pub(super) struct Stamp {
     len: u64,
     modified: Option<SystemTime>,
     #[cfg(unix)]
     file: (u64, u64, i64, i64),
 }
 
-fn stamp(path: &Path) -> Option<Stamp> {
+pub(super) fn stamp(path: &Path) -> Option<Stamp> {
     let m = path.metadata().ok()?;
     Some(Stamp {
         len: m.len(),

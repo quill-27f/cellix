@@ -2,6 +2,9 @@
 //! checks watches against the shell it offered, then resolves the object
 //! again against the host. A watch never opens a file by name.
 
+#[cfg(test)]
+mod figure_tests;
+mod figures;
 mod render;
 #[cfg(test)]
 mod tests;
@@ -28,6 +31,7 @@ struct Sent {
 
 #[derive(Default)]
 pub(super) struct Link {
+    pub figures: figures::Pages,
     remote: bool,
     /// Most recently watched first, so closing the front document
     /// leaves the next most recent one in the parsed cache.
@@ -100,15 +104,27 @@ impl Link {
     }
 
     pub fn poll(&self) -> bool {
-        self.waiting.is_some() || self.worker.as_ref().is_some_and(Worker::ready)
+        self.figures.ready()
+            || self.waiting.is_some()
+            || self.worker.as_ref().is_some_and(Worker::ready)
     }
 
     pub fn watching_pixels(&self) -> bool {
         self.watched.values().any(|w| w.resolution > 0)
     }
 
+    pub fn file_bytes(&self) -> usize {
+        self.visible
+            .iter()
+            .map(|(_, _, bitmap)| bitmap.pixels.len())
+            .sum()
+    }
+
     pub fn visible(&self) -> impl Iterator<Item = &Bitmap> {
-        self.visible.iter().map(|(_, _, b)| b)
+        self.visible
+            .iter()
+            .map(|(_, _, b)| b)
+            .chain(self.figures.visible())
     }
 
     fn request(&mut self, app: &App, shell: &Shell, bytes: usize) {
@@ -197,6 +213,7 @@ impl Link {
     /// visible rows again, just as on its first watch.
     pub fn snapshot(&mut self, seq: u64, budget: &mut usize) -> Vec<Object> {
         self.reset = seq;
+        self.figures = Default::default();
         self.sent.clear();
         self.rows.clear();
         for watch in self.watched.values_mut() {
@@ -284,7 +301,7 @@ impl Link {
         } else if batch.pass == Pass::Coarse {
             // Keep every visible picture, including any sharper old size.
             // If there isn't spare room, wait for the full replacement.
-            let held: usize = self.visible().map(|b| b.pixels.len()).sum();
+            let held = self.file_bytes();
             let extra: usize = batch
                 .pages
                 .values()

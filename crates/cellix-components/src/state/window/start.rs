@@ -47,7 +47,11 @@ impl Window {
         if !clear || self.menu.is_some() || self.palette.is_open() {
             return;
         }
-        let Some((button, _)) = self.hits.iter().find(|(_, hit)| *hit == Hit::StartProgram) else {
+        let from = match self.side.splits.target {
+            Some(g) => Hit::StartIn(g),
+            None => Hit::StartProgram,
+        };
+        let Some((button, _)) = self.hits.iter().find(|(_, hit)| *hit == from) else {
             return;
         };
         let serial = answer.serial;

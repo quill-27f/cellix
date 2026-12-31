@@ -30186,10 +30186,87 @@
     "passes": true
   },
   {
+    "id": "state-pane-groups",
+    "milestone": 17,
+    "title": "A state window's side pane is cut into groups that show several programs at once, each live, and a tab's × closes its program after asking (#134)",
+    "test": "a_state_window_shows_programs_side_by_side_and_types_in_the_one_pressed",
+    "passes": true
+  },
+  {
+    "id": "state-pane-groups-sizes",
+    "milestone": 17,
+    "title": "A state window's groups give each program the size frames do, zoomed and split by hand too, on cells and in pixels (#134)",
+    "test": "a_state_windows_groups_give_each_program_the_size_frames_do",
+    "passes": true
+  },
+  {
     "id": "browser-socket-lock",
     "milestone": 17,
     "title": "A window closing while a program starts takes its browser socket away (#501)",
     "test": "the_sockets_folder_is_free_once_let_go_of_whoever_else_has_it_open",
+    "passes": true
+  },
+  {
+    "id": "page-picture-number",
+    "milestone": 17,
+    "title": "Notebook alternatives keep the raw positions of picture outputs without decoding them (#486)",
+    "test": "picture_numbers_skip_unreadable_outputs_without_decoding_or_losing_their_words",
+    "passes": true
+  },
+  {
+    "id": "page-project-svg",
+    "milestone": 17,
+    "title": "Project SVG figures have a pixel limit and cannot load a second file (#486)",
+    "test": "a_project_svg_cannot_read_a_second_file_or_allocate_an_unbounded_sheet",
+    "passes": true
+  },
+  {
+    "id": "state-figures-project",
+    "milestone": 17,
+    "title": "A state page watches just the pictures it shows at the width each pane gives them (#486)",
+    "test": "a_page_asks_only_for_visible_project_figures_at_the_width_it_draws",
+    "passes": true
+  },
+  {
+    "id": "state-figures-notebook",
+    "milestone": 17,
+    "title": "Printed PNG and JPEG results appear under the right notebook cell in each window (#486)",
+    "test": "a_state_notebook_shows_printed_png_and_jpeg_in_order_with_their_words_on_cells",
+    "passes": true
+  },
+  {
+    "id": "state-figures-project-boundary",
+    "milestone": 17,
+    "title": "A figure cannot read outside the workspace by an absolute path or a symlink (#486)",
+    "test": "a_project_picture_cannot_follow_a_path_or_a_symlink_out_of_the_workspace",
+    "passes": true
+  },
+  {
+    "id": "state-figures-words",
+    "milestone": 17,
+    "title": "A page follows file replacement and deletion and keeps its words on cells and older links (#486)",
+    "test": "a_page_uses_words_on_cells_and_before_minor_107_and_follows_a_replaced_picture",
+    "passes": true
+  },
+  {
+    "id": "state-figures-limits",
+    "milestone": 17,
+    "title": "Page figure watches limit count and bitmap bytes while keeping their layout dimensions (#486)",
+    "test": "figure_watches_bound_work_and_reduction_keeps_the_shape_the_page_asked_for",
+    "passes": true
+  },
+  {
+    "id": "page-picture-shares",
+    "milestone": 17,
+    "title": "The page uses a picture’s own size or the width in the document on both routes (#486)",
+    "test": "project_pictures_on_a_page_keep_their_own_size_and_the_share_the_page_asks_for",
+    "passes": true
+  },
+  {
+    "id": "page-picture-printed",
+    "milestone": 17,
+    "title": "A notebook shows the chart the kernel printed in place of its text alternative (#486)",
+    "test": "the_notebook_page_draws_its_printed_chart_in_place_of_the_text_alternative",
     "passes": true
   }
 ]

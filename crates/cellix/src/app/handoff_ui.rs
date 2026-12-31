@@ -524,7 +524,9 @@ impl App {
             self.dock.sessions.insert(at, started);
             self.dock.active = Some(at);
             self.dock.splits = previous;
-            self.dock.splits.replace(place, &self.dock.sessions[at]);
+            self.dock
+                .splits
+                .replace(&place, layouts::key(&self.dock.sessions[at]));
             self.fit_dock();
         }
         self.say(format!(

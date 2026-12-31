@@ -92,6 +92,9 @@ pub struct Side {
     pub(super) previous: Option<ObjectId>,
     /// The line between it and the editor is being dragged.
     pub dragging: bool,
+    /// How it's cut into groups of programs (`side_groups`), and the cut whose line is dragged.
+    pub(super) splits: crate::splits::Splits,
+    pub(super) cut: Option<usize>,
     strip: tabs::Strip,
     turned: Option<(usize, usize)>,
 }
@@ -118,9 +121,26 @@ impl super::Window {
 
 impl Side {
     pub(super) fn crowded(&self, width: u16) -> bool {
-        self.open
-            && (self.active.is_some() || !self.panels.is_empty())
-            && width < side_pane::CROWDED_WIDTH
+        self.open && self.holds() && width < side_pane::CROWDED_WIDTH
+    }
+
+    /// Whether it has anything to show: a program, a view, or a chosen layout's empty groups.
+    fn holds(&self) -> bool {
+        self.active.is_some() || !self.panels.is_empty() || !self.splits.cuts.is_empty()
+    }
+
+    /// Opens it on its programs, a view it showed behind them.
+    pub(super) fn show_programs(&mut self, programs: &[ProgramTab]) {
+        self.listed = true;
+        self.open = true;
+        self.panel = None;
+        if self.active.is_none() {
+            let before = self.previous.take();
+            self.active = (programs.iter().map(|p| p.id))
+                .find(|id| Some(*id) == before)
+                .or_else(|| programs.first().map(|p| p.id));
+        }
+        self.focused = self.active.is_some();
     }
 
     pub fn shows_ports(&self) -> bool {
@@ -234,7 +254,7 @@ impl Side {
     /// away or has nothing to show. A window too narrow for it beside the editor shows it
     /// over the whole of the editor's room while it has the keyboard, and not otherwise.
     pub fn area(&self, size: (u16, u16), left: u16, compact: bool) -> Option<SideArea> {
-        if !self.open || (self.panels.is_empty() && self.active.is_none()) {
+        if !self.open || !self.holds() {
             return None;
         }
         if compact && !self.focused {
@@ -313,6 +333,57 @@ impl Side {
         }
     }
 
+    /// Draws the line at its left, and says where a press takes hold of it.
+    fn draw_divider(
+        &self,
+        look: Look,
+        area: SideArea,
+        grid: &mut Grid,
+        hits: &mut Vec<(Rect, Hit)>,
+    ) {
+        let theme = look.theme;
+        // Where there are pictures the column is the frame's, as the frame route has it: its
+        // half beside the file the frame's colour, its other half the start of the pane's
+        // sheet, whose edge the window draws round it. On cells, a line down its middle.
+        if area.divider.w > 0 {
+            let middle = f32::from(area.divider.x) + 0.5;
+            let rows = f32::from(area.divider.h);
+            if !look.measure.in_cells() {
+                let own = Bounds::cells(middle, 0.0, 0.5, rows);
+                grid.panel(own, 0, Some(theme.sidebar.bg), None);
+            } else {
+                grid.hairline(Bounds::cells(middle, 0.0, 0.0, rows), theme.border);
+            }
+            hits.push((area.divider, Hit::SideLine));
+        }
+    }
+
+    /// The same beside groups, once they're drawn: the lines under their strips start at the
+    /// sheet's edge, and not in the window's half of the column.
+    pub(super) fn draw_groups_edge(
+        &self,
+        look: Look,
+        area: SideArea,
+        grid: &mut Grid,
+        hits: &mut Vec<(Rect, Hit)>,
+    ) {
+        let (x, rows) = (f32::from(area.divider.x), f32::from(area.divider.h));
+        if area.divider.w > 0 && !look.measure.in_cells() {
+            let ground = Some(look.theme.activity.bg);
+            grid.panel(Bounds::cells(x, 0.0, 0.5, rows), 0, ground, None);
+        }
+        self.draw_divider(look, area, grid, hits);
+        if area.divider.w > 0 && !look.measure.in_cells() {
+            // Which covered the start of the lines under the strips.
+            for (_, r) in self.group_rects(area) {
+                if r.x == area.divider.x {
+                    let under = Bounds::cells(x + 0.5, f32::from(r.y) + 1.0, 0.5, 0.0);
+                    grid.hairline(under, look.theme.border);
+                }
+            }
+        }
+    }
+
     /// Draws the line at its left, and its strip of tabs, as every window draws a strip
     /// (`tabs`), the program in front in front, and says where presses land.
     pub fn draw_chrome(
@@ -326,21 +397,8 @@ impl Side {
     ) {
         let theme = look.theme;
         let pictures = !look.measure.in_cells();
-        // Where there are pictures the column is the frame's, as the frame route has it: its
-        // half beside the file the frame's colour, its other half the start of the pane's
-        // sheet, whose edge the window draws round it. On cells, a line down its middle.
+        self.draw_divider(look, area, grid, hits);
         let sheet = f32::from(area.divider.x) + if pictures { 0.5 } else { 0.0 };
-        if area.divider.w > 0 {
-            let middle = f32::from(area.divider.x) + 0.5;
-            let rows = f32::from(area.divider.h);
-            if pictures {
-                let own = Bounds::cells(middle, 0.0, 0.5, rows);
-                grid.panel(own, 0, Some(theme.sidebar.bg), None);
-            } else {
-                grid.hairline(Bounds::cells(middle, 0.0, 0.0, rows), theme.border);
-            }
-            hits.push((area.divider, Hit::SideLine));
-        }
         let tabs_area = area.tabs;
         grid.fill(tabs_area, theme.tab);
         // From the sheet's edge, under the half column it starts in.
@@ -461,7 +519,17 @@ impl Side {
         }
         for &(i, x, w) in &strip.tabs {
             if let Some(program) = programs.get(i) {
-                hits.push((Rect::new(x, tabs_area.y, w, 1), Hit::Program(program.id)));
+                let close = if replica.minor >= cellix_wire::state::WRAP_SINCE {
+                    3.min(w)
+                } else {
+                    0
+                };
+                let name = Rect::new(x, tabs_area.y, w - close, 1);
+                hits.push((name, Hit::Program(program.id)));
+                if close > 0 {
+                    let close = Rect::new(name.right(), tabs_area.y, close, 1);
+                    hits.push((close, Hit::CloseProgram(program.id)));
+                }
             } else {
                 let (_, _, pick, close) = self.panels[i - programs.len()].tab();
                 let name = w.saturating_sub(3);

@@ -337,8 +337,6 @@ const PLAN_BAR_WIDTH: u16 = 62;
 const PLAN_APPROVE: &str = "Approve";
 /// Approves the plan to be carried out on another of the person's machines.
 const PLAN_RUN_ON: &str = "Approve on…";
-/// How round a sheet's corners are, and the columns of the frame between two sheets.
-const SHEET_RADIUS: u8 = 28;
 const SHEET_GAP: u16 = 1;
 /// How far into that column a sheet's own edge is, where there are pictures to draw it.
 const SHEET_EDGE: f32 = cellix_components::side_pane::SHEET_EDGE;
@@ -2267,19 +2265,10 @@ fn quote_range(editor: &Editor, thread: &Thread) -> Option<(usize, usize)> {
     editor.quote_span(thread.line, thread.anchor())
 }
 
+pub(crate) use cellix_components::program_tabs::sheet_edge;
+
 /// The button that quits: its cell, its room and its drawing, as both routes have it.
 pub(crate) use cellix_components::foot::{draw_quit, quit_cell, quit_room};
-
-/// A sheet's edge where there are pictures: its corners cut round in the frame's colour, and
-/// a line round it. Over what the sheet holds, so that can't break it.
-pub(crate) fn sheet_edge(grid: &mut Grid, bounds: Bounds, frame: Rgb, line: Rgb) {
-    let least = cellix_render::UNIT * 2;
-    if bounds.w < least || bounds.h < least {
-        return;
-    }
-    grid.corners(bounds, SHEET_RADIUS, frame, ALL_CORNERS);
-    grid.panel(bounds, SHEET_RADIUS, None, Some(line));
-}
 
 /// A tip's words in the `room` they have, in columns: whole on one line where they fit, and
 /// otherwise on two, broken at the last " · " that leaves the first line within the room, or
@@ -19087,7 +19076,9 @@ impl App {
                 self.dock.sessions.insert(at, started);
                 self.dock.active = Some(at);
                 self.dock.splits = previous;
-                self.dock.splits.replace(key, &self.dock.sessions[at]);
+                self.dock
+                    .splits
+                    .replace(&key, layouts::key(&self.dock.sessions[at]));
                 self.fit_dock();
             }
             return true;
@@ -19126,7 +19117,9 @@ impl App {
             self.dock.sessions.insert(at, started);
             self.dock.active = Some(at);
             self.dock.splits = previous;
-            self.dock.splits.replace(key, &self.dock.sessions[at]);
+            self.dock
+                .splits
+                .replace(&key, layouts::key(&self.dock.sessions[at]));
             self.fit_dock();
         }
         true
@@ -19482,7 +19475,7 @@ impl App {
             let agents = self.agents_layout();
             let inside: Vec<Rect> = groups.iter().map(|(_, r)| self.program_rect(*r)).collect();
             for session in self.dock.sessions.iter_mut().filter(|s| s.tabbed) {
-                let g = self.dock.splits.group(session);
+                let g = self.dock.splits.group(&layouts::key(session));
                 let actual = groups
                     .iter()
                     .position(|(id, _)| *id == g)
@@ -19707,7 +19700,7 @@ impl App {
         self.say(format!("{name} runs on; it's in Agents"));
     }
 
-    fn close_session_tab(&mut self, index: usize) {
+    pub(crate) fn close_session_tab(&mut self, index: usize) {
         if !self.dock.sessions[index].busy() {
             self.dock.close(index);
             return;
@@ -48059,7 +48052,7 @@ chmod +x terminal-browser"#,
         a.run(Command::Layout(3));
         assert_eq!(a.dock.sessions.len(), 2);
         assert_eq!(a.dock.sessions[0].local_id, id);
-        assert_eq!(a.dock.splits.group(&a.dock.sessions[1]), 1);
+        assert_eq!(a.dock.splits.group(&layouts::key(&a.dock.sessions[1])), 1);
         a.run(Command::Layout(3));
         assert_eq!(a.dock.sessions.len(), 2);
         a.save_layout("Empty", false, false);
@@ -59205,6 +59198,66 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         app.set_measure(Rc::new(cellix_render::FontMeasure::new(10, 20)));
         app.open(&path).unwrap();
         (dir, app)
+    }
+
+    #[test]
+    fn project_pictures_on_a_page_keep_their_own_size_and_the_share_the_page_asks_for() {
+        let (_dir, app) =
+            picture_page("Results\n\n![Plot](plot.png)\n\n![Again](plot.png){width=50%}\n");
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        loop {
+            let grid = screen(&app);
+            let plots: Vec<_> = grid
+                .paint
+                .iter()
+                .filter_map(|p| match p {
+                    cellix_render::Paint::Image { bitmap, bounds, .. }
+                        if bitmap.width == 40 && bitmap.height == 20 =>
+                    {
+                        Some(*bounds)
+                    }
+                    _ => None,
+                })
+                .collect();
+            if let [first, second] = plots.as_slice() {
+                assert_eq!((first.w, first.h), (4 * 64, 64));
+                assert!(second.w > first.w * 4 && second.y > first.y);
+                assert_eq!(second.w, 4 * second.h);
+                return;
+            }
+            assert!(std::time::Instant::now() < until, "{plots:?}");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    }
+
+    #[test]
+    fn the_notebook_page_draws_its_printed_chart_in_place_of_the_text_alternative() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("chart.ipynb");
+        fs::write(&path, include_str!("../../../samples/notebook.ipynb")).unwrap();
+        let mut app = App::new(dir.path().to_path_buf(), (164, 64));
+        app.set_measure(Rc::new(
+            cellix_render::FontMeasure::new(19, 56).with_type_row(40),
+        ));
+        app.open(&path).unwrap();
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        loop {
+            let grid = screen(&app);
+            if let Some(bitmap) = grid.paint.iter().find_map(|p| match p {
+                cellix_render::Paint::Image { bitmap, .. }
+                    if bitmap.width == 900 && bitmap.height == 500 =>
+                {
+                    Some(bitmap)
+                }
+                _ => None,
+            }) {
+                assert_eq!(bitmap.pixels.len(), 900 * 500 * 4);
+                assert!(!painted_text(&app).contains("<Figure 900x500>"));
+                return;
+            }
+            assert!(std::time::Instant::now() < until, "{}", painted_text(&app));
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
     }
 
     fn pictures(app: &App) -> Vec<cellix_render::Bounds> {

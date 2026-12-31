@@ -304,6 +304,7 @@ fn golden_bytes() -> Vec<u8> {
         .chain(golden_vim())
         .chain(golden_preview())
         .chain(golden_notebook())
+        .chain(golden_figures())
         .chain(golden_badge())
     {
         match msg {
@@ -2744,6 +2745,56 @@ fn golden_preview() -> Vec<Either> {
     ]
 }
 
+// 1.107 is still unshipped. Include the visible page watch and the
+// bitmap references beside the notebook's words in this minor.
+fn golden_figures() -> Vec<Either> {
+    use cellix_wire::figures::{Picture, Shown, Slot, Source, Want, Watch};
+    use cellix_wire::state::{Change, Delta};
+    let want = |source| Want {
+        id: 33,
+        revision: 6,
+        slot: Slot { source, width: 900 },
+    };
+    let visible = vec![
+        want(Source::Project {
+            line: 3,
+            digest: 72,
+        }),
+        want(Source::Printed {
+            cell: 1,
+            output: 4,
+            stamp: 9,
+        }),
+    ];
+    vec![
+        Either::Client(ClientMsg::WatchFigures(Watch {
+            generation: 1,
+            visible,
+        })),
+        Either::Server(ServerMsg::Delta(Delta {
+            epoch: 3,
+            base: 23,
+            seq: 24,
+            through: 9,
+            changes: vec![Change::Figures(Shown {
+                generation: 1,
+                pictures: vec![
+                    None,
+                    Some(Picture {
+                        bitmap: 87,
+                        width: 900,
+                        height: 600,
+                    }),
+                ],
+            })],
+        })),
+        Either::Client(ClientMsg::WatchFigures(Watch {
+            generation: 2,
+            visible: vec![],
+        })),
+    ]
+}
+
 fn golden_notebook() -> Vec<Either> {
     use cellix_wire::notebook::{Cell, Cells, Doing, Kernel, Kind, Output, Press};
     use cellix_wire::state::{Act, Action, Change, Delta};
@@ -2752,13 +2803,20 @@ fn golden_notebook() -> Vec<Either> {
         running: false,
         outputs: vec![
             Output {
+                text: "[Image]".into(),
+                picture: Some((4, 9)),
+                ..Output::default()
+            },
+            Output {
                 kind: Kind::Text,
                 text: "epoch one".into(),
+                picture: None,
                 more: 60,
             },
             Output {
                 kind: Kind::Error,
                 text: "Boom".into(),
+                picture: None,
                 more: 0,
             },
         ],
@@ -3649,6 +3707,7 @@ fn the_state_conversation_reads_back_as_it_was_written() {
         .chain(golden_vim())
         .chain(golden_preview())
         .chain(golden_notebook())
+        .chain(golden_figures())
         .chain(golden_badge())
         .chain(restart_refused())
     {

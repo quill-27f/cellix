@@ -44,6 +44,7 @@ mod scrollbar;
 mod settings;
 mod setup;
 mod side;
+mod side_groups;
 mod source;
 mod start;
 mod suggesting;
@@ -151,6 +152,14 @@ pub enum Hit {
     /// A program's tab in the side pane's strip.
     Program(ObjectId),
     StartProgram,
+    /// The × of a program's tab.
+    CloseProgram(ObjectId),
+    /// What starts a program in a group of the side pane, by its number.
+    StartIn(usize),
+    /// The button that gives a group the whole pane, or gives it back.
+    ZoomSplit,
+    /// What lists the tabs a group's strip has no room for.
+    MoreTabs(usize),
     MaximizeSide,
     /// One of the icons at the top right, by its place there.
     Corner(usize),
@@ -725,7 +734,8 @@ impl Window {
         let compact = full || self.compact();
         let side = (!alone)
             .then(|| self.side.area(self.size, left, compact))
-            .flatten();
+            .flatten()
+            .map(|area| self.side.grouped(area));
         let right = side.map_or(w, |s| s.divider.x);
         let width = right.saturating_sub(left);
         let strip = self.strip_row();
@@ -757,6 +767,7 @@ impl Window {
     pub fn resize(&mut self, replica: &mut Replica, size: (u16, u16)) -> Vec<Out> {
         self.lay_out();
         if self.size != size {
+            self.page.drawn.clear();
             self.readers.unseen();
             self.source.unseen();
             self.cancel_file_drag();
@@ -794,6 +805,7 @@ impl Window {
     }
 
     fn take_applied(&mut self, replica: &mut Replica, applied: &Applied) -> Vec<Out> {
+        self.take_figures(applied);
         if applied.snapshot {
             self.readers.reset();
         }
@@ -844,6 +856,7 @@ impl Window {
                     && replica.minor >= cellix_wire::state::ACP_CONVERSATION_SINCE
                     && replica.shell.tabs.is_empty(),
             );
+            self.side.regroup(&replica.shell.programs);
             self.take_image(replica);
             let programs = &replica.shell.programs;
             self.programs
@@ -1137,13 +1150,18 @@ impl Window {
         out
     }
 
-    /// The program in front of the side pane, while it shows, is watched and sized to its
-    /// body; the others are let go of.
+    /// Each program in view in the side pane is watched and sized to its area; the others are
+    /// let go of.
     fn watch_programs(&mut self, replica: &mut Replica) -> Vec<Out> {
-        let body = self.layout().side.map(|s| s.body);
-        let (active, mut out, mut sized) = (self.side.active, Vec::new(), Vec::new());
+        let programs = &replica.shell.programs;
+        self.side.remember(programs);
+        let shown = (self.layout().side)
+            .map(|area| self.side.in_view(area, programs))
+            .unwrap_or_default();
+        let (mut out, mut sized) = (Vec::new(), Vec::new());
         for part in &mut self.programs {
-            match body.filter(|_| Some(part.id) == active) {
+            let body = shown.iter().find(|(id, _)| *id == part.id);
+            match body.map(|(_, body)| *body) {
                 Some(body) => {
                     sized.extend(part.resize(body).map(|action| (part.id, action)));
                     out.extend(
@@ -1310,6 +1328,7 @@ impl Window {
         measure: &dyn Measure,
         now: std::time::Instant,
     ) {
+        self.page.drawn.clear();
         if self.drawn_cell != measure.cell_pixels() {
             self.drawn_cell = measure.cell_pixels();
             self.cancel_file_drag();
@@ -1510,14 +1529,20 @@ impl Window {
             let strip_hover = self.menu.as_ref().map_or(hover, |menu| menu.from);
             let from = grid.painted_so_far();
             let kept = self.corner_room(replica, area.tabs.right(), measure);
-            (self.side).draw_chrome(
-                look,
-                replica,
-                (area, kept),
-                strip_hover,
-                grid,
-                &mut self.hits,
-            );
+            let grouped = !self.side.group_rects(area).is_empty();
+            if grouped {
+                self.draw_groups(look, replica, (area, kept), strip_hover, grid);
+                (self.side).draw_groups_edge(look, area, grid, &mut self.hits);
+            } else {
+                (self.side).draw_chrome(
+                    look,
+                    replica,
+                    (area, kept),
+                    strip_hover,
+                    grid,
+                    &mut self.hits,
+                );
+            }
             if self.side.shows_ports() {
                 self.draw_ports(
                     replica,
@@ -1539,9 +1564,13 @@ impl Window {
             } else if let Some(part) =
                 (self.programs.iter()).find(|p| Some(p.id) == self.side.active)
             {
-                part.draw(look, replica, area.body, self.side.focused, grid);
+                if !grouped {
+                    part.draw(look, replica, area.body, self.side.focused, grid);
+                }
                 // Under the tabs' line, which was drawn first here.
-                if (replica.program(part.id)).is_some_and(|p| p.head.conversation.is_none()) {
+                if !grouped
+                    && (replica.program(part.id)).is_some_and(|p| p.head.conversation.is_none())
+                {
                     let ground = theme.sidebar.bg;
                     crate::measures::inset_program(grid, area.body, from, ground, measure);
                 }
@@ -1565,15 +1594,9 @@ impl Window {
                     cramped = Some((crate::acp::cramped_words(command, !helps), helps));
                 }
             }
-            // Cards fill their whole panel, including the divider's ground.
-            grid.fill(
-                area.divider,
-                if measure.in_cells() {
-                    theme.tab
-                } else {
-                    theme.activity
-                },
-            );
+            // The window's own ground between the file and the pane, as on frames. Last, as cards
+            // fill their whole panel, this column too.
+            grid.fill(area.divider, theme.activity);
         }
         self.draw_corner(grid, look, replica);
         self.draw_plan(
@@ -1837,6 +1860,9 @@ impl Window {
         if self.side.dragging {
             return Pointer::EwResize;
         }
+        if let (Some(pointer), true) = (self.cut_pointer(None), self.side.cut.is_some()) {
+            return pointer;
+        }
         let Some((x, y)) = self.hover else {
             return Pointer::Default;
         };
@@ -1879,6 +1905,11 @@ impl Window {
         }
         if self.plan.points(x, y) {
             return Pointer::Pointer;
+        }
+        if self.over().is_none()
+            && let Some(pointer) = self.cut_pointer(Some((x, y)))
+        {
+            return pointer;
         }
         let over = |r: Rect| r.contains(x, y);
         // With Ctrl or Cmd held, a hand over what a press there opens, as on frames.
@@ -2333,10 +2364,22 @@ impl Window {
             y,
             ..
         } = input
-            && self.hit(*x as u16, *y as u16) == Some(Hit::StartProgram)
-            && replica.minor >= cellix_wire::state::STARTERS_SINCE
+            && let Some(hit) = self.hit(*x as u16, *y as u16)
+            && let Some(mut out) = self.press_strip(replica, hit, measure)
         {
-            return self.ask_starters(replica);
+            self.lay_out();
+            out.extend(self.watch(replica));
+            return out;
+        }
+        if let Input::Mouse {
+            kind: MouseKind::Middle,
+            x,
+            y,
+            ..
+        } = input
+            && let Some(Hit::Program(id)) = self.hit(*x as u16, *y as u16)
+        {
+            return self.close_program(replica, id);
         }
         if let Input::Mouse {
             kind: MouseKind::Left,
@@ -2710,7 +2753,16 @@ impl Window {
                     }
                     return Some(Vec::new());
                 }
-                let area = area?;
+                let on_groups = area.is_some_and(|area| !self.side.group_rects(area).is_empty());
+                if on_groups && self.cut_mouse(*kind, at) {
+                    return Some(Vec::new());
+                }
+                if matches!(kind, MouseKind::Left | MouseKind::Right)
+                    && self.hit(at.0, at.1).is_none()
+                {
+                    self.focus_group_at(replica, at);
+                }
+                let area = self.layout().side?;
                 let over_body = area.body.contains(at.0, at.1);
                 match kind {
                     // What the output names there opens, as a Ctrl+press on frames does, even
@@ -2737,7 +2789,11 @@ impl Window {
                             self.side.dragging = true;
                             Some(Vec::new())
                         }
+                        Some(Hit::ZoomSplit) => {
+                            self.group_command(replica, cellix_input::Command::ZoomSplit)
+                        }
                         Some(Hit::Program(id)) => {
+                            self.side.remember(&replica.shell.programs);
                             self.side.active = Some(id);
                             self.side.focused = true;
                             Some(Vec::new())
@@ -3341,6 +3397,10 @@ impl Window {
                     | Hit::MaximizeSide
                     | Hit::Corner(_)
                     | Hit::StartProgram
+                    | Hit::CloseProgram(_)
+                    | Hit::StartIn(_)
+                    | Hit::ZoomSplit
+                    | Hit::MoreTabs(_)
                     | Hit::Ports
                     | Hit::PortsClose
                     | Hit::Comments

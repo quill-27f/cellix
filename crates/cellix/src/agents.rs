@@ -2221,39 +2221,7 @@ pub(crate) fn paint_thread(
     }
 }
 
-/// How wide a lead's bar is, of a column, and how much of its row it stands in. Counted in
-/// pixels it was half as wide on a dense screen, and read as a tick, not as a colour.
-const BAR_WIDTH: f32 = 0.28;
-const BAR_TALL: f32 = 0.6;
-
-/// The upright bar in a lead's colour at column `x` of row `y`: before the lead's own row, and
-/// at the start of each of its helpers' tabs. "▎" in `cell` on cells.
-pub(crate) fn lead_bar(
-    grid: &mut Grid,
-    (x, cell): (f32, u16),
-    y: u16,
-    slot: u8,
-    (measure, theme): (&dyn Measure, &Theme),
-    ground: Style,
-) {
-    let fg = theme.lead(slot);
-    if measure.in_cells() {
-        grid.put_str(cell, y, "▎", Style { fg, ..ground }, cell + 1);
-        return;
-    }
-    // What's shorter than a row keeps the height it has on the terminal's own line, so a
-    // taller row is asked for by as much more.
-    let tall = BAR_TALL * measure.row_air();
-    grid.paint.push(cellix_render::Paint::Panel {
-        bounds: Bounds::cells(x, f32::from(y) + (1.0 - tall) / 2.0, BAR_WIDTH, tall),
-        radius: 4,
-        fill: Some(fg),
-        border: None,
-        shadow: false,
-        dashed: false,
-        inset: true,
-    });
-}
+pub(crate) use cellix_components::program_tabs::lead_bar;
 
 /// The chevron after a lead's name, pointing right with how many are under it while they're
 /// folded away. Gives the cells a press on it finds, and where what follows stands.

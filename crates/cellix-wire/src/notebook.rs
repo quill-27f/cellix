@@ -29,6 +29,9 @@ pub struct Output {
     pub text: String,
     #[serde(default, skip_serializing_if = "is_zero")]
     pub more: u64,
+    /// Raw output number and page stamp. Text remains the fallback.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub picture: Option<(u32, u64)>,
 }
 
 /// What stands under one cell.

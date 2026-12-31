@@ -673,6 +673,7 @@ pub type QuickPick = (u64, ObjectId, Option<(u32, u32)>);
 /// What a batch changed, for the window to redraw and to watch again.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Applied {
+    pub figures: Option<cellix_wire::figures::Shown>,
     pub seq: u64,
     /// It was a snapshot: every page in it starts again.
     pub snapshot: bool,
@@ -1537,6 +1538,13 @@ impl Replica {
                 Change::PreviewHead(head) => self.preview_head(&mut previews, *head, false)?,
                 Change::PreviewRows(fill) => self.preview_rows(&mut previews, fill, self.reset)?,
                 Change::PreviewBitmap(bitmap) => self.preview_bitmap(&mut previews, bitmap)?,
+                Change::Figures(shown) => {
+                    if self.minor >= cellix_wire::figures::SINCE
+                        && shown.pictures.len() <= cellix_wire::figures::MOST
+                    {
+                        applied.figures = Some(shown);
+                    }
+                }
                 Change::Unknown(_) => {
                     // The snapshot asked for is the repair: unreadable too, and it gives up.
                     self.unreadable = self.unreadable.max(1);

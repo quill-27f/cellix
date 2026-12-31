@@ -17,6 +17,7 @@ use cellix_doc::latex::Project;
 use cellix_doc::notebook::{self, Output, Shown};
 use cellix_lang::{Registry, Token};
 use cellix_render::{Bitmap, Font, INTERFACE_SIZE, Measure, Pixels};
+use cellix_wire::figures::{self, Slot, Source};
 
 use crate::snippets::{Snippet, State};
 
@@ -558,6 +559,9 @@ pub use cellix_components::markdown::Figure;
 /// Pictures already made, kept between layouts: a page is laid out on every key.
 #[derive(Default)]
 pub struct Library {
+    /// Dimensions and ledger references only. Retain the shape of a picture
+    /// above the viewport when its pixels are released.
+    pub(crate) held: HashMap<Slot, figures::Picture>,
     formulas: HashMap<(String, bool), Option<Figure>>,
     /// The last formula that typeset at each place, to hold while its source is half typed.
     last_good: HashMap<usize, Figure>,
@@ -648,6 +652,8 @@ pub struct Extras<'a> {
     pub wide: usize,
     /// Filled in by layout.
     pub figures: RefCell<Vec<Figure>>,
+    /// Rows occupied by host pictures, or by their alternatives while loading.
+    pub(crate) slots: RefCell<Vec<(usize, Slot)>>,
     /// The picture of a formula being edited in a line, filled in by layout.
     pub preview: RefCell<Option<usize>>,
     /// How many times its normal size the page is shown at, for the tab's zoom: 0 or 1 is
@@ -818,6 +824,19 @@ pub(crate) fn image_at(
     Ok(image::ImageReader::with_format(file, format))
 }
 
+pub(crate) fn picture_path(named: &Path) -> Option<PathBuf> {
+    ["", "png", "jpg", "jpeg", "pdf", "webp", "svg"]
+        .iter()
+        .map(|extension| {
+            if extension.is_empty() {
+                named.to_path_buf()
+            } else {
+                named.with_extension(extension)
+            }
+        })
+        .find(|path| path.is_file())
+}
+
 /// Reads an image of at most `most` bytes and sets it to fit the page, keeping its shape.
 fn load_image(path: &Path, cell: (u32, u32), fit: Fit, most: u64) -> Option<Figure> {
     let wanted = (fit.cells() * cell.0 as f32) as u32;
@@ -902,7 +921,7 @@ fn sized(mut figure: Figure, fit: Fit) -> Figure {
 }
 
 /// Device pixels to a drawing's own pixels. A row is about eighteen of those.
-fn device_scale(cell: (u32, u32)) -> f32 {
+pub(crate) fn device_scale(cell: (u32, u32)) -> f32 {
     (cell.1 as f32 / 18.0).max(1.0)
 }
 
@@ -2112,6 +2131,29 @@ impl Context<'_> {
         }
     }
 
+    fn host_picture(&self, source: Source, fit: Fit, row: usize) -> Option<usize> {
+        let cell = self.cell().filter(|_| !self.measure.in_cells())?;
+        let width = ((fit.cells() * cell.0 as f32) as u16).clamp(1, figures::MAX_WIDTH);
+        let slot = Slot { source, width };
+        self.extras.slots.borrow_mut().push((row, slot));
+        let picture = *self.extras.library?.borrow().held.get(&slot)?;
+        let figure = Figure {
+            bitmap: Bitmap {
+                id: picture.bitmap,
+                width: picture.width,
+                height: picture.height,
+                kind: Pixels::Rgba,
+                pixels: Arc::default(),
+            },
+            width: picture.width as f32 / cell.0 as f32,
+            height: picture.height as f32 / cell.1 as f32,
+            baseline: 0.0,
+        };
+        let figure = sized(figure, fit);
+        // Even a very narrow original may be asked to fill the page.
+        (figure.height <= 4096.).then(|| self.keep(figure))
+    }
+
     /// A picture a notebook cell drew.
     fn cell_picture(&self, bytes: &[u8], width: f32) -> Option<usize> {
         let cell = self.cell()?;
@@ -2207,16 +2249,7 @@ impl Context<'_> {
         };
         let path = folders.iter().find_map(|folder| {
             let named = folder.join(source);
-            ["", "png", "jpg", "jpeg", "pdf", "webp", "svg"]
-                .iter()
-                .map(|extension| {
-                    if extension.is_empty() {
-                        named.clone()
-                    } else {
-                        named.with_extension(extension)
-                    }
-                })
-                .find(|path| path.is_file())
+            picture_path(&named)
         })?;
         let make = || load_image(&path, cell, fit, u64::MAX);
         let figure = match self.extras.library {
@@ -2413,6 +2446,7 @@ fn code_rows(
 
 /// What a notebook's cell printed and drew, under it.
 fn cell_outputs(
+    cell: usize,
     outputs: &[Shown],
     (line, at): (usize, usize),
     width: f32,
@@ -2422,7 +2456,26 @@ fn cell_outputs(
     if !outputs.is_empty() {
         rows.push(spacer(line, at));
     }
-    for Shown { output, more } in outputs {
+    for (index, Shown { output, more }) in outputs.iter().enumerate() {
+        if let Some((output, stamp)) = context
+            .extras
+            .notebook
+            .and_then(|book| book.picture(cell, index))
+            && let Some(figure) = context.host_picture(
+                Source::Printed {
+                    cell: cell as u32,
+                    output,
+                    stamp,
+                },
+                Fit::AtMost(width.min(90.0)),
+                rows.len(),
+            )
+        {
+            let at_row = rows.len();
+            figure_rows(figure, context, (line, at, at), width, rows);
+            rows[at_row].stop = false;
+            continue;
+        }
         match output {
             Output::Text(text) | Output::Error(text) => {
                 let tone = if matches!(output, Output::Error(_)) {
@@ -2800,7 +2853,14 @@ fn lay_out_text(
                 let last = close.min(lines.len() - 1);
                 let end = lines[last].0 + lines[last].1.chars().count();
                 let outputs = book.shown(number, !context.measure.in_cells());
-                cell_outputs(&outputs, (close.min(last), end), width, &context, &mut rows);
+                cell_outputs(
+                    number,
+                    &outputs,
+                    (close.min(last), end),
+                    width,
+                    &context,
+                    &mut rows,
+                );
                 if book.is_running(number) {
                     rows.push(note_row("Running…", close.min(last), end, &context));
                 }
@@ -2882,7 +2942,20 @@ fn lay_out_text(
             let end = offset + line.chars().count();
             extras.spans.borrow_mut().push((offset, end + 1));
             let open = extras.open == Some((offset, end + 1));
-            let figure = context.image(path, fit_for(image.width, width));
+            let fit = fit_for(image.width, width);
+            let figure = if extras.held {
+                let digest = cellix_wire::notebook::digest([path]);
+                context.host_picture(
+                    Source::Project {
+                        line: i as u32,
+                        digest,
+                    },
+                    fit,
+                    rows.len(),
+                )
+            } else {
+                context.image(path, fit)
+            };
             if let Some(figure) = figure.filter(|_| !open) {
                 figure_rows(
                     figure,
@@ -2915,6 +2988,11 @@ fn lay_out_text(
                 code_rows(&lines[i..=i], i, "", &context, None, &mut rows);
                 // The picture stays in view under the line that names it.
                 if let Some(figure) = figure {
+                    if extras.held
+                        && let Some((row, _)) = extras.slots.borrow_mut().last_mut()
+                    {
+                        *row = rows.len();
+                    }
                     let place = (i, offset + indent + 1, end);
                     figure_rows(figure, &context, place, width, &mut rows);
                     if let Some(row) = rows.iter_mut().rfind(|r| r.figure.is_some()) {

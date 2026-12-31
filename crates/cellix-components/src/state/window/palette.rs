@@ -42,7 +42,16 @@ pub(super) fn on_panes(command: Command) -> bool {
     use Command::*;
     matches!(
         command,
-        SplitPane | FocusNextPane | MaximizePane | MaximizeEditor
+        SplitPane
+            | FocusNextPane
+            | MaximizePane
+            | MaximizeEditor
+            | SplitSideRight
+            | SplitSideDown
+            | ZoomSplit
+            | Layout(0 | 1)
+            | NextLayout
+            | PreviousLayout
     )
 }
 
@@ -627,6 +636,7 @@ impl Window {
     fn task_size(&self) -> (u16, u16) {
         self.side
             .open_area(self.size, self.tree_width(), self.compact())
+            .map(|area| self.side.grouped(area))
             .map_or((80, 24), |area| (area.body.w.max(1), area.body.h.max(1)))
     }
 
