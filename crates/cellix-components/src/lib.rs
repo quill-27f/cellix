@@ -32,6 +32,7 @@ pub mod measures;
 pub mod menu;
 pub mod outline;
 pub mod page;
+pub mod page_menu;
 pub mod palette;
 pub mod panels;
 pub mod ports;

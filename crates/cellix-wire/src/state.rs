@@ -1395,6 +1395,16 @@ pub enum Action {
     },
     /// On a notebook's document (1.107).
     Cells(crate::notebook::Press),
+    /// Follow the source under this byte, never a path sent by the client (1.107).
+    PageLink {
+        at: u64,
+        copy: bool,
+    },
+    /// Mention exactly these bytes of the target document at this revision (1.107).
+    Mention {
+        from: u64,
+        to: u64,
+    },
     #[serde(untagged)]
     Unknown(rmpv::Value),
 }

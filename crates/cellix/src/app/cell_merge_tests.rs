@@ -523,3 +523,37 @@ fn picked(app: &App) -> Option<String> {
         _ => None,
     }
 }
+
+/// The Markdown case through the painted menu on either route. Choosing
+/// Merge, instead of asking the frame overlay whether it is enabled, proves
+/// what the press past the last letter takes.
+#[test]
+fn the_page_menu_merges_the_cells_selected_even_past_their_letters() {
+    for take in [drag, shift_click] {
+        let (_dir, mut app) = open("note.md", PAGE);
+        take(&mut app, "Alpha", "Beta");
+        for (word, past) in [("Beta", 4), ("Alpha", 5), ("Beta", 0), ("Alpha", 2)] {
+            right_click(&mut app, word, past);
+            assert!(shows(&app, "Merge Cells"));
+            app.handle(key(Key::Esc, false));
+            for cell in ["Alpha", "Beta"] {
+                assert_eq!(ground(&app, cell), Theme::default().selection);
+            }
+        }
+        right_click(&mut app, "Model", 5);
+        app.handle(key(Key::Esc, false));
+        assert_ne!(ground(&app, "Alpha"), Theme::default().selection);
+        take(&mut app, "Alpha", "Beta");
+        right_click(&mut app, "Beta", 4);
+        let at = find(&screen(&app), "Merge Cells");
+        app.handle(mouse(MouseKind::Left, at, false));
+        app.handle(mouse(MouseKind::Up, at, false));
+        assert!(shows(&app, "Make this an HTML table?"));
+        app.handle(key(Key::Enter, false));
+        assert!(
+            app.active_text()
+                .unwrap()
+                .contains("<th colspan=\"2\" align=\"center\">Alpha Beta</th>")
+        );
+    }
+}

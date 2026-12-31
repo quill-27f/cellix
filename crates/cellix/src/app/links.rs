@@ -14,6 +14,7 @@
 //! in peek.
 
 use super::*;
+use cellix_components::links::PageLink;
 
 /// What a link goes to.
 pub(super) enum Linked {
@@ -34,14 +35,16 @@ impl App {
     /// The two rows a link's menu starts with.
     pub(super) fn link_items(&self, linked: Linked) -> Vec<MenuItem> {
         match linked {
-            Linked::Web(address) => vec![
-                MenuItem::new("Open Link", MenuAction::OpenLink(address.clone())),
-                MenuItem::new("Copy Link", MenuAction::CopyLink(address)),
-            ],
-            Linked::File(path, line) => vec![
-                MenuItem::new("Open File", MenuAction::OpenFile(path.clone(), line)),
-                MenuItem::new("Copy Path", MenuAction::CopyPath(path)),
-            ],
+            Linked::Web(address) => cellix_components::page_menu::link(
+                false,
+                MenuAction::OpenLink(address.clone()),
+                MenuAction::CopyLink(address),
+            ),
+            Linked::File(path, line) => cellix_components::page_menu::link(
+                true,
+                MenuAction::OpenFile(path.clone(), line),
+                MenuAction::CopyPath(path),
+            ),
             Linked::Picture(name) => {
                 let path = self.comment_picture_path(&name);
                 vec![
@@ -75,13 +78,8 @@ impl App {
     }
 
     /// A menu that already had `rest` starts with the link's two rows, a rule between.
-    pub(super) fn with_link(&self, linked: Linked, mut rest: Vec<MenuItem>) -> Vec<MenuItem> {
-        if let Some(first) = rest.first_mut() {
-            first.rule = true;
-        }
-        let mut items = self.link_items(linked);
-        items.extend(rest);
-        items
+    pub(super) fn with_link(&self, linked: Linked, rest: Vec<MenuItem>) -> Vec<MenuItem> {
+        cellix_components::page_menu::before(self.link_items(linked), rest)
     }
 
     /// Goes where a link goes, as a click on it does.
@@ -341,45 +339,80 @@ impl App {
         {
             return Some(Linked::File(path, None));
         }
-        let rope = editor.buffer.rope();
-        let at = at.min(rope.len_chars());
-        let line = rope.char_to_line(at);
-        let text = rope.line(line).to_string();
-        let column = at - rope.line_to_char(line);
-        if let Some(address) = rendered::link_at(text.trim_end(), column) {
-            if address.contains("://") || address.starts_with("mailto:") {
-                return Some(Linked::Web(address));
-            }
-            // A link to a file beside the page, as `[notes](notes.md)`; one to a place on the
-            // page itself, or to nothing that's there, isn't one to open or to copy.
-            let file = address.split('#').next().filter(|file| !file.is_empty())?;
-            let root = self.workspace.root();
-            let folder = editor.buffer.path().and_then(Path::parent).unwrap_or(root);
-            let path = folder.join(file);
-            return path.is_file().then_some(Linked::File(path, None));
+        let link = editor.page_link(at);
+        if !matches!(link, None | Some(PageLink::Path(..))) {
+            return self.resolve_page_link(editor, link?).ok();
         }
-        // A citation or label key in a paper: a press on what it prints goes to its entry or
-        // its label, and Go Back (Ctrl+Alt+-) comes back to the words. The file in front is read
-        // as it stands, unsaved words and all; the rest of the paper as it's saved.
-        if editor.dialect() == Dialect::Latex
-            && let Some((slot, key)) = cellix_doc::latex::key_under(&text, column)
-            && let Some(path) = editor.buffer.path()
-        {
-            let whole = editor.buffer.text();
-            if let Some(line) = cellix_doc::latex::defined_at(&whole, &key, slot) {
-                let label = slot == cellix_doc::latex::Slot::Ref;
-                return Some(Linked::Reference(path.to_path_buf(), line, key, label));
-            }
-            let root = cellix_doc::latex::root_of(path, &whole);
-            if let Some((file, line)) = cellix_doc::latex::definition(&key, &root, slot) {
-                let label = slot == cellix_doc::latex::Slot::Ref;
-                return Some(Linked::Reference(file, line, key, label));
+        if editor.dialect() == Dialect::Latex {
+            let rope = editor.buffer.rope();
+            let at = at.min(rope.len_chars());
+            let line = rope.char_to_line(at);
+            let text = rope.line(line).to_string();
+            let column = at - rope.line_to_char(line);
+            // A citation or label key in a paper: a press on what it prints goes to its entry or
+            // its label, and Go Back (Ctrl+Alt+-) comes back to the words. The file in front is read
+            // as it stands, unsaved words and all; the rest of the paper as it's saved.
+            if let Some((slot, key)) = cellix_doc::latex::key_under(&text, column)
+                && let Some(path) = editor.buffer.path()
+            {
+                let whole = editor.buffer.text();
+                if let Some(line) = cellix_doc::latex::defined_at(&whole, &key, slot) {
+                    let label = slot == cellix_doc::latex::Slot::Ref;
+                    return Some(Linked::Reference(path.to_path_buf(), line, key, label));
+                }
+                let root = cellix_doc::latex::root_of(path, &whole);
+                if let Some((file, line)) = cellix_doc::latex::definition(&key, &root, slot) {
+                    let label = slot == cellix_doc::latex::Slot::Ref;
+                    return Some(Linked::Reference(file, line, key, label));
+                }
             }
         }
-        // A bare path the words name, as a transcript's step or a page's aside writes one:
-        // Ctrl+click opens it, as a terminal's path does. Only one that names a file here is.
-        let (file, place) = crate::dock::place_in(text.trim_end(), column)?;
-        let (path, _) = self.file_named(&file)?;
-        Some(Linked::File(path, place))
+        self.resolve_page_link(editor, link?).ok()
+    }
+
+    /// Resolve on the machine holding the document. The document may have
+    /// unsaved headings, so use its live outline, never an old copy on disk.
+    pub(super) fn resolve_page_link(
+        &self,
+        editor: &Editor,
+        link: PageLink,
+    ) -> Result<Linked, String> {
+        let root = self.workspace.root();
+        let folder = editor.buffer.path().and_then(Path::parent).unwrap_or(root);
+        let missing = |file: &str| format!("No file called {file} here");
+        match link {
+            PageLink::Address(address) => Ok(Linked::Web(address)),
+            PageLink::Path(file, line) => {
+                let (path, _) = self
+                    .file_named_from(&file, folder)
+                    .or_else(|| self.file_named(&file))
+                    .ok_or_else(|| missing(&file))?;
+                Ok(Linked::File(path, line))
+            }
+            PageLink::Beside(address) => {
+                let (file, fragment) = address.split_once('#').unwrap_or((&address, ""));
+                let number = |n: &str| n.parse::<usize>().ok().filter(|n| *n > 0);
+                let mut line = fragment.strip_prefix('L').and_then(number);
+                if file.is_empty() {
+                    let path = editor.buffer.path().ok_or("This page has no file")?;
+                    let line = line
+                        .or_else(|| crate::outline::anchor(&editor.buffer.text(), fragment))
+                        .ok_or("No such heading on this page")?;
+                    return Ok(Linked::File(path.to_owned(), Some(line)));
+                }
+                let mut path = folder.join(file);
+                if !path.is_file()
+                    && let Some((name, n)) = file.rsplit_once(':')
+                    && let Some(n) = number(n)
+                {
+                    path = folder.join(name);
+                    line = Some(n);
+                }
+                if !path.is_file() {
+                    return Err(missing(file));
+                }
+                Ok(Linked::File(path, line))
+            }
+        }
     }
 }

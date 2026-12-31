@@ -3,6 +3,8 @@
 //! and selection as places in the source, so copying, Find, comments and an edit of someone
 //! else's need nothing of their own here.
 
+pub(super) mod menu;
+
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -22,6 +24,19 @@ use crate::theme::Theme;
 /// held, so a longer one is its source.
 const MOST: u64 = 256 << 10;
 
+/// Which layout of a page was actually shown. Another batch can be drawn
+/// under a press before the terminal has put it on the screen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Painted {
+    pane: usize,
+    id: ObjectId,
+    area: Rect,
+    revision: u64,
+    selection: (Place, Place),
+    top: usize,
+    predicted: Option<u64>,
+}
+
 #[derive(Debug)]
 struct Open {
     page: Box<dyn Document>,
@@ -33,6 +48,11 @@ struct Open {
 
 #[derive(Default)]
 pub(super) struct Part {
+    pub(super) painting: Vec<Painted>,
+    pub(super) visible: Vec<Painted>,
+    pub(super) menu_seen: bool,
+    pub(super) confirm: Option<(cellix_wire::state::Question, menu::Target)>,
+    pub(super) replacing: Option<menu::Target>,
     generation: u64,
     pub(super) drawn: Vec<Want>,
     watched: Vec<Want>,
@@ -72,6 +92,11 @@ impl Window {
     }
 
     pub(super) fn take_figures(&mut self, applied: &crate::state::replica::Applied) {
+        if applied.snapshot {
+            self.page.visible.clear();
+            self.page.confirm = None;
+            self.page.replacing = None;
+        }
         let page = &mut self.page;
         if applied.snapshot {
             page.watched.clear();
@@ -142,6 +167,14 @@ impl Window {
         can.then_some(facts.writing)
     }
 
+    pub(super) fn writing_page(&self, replica: &Replica, id: ObjectId) -> bool {
+        let tab = replica.shell.tabs.iter().find(|t| t.id == id);
+        self.page
+            .documents
+            .zip(tab)
+            .is_some_and(|(client, tab)| client.writing(&tab.path))
+    }
+
     /// The lines a page needs: all of them.
     pub(super) fn page_lines(&self, replica: &Replica, id: ObjectId) -> Option<Lines> {
         let doc = replica.doc(id).filter(|_| self.as_page(replica, id))?;
@@ -203,6 +236,15 @@ impl Window {
         open.page.mark(&found);
         open.page.changed(&changed);
         open.page.draw(grid, area, theme, focused && keys);
+        self.page.painting.push(Painted {
+            pane: i,
+            id,
+            area,
+            revision: open.doc.head.revision,
+            selection: open.at,
+            top: open.page.top(),
+            predicted: (!self.prediction.is_empty()).then_some(self.serial),
+        });
         if replica.minor >= figures::SINCE && area.w > 0 && area.h > 0 {
             for slot in open.page.figures(area) {
                 let want = Want {
@@ -430,6 +472,34 @@ impl Window {
             open.page.reveal(area);
         }
         Some(out)
+    }
+
+    /// A box is one edit at the mark of the displayed task. A later layout
+    /// must never make this press toggle another task instead.
+    pub(super) fn tick_page(&mut self, replica: &Replica, x: f32, y: u16) -> Option<Vec<Out>> {
+        if self.over().is_some() {
+            return None;
+        }
+        let pane = self
+            .layout()
+            .panes
+            .iter()
+            .position(|a| a.contains(x as u16, y))?;
+        let id = self.panes[pane].doc?;
+        let open = self.page.open.get(&(pane, id))?;
+        let mark = open.page.checkbox(open.area, x, y)?;
+        let doc = self.shown(replica, id)?;
+        if !self.page_presented(pane, id)
+            || doc.head.revision != open.doc.head.revision
+            || doc.text(0, doc.head.bytes) != open.doc.text(0, open.doc.head.bytes)
+        {
+            self.said = Some("The page changed. Press the box again".into());
+            return Some(Vec::new());
+        }
+        self.focus = pane;
+        self.side.focused = false;
+        self.clear_carets();
+        self.page_edit(replica, false, |page, area| page.tick(area, x, y, mark))
     }
 
     /// The place in the source at a spot of pane `i`, where it shows a page.
