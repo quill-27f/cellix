@@ -3697,6 +3697,8 @@ mod state_machine_tests;
 #[cfg(test)]
 mod state_outline_tests;
 #[cfg(test)]
+mod state_page_tests;
+#[cfg(test)]
 mod state_palette_tests;
 #[cfg(test)]
 mod state_plan_tests;
@@ -3725,6 +3727,10 @@ mod state_todo_tests;
 #[cfg(test)]
 mod state_tree_tests;
 #[cfg(test)]
+mod state_vim_tests;
+#[cfg(test)]
 mod state_worktree_tests;
+#[cfg(test)]
+mod state_wrap_tests;
 #[cfg(test)]
 mod tests;

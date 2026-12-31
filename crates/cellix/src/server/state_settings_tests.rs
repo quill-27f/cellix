@@ -14,7 +14,7 @@ fn held(client: &StateClient) -> Option<&Shown> {
 }
 
 /// Presses the control on the window's page, where the window drew it.
-fn press(client: &mut StateClient, control: Control) {
+pub(super) fn press(client: &mut StateClient, control: Control) {
     let window = &client.state.window;
     let page = &window.settings.as_ref().expect("Settings open").page;
     let area = window.settings_area().expect("its area");

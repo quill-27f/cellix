@@ -319,6 +319,13 @@ impl Buffer {
         self.loading = Some(crate::loading::Loading::Tail(Default::default()));
     }
 
+    /// What's left of the file, read, for the next look to take.
+    #[doc(hidden)]
+    pub fn read_tail_for_test(&mut self, text: &str) {
+        let rest = std::sync::OnceLock::from(Ok(Rope::from_str(text)));
+        self.loading = Some(crate::loading::Loading::Tail(rest.into()));
+    }
+
     /// The new text comes after any edits already made. Their character
     /// offsets and undo records still refer to the same part of the rope.
     pub fn poll_load(&mut self) -> io::Result<bool> {

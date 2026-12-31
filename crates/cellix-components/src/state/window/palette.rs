@@ -46,6 +46,11 @@ pub(super) fn on_panes(command: Command) -> bool {
     )
 }
 
+/// How a file is laid out in the window, which an older server doesn't say (1.107).
+fn on_layout(command: Command) -> bool {
+    matches!(command, Command::ToggleWordWrap | Command::MarkdownPreview)
+}
+
 /// The commands a state window lists.
 fn offered(command: Command, settings: bool, review: bool, setup: bool) -> bool {
     use Command::*;
@@ -68,6 +73,8 @@ fn offered(command: Command, settings: bool, review: bool, setup: bool) -> bool 
                 | PreviousTab
                 | ToggleComment
                 | DuplicateLine
+                | ToggleWordWrap
+                | MarkdownPreview
                 | MoveLineUp
                 | FormatDocument
                 | AcceptChange
@@ -150,6 +157,7 @@ pub struct Palette {
     /// Whether the server sends the Settings page (1.37), so Open Settings is offered.
     pub settings: bool,
     pub setup: bool,
+    wrap: bool,
     /// Whether the server sends Review's diff pages (1.49), so Review Changes is offered.
     pub review: bool,
     pub(super) plan: bool,
@@ -210,6 +218,9 @@ impl Palette {
         let listed = |command: &Command| COMMANDS.iter().find(|(_, c)| c == command).copied();
         let lists = |command| {
             if crate::agents::disabled(command, self.disabled_starters) {
+                return false;
+            }
+            if on_layout(command) && !self.wrap {
                 return false;
             }
             offered(command, self.settings, self.review, self.setup)
@@ -703,6 +714,7 @@ impl Window {
         self.palette.quick = replica.minor >= cellix_wire::state::QUICK_SINCE;
         self.palette.settings = replica.minor >= SETTINGS_MINOR;
         self.palette.setup = replica.minor >= cellix_wire::state::SETUP_SINCE;
+        self.palette.wrap = replica.minor >= cellix_wire::state::WRAP_SINCE;
         self.palette.review = replica.minor >= cellix_wire::state::REVIEW_SINCE;
         self.palette.plan = self.plan.palette();
         self.palette.tracking = replica.minor >= cellix_wire::state::TRACKING_SINCE;
@@ -1147,6 +1159,9 @@ impl Window {
             && replica.minor >= cellix_wire::state::PLAN_SINCE
         {
             return Some(self.plan_command(replica, command == Command::ApprovePlan));
+        }
+        if on_layout(command) && replica.minor < cellix_wire::state::WRAP_SINCE {
+            return None;
         }
         let review = replica.minor >= REVIEW_SINCE;
         if !offered(

@@ -179,6 +179,27 @@ impl Vim {
         VimAction::Commands(before)
     }
 
+    /// As key, with a ceiling on the command vector a count or line number could
+    /// allocate. Refuse the whole operation, never a shorter edit than was asked for.
+    pub fn key_bounded(&mut self, event: KeyEvent, most: usize) -> Option<VimAction> {
+        if let Some(line) = &self.line {
+            if (event.key == Key::Enter && line.trim().parse::<usize>().is_ok_and(|n| n > most))
+                || (matches!(event.key, Key::Char(_)) && line.len() >= most)
+            {
+                *self = Self::default();
+                return None;
+            }
+        } else if self.count.is_some_and(|n| n > most) {
+            // Keep swallowing digits until the command key arrives.
+            if matches!(event.key, Key::Char('0'..='9')) && !event.mods.ctrl {
+                return Some(VimAction::Pending);
+            }
+            *self = Self::default();
+            return None;
+        }
+        Some(self.key(event))
+    }
+
     pub fn key(&mut self, event: KeyEvent) -> VimAction {
         if self.line.is_some() {
             return self.line_key(event);
@@ -245,7 +266,12 @@ impl Vim {
         }
         if c.is_ascii_digit() && (c != '0' || self.count.is_some()) {
             let digit = c as usize - '0' as usize;
-            self.count = Some(self.count.unwrap_or(0) * 10 + digit);
+            self.count = Some(
+                self.count
+                    .unwrap_or(0)
+                    .saturating_mul(10)
+                    .saturating_add(digit),
+            );
             return VimAction::Pending;
         }
         if self.mode == VimMode::Visual {
@@ -384,6 +410,23 @@ impl Vim {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn excessive_counts_never_turn_into_shorter_edits() {
+        let mut vim = Vim::default();
+        for c in "99999999999999999999999999".chars() {
+            assert_eq!(
+                vim.key_bounded(KeyEvent::plain(Key::Char(c)), 100),
+                Some(VimAction::Pending)
+            );
+        }
+        assert_eq!(vim.key_bounded(KeyEvent::plain(Key::Char('x')), 100), None);
+        for c in ":101".chars() {
+            vim.key_bounded(KeyEvent::plain(Key::Char(c)), 100);
+        }
+        assert_eq!(vim.key_bounded(KeyEvent::plain(Key::Enter), 100), None);
+        assert!(!vim.pending());
+    }
 
     fn press(vim: &mut Vim, keys: &str) -> Vec<VimAction> {
         keys.chars()

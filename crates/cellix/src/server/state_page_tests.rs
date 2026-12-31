@@ -1,0 +1,350 @@
+//! A Markdown file shown as its page in a state window, through the real connection (#486).
+
+use super::state_harness::*;
+use super::*;
+
+const README: &str = "# Queue\n\nA **bounded** queue.\n\n- one\n- two\n\nLast words.\n";
+
+fn opened(text: &str, size: (u16, u16)) -> (tempfile::TempDir, Core, StateClient) {
+    let (dir, mut core) = core_with(&[("README.md", text)]);
+    let mut a = StateClient::attach(&mut core, size);
+    settle(&mut core, &mut [&mut a]);
+    (dir, core, a)
+}
+
+fn caret(a: &StateClient) -> (u32, usize) {
+    let window = &a.state.window;
+    window.panes[window.focus].view().caret
+}
+
+/// The cells of the file's pane, which both routes give the same place.
+fn page_of(grid: &Grid, area: cellix_render::Rect) -> Vec<String> {
+    (area.y..area.bottom())
+        .map(|y| {
+            let cell = |x| grid.cell(x, y).symbol.as_str().to_string();
+            let row: String = (area.x..area.right()).map(cell).collect();
+            row.trim_end().to_string()
+        })
+        .collect()
+}
+
+#[test]
+fn a_state_window_shows_a_readme_as_the_page_frames_show() {
+    for size in [(100, 30), (56, 24)] {
+        let (_dir, mut core, a) = opened(README, size);
+        let area = a.state.window.layout().panes[0];
+        let ours = page_of(&a.grid, area);
+        let all = ours.join("\n");
+        assert!(all.contains("A bounded queue."), "{all}");
+        assert!(!all.contains("**") && !all.contains("# Queue"), "{all}");
+        let mut frame = FrameClient::attach(&mut core, size);
+        frame.settle(&mut core);
+        assert_eq!(ours, page_of(frame.mirror.grid(), area), "at {size:?}");
+    }
+}
+
+/// The bar beside a paragraph that differs from the last commit, as on frames, and beside the
+/// one just typed in.
+#[test]
+fn a_state_page_marks_the_paragraphs_changed_since_the_last_commit() {
+    use super::state_review_tests::git;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dunce::canonicalize(dir.path()).unwrap();
+    std::fs::write(root.join("README.md"), README).unwrap();
+    git(&root, &["init", "-q"]);
+    git(&root, &["config", "user.email", "t@example.com"]);
+    git(&root, &["config", "user.name", "Tester"]);
+    git(&root, &["add", "."]);
+    git(&root, &["commit", "-q", "-m", "base"]);
+    let changed = README.replace("queue.", "queue, changed.");
+    std::fs::write(root.join("README.md"), changed).unwrap();
+    let mut app = App::new(root.clone(), (100, 30));
+    app.open(&root.join("README.md")).unwrap();
+    let mut core = Core::new(app, None);
+    let mut a = StateClient::attach(&mut core, (100, 30));
+    let barred = |grid: &Grid, words: &str| {
+        let row = (0..grid.height()).map(|y| grid.row_text(y));
+        let mut row = row.filter(|r| r.contains(words));
+        row.next().is_some_and(|r| r.contains('▎'))
+    };
+    settle_until(&mut core, &mut [&mut a], |c| {
+        barred(&c[0].grid, "bounded queue")
+    });
+    assert!(!barred(&a.grid, "Last words"), "{}", text_of(&a.grid));
+    press_word(&mut a, "Last");
+    a.typed("The ");
+    settle_until(&mut core, &mut [&mut a], |c| {
+        barred(&c[0].grid, "Last words")
+    });
+    assert!(barred(&a.grid, "bounded queue"));
+    let area = a.state.window.layout().panes[0];
+    let mut frame = FrameClient::attach(&mut core, (100, 30));
+    frame.settle(&mut core);
+    let theirs = frame.mirror.grid();
+    assert_eq!(page_of(&a.grid, area), page_of(theirs, area));
+    let bars = |grid: &Grid| -> Vec<_> {
+        (area.y..area.bottom())
+            .flat_map(|y| (area.x..area.right()).map(move |x| (x, y)))
+            .filter(|&(x, y)| grid.cell(x, y).symbol == "▎")
+            .map(|(x, y)| (x, y, grid.cell(x, y).style.fg))
+            .collect()
+    };
+    assert_eq!(bars(&a.grid), bars(theirs));
+}
+
+#[test]
+fn a_letter_on_a_state_page_shows_before_the_server_answers() {
+    let (_dir, mut core, mut a) = opened(README, (100, 30));
+    press_word(&mut a, "Last");
+    assert_eq!(caret(&a).0, 7);
+    a.key(cellix_wire::Key::End, false);
+    a.typed(" More");
+    let text = text_of(&a.grid);
+    assert!(text.contains("Last words. More"), "{text}");
+    assert_eq!(buffer_text(&core, "README.md"), README, "not there yet");
+    settle(&mut core, &mut [&mut a]);
+    let saved = README.replace("words.", "words. More");
+    assert_eq!(buffer_text(&core, "README.md"), saved);
+    assert_eq!(a.state.window.pending(), 0);
+}
+
+#[test]
+fn a_state_pages_list_goes_on_ends_and_numbers_itself_as_on_frames() {
+    let (_dir, mut core, mut a) = opened("1. one\n2. two\n\nEnd\n", (100, 30));
+    press_word(&mut a, "one");
+    a.key(cellix_wire::Key::End, false);
+    a.key(cellix_wire::Key::Enter, false);
+    a.typed("new");
+    settle(&mut core, &mut [&mut a]);
+    let made = "1. one\n2. new\n3. two\n\nEnd\n";
+    assert_eq!(buffer_text(&core, "README.md"), made);
+    // An empty item ends the list.
+    press_word(&mut a, "two");
+    a.key(cellix_wire::Key::End, false);
+    a.key(cellix_wire::Key::Enter, false);
+    a.key(cellix_wire::Key::Enter, false);
+    settle(&mut core, &mut [&mut a]);
+    let ended = "1. one\n2. new\n3. two\n\n\nEnd\n";
+    assert_eq!(buffer_text(&core, "README.md"), ended);
+}
+
+#[test]
+fn another_windows_edit_moves_a_state_pages_caret_with_its_words() {
+    let (_dir, mut core, mut a) = opened(README, (100, 30));
+    let mut b = StateClient::attach(&mut core, (100, 30));
+    settle(&mut core, &mut [&mut a, &mut b]);
+    press_word(&mut a, "Last");
+    let before = caret(&a);
+    // Typed in the other window's page while this one has an edit on its way.
+    press_word(&mut b, "bounded");
+    b.typed("X");
+    b.key(cellix_wire::Key::Enter, false);
+    a.typed("Y");
+    settle(&mut core, &mut [&mut a, &mut b]);
+    assert_eq!(caret(&a), (before.0 + 1, before.1 + 1));
+    let text = buffer_text(&core, "README.md");
+    assert!(text.contains("X\n") && text.contains("Y"), "{text}");
+    for client in [&a, &b] {
+        assert_eq!(client.state.window.pending(), 0);
+    }
+    assert!(text_of(&a.grid).contains('X'), "{}", text_of(&a.grid));
+}
+
+#[test]
+fn the_wheel_scrolls_a_state_page_and_leaves_its_caret() {
+    let long: String = (0..80).map(|n| format!("Paragraph {n}.\n\n")).collect();
+    let (_dir, mut core, mut a) = opened(&long, (100, 30));
+    let area = a.state.window.layout().panes[0];
+    assert!(text_of(&a.grid).contains("Paragraph 0."));
+    for _ in 0..12 {
+        a.input(Input::Mouse {
+            kind: cellix_wire::MouseKind::ScrollDown,
+            x: f32::from(area.x + 9),
+            y: f32::from(area.y + 4),
+            steps: 3,
+            mods: Default::default(),
+        });
+    }
+    settle(&mut core, &mut [&mut a]);
+    let text = text_of(&a.grid);
+    assert!(!text.contains("Paragraph 0."), "{text}");
+    assert_eq!(caret(&a), (0, 0));
+    // A key brings the caret back into view, as on frames.
+    a.key(cellix_wire::Key::Right, false);
+    assert!(
+        text_of(&a.grid).contains("Paragraph 0."),
+        "{}",
+        text_of(&a.grid)
+    );
+}
+
+#[test]
+fn a_state_pages_scrollbar_and_a_drag_over_its_words_work_as_on_frames() {
+    use cellix_wire::MouseKind;
+    let mouse = |a: &mut StateClient, kind, x: f32, y: u16| {
+        a.input(Input::Mouse {
+            kind,
+            x,
+            y: f32::from(y) + 0.5,
+            steps: 1,
+            mods: Default::default(),
+        });
+    };
+    let long: String = (0..80).map(|n| format!("Paragraph {n}.\n\n")).collect();
+    let (_dir, mut core, mut a) = opened(&long, (100, 30));
+    let area = a.state.window.layout().panes[0];
+    let first = (area.y..area.bottom())
+        .find(|y| a.grid.row_text(*y).contains("Paragraph 0."))
+        .expect("the first paragraph");
+    // Over the words, from their start to the row's end.
+    let start = (area.x..area.right())
+        .find(|x| a.grid.cell(*x, first).symbol == "P")
+        .expect("its first letter");
+    mouse(&mut a, MouseKind::Left, f32::from(start) + 0.1, first);
+    mouse(&mut a, MouseKind::Drag, f32::from(start) + 9.1, first);
+    mouse(&mut a, MouseKind::Up, f32::from(start) + 9.1, first);
+    settle(&mut core, &mut [&mut a]);
+    let chosen = a.state.window.selected_text(&a.state.replica);
+    assert_eq!(chosen.as_deref(), Some("Paragraph"));
+    // Down the bar, from its thumb to the foot of the page.
+    let bar = f32::from(area.right()) - 0.5;
+    mouse(&mut a, MouseKind::Left, bar, first);
+    mouse(&mut a, MouseKind::Drag, bar, area.bottom() - 1);
+    mouse(&mut a, MouseKind::Up, bar, area.bottom() - 1);
+    settle(&mut core, &mut [&mut a]);
+    let text = text_of(&a.grid);
+    assert!(text.contains("Paragraph 79."), "{text}");
+    // Scrolling isn't choosing: what was selected still is.
+    let still = a.state.window.selected_text(&a.state.replica);
+    assert_eq!(still, chosen);
+}
+
+#[test]
+fn a_new_size_of_letters_leaves_a_state_page_where_it_was_scrolled_to() {
+    let long: String = (0..80).map(|n| format!("Paragraph {n}.\n\n")).collect();
+    let (_dir, _core, mut a) = opened(&long, (100, 30));
+    let area = a.state.window.layout().panes[0];
+    let wheel = |a: &mut StateClient| {
+        a.input(Input::Mouse {
+            kind: cellix_wire::MouseKind::ScrollDown,
+            x: f32::from(area.x + 9),
+            y: f32::from(area.y + 4),
+            steps: 20,
+            mods: Default::default(),
+        });
+    };
+    wheel(&mut a);
+    let before = page_of(&a.grid, area);
+    assert!(!before.join("\n").contains("Paragraph 0."), "{before:?}");
+    a.measure = std::rc::Rc::new(cellix_render::CellMeasure);
+    // Moving the pointer draws the window again, and nothing else.
+    a.input(Input::Mouse {
+        kind: cellix_wire::MouseKind::Move,
+        x: f32::from(area.x + 9),
+        y: f32::from(area.y + 4),
+        steps: 1,
+        mods: Default::default(),
+    });
+    assert_eq!(page_of(&a.grid, area), before);
+}
+
+/// The same for a file shown as its source: a caret is on its words, not on a line's number.
+#[test]
+fn another_windows_lines_move_a_state_windows_caret_and_selection_with_their_words() {
+    let (_dir, mut core) = core_with(&[("notes.txt", "one\ntwo\nthree\n")]);
+    let mut a = StateClient::attach(&mut core, (100, 30));
+    let mut b = StateClient::attach(&mut core, (100, 30));
+    settle(&mut core, &mut [&mut a, &mut b]);
+    press_word(&mut a, "three");
+    let shift_right = Input::Key {
+        key: cellix_wire::Key::Right,
+        mods: cellix_wire::Mods {
+            shift: true,
+            ..Default::default()
+        },
+        repeat: false,
+    };
+    a.input(shift_right.clone());
+    a.input(shift_right);
+    let selected = |a: &StateClient| {
+        let window = &a.state.window;
+        window.panes[window.focus].selection()
+    };
+    assert_eq!(selected(&a), Some(((2, 0), (2, 2))));
+    b.input(Input::Text("new\nlines\n".into()));
+    settle(&mut core, &mut [&mut a, &mut b]);
+    assert_eq!(selected(&a), Some(((4, 0), (4, 2))));
+    // What's typed goes over the words that were selected.
+    a.typed("T");
+    settle(&mut core, &mut [&mut a, &mut b]);
+    let text = buffer_text(&core, "notes.txt");
+    assert_eq!(text, "new\nlines\none\ntwo\nTree\n");
+}
+
+#[test]
+fn a_comment_on_a_state_pages_words_quotes_them_as_they_read() {
+    let (_dir, mut core, mut a) = opened(README, (148, 46));
+    press_word(&mut a, "words");
+    let shift = cellix_wire::Mods {
+        shift: true,
+        ..Default::default()
+    };
+    for _ in 0.."words".len() {
+        a.input(Input::Key {
+            key: cellix_wire::Key::Right,
+            mods: shift,
+            repeat: false,
+        });
+    }
+    let command = |a: &mut StateClient, named| {
+        let state = &mut a.state;
+        let out = (state.window).command(&mut state.replica, named, &cellix_render::CellMeasure);
+        a.out(out.expect("a command a state window has"));
+    };
+    command(&mut a, cellix_input::Command::AddComment);
+    settle(&mut core, &mut [&mut a]);
+    a.typed("By what?");
+    a.key(cellix_wire::Key::Enter, false);
+    settle(&mut core, &mut [&mut a]);
+    let threads = core.app_mut().threads_for_test();
+    assert_eq!(threads.len(), 1, "{}", text_of(&a.grid));
+    assert_eq!((threads[0].line, threads[0].quote.as_str()), (8, "words"));
+    assert_eq!(buffer_text(&core, "README.md"), README);
+    // Its source and back, from the same command as on frames.
+    command(&mut a, cellix_input::Command::MarkdownPreview);
+    settle(&mut core, &mut [&mut a]);
+    assert!(
+        text_of(&a.grid).contains("A **bounded** queue."),
+        "{}",
+        text_of(&a.grid)
+    );
+    command(&mut a, cellix_input::Command::MarkdownPreview);
+    settle(&mut core, &mut [&mut a]);
+    assert!(
+        text_of(&a.grid).contains("A bounded queue."),
+        "{}",
+        text_of(&a.grid)
+    );
+}
+
+/// How a file is laid out is every window's, so one from before pages, which would show its
+/// source either way, can't change it for the others.
+#[test]
+fn a_window_from_before_pages_cant_switch_a_file_to_its_source() {
+    use cellix_wire::state::{Action, Outcome};
+    for (minor, refused) in [(106, true), (107, false)] {
+        let (_dir, mut core) = core_with(&[("README.md", README)]);
+        let mut a = StateClient::attach_at(&mut core, (100, 30), minor);
+        settle(&mut core, &mut [&mut a]);
+        for command in ["markdown_preview", "toggle_word_wrap"] {
+            a.replies.clear();
+            let id = a.state.window.active().unwrap();
+            let act = Action::Command(command.into());
+            let out = a.state.window.act_on(&a.state.replica, id, act);
+            a.out(out);
+            settle(&mut core, &mut [&mut a]);
+            let rejected = (a.replies.iter()).any(|r| r.outcome == Outcome::Rejected);
+            assert_eq!(rejected, refused, "{command} at 1.{minor}");
+        }
+    }
+}

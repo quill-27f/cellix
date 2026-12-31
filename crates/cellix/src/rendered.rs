@@ -626,6 +626,9 @@ pub struct Extras<'a> {
     pub open: Option<(usize, usize)>,
     /// Where relative image paths start.
     pub folder: Option<&'a Path>,
+    /// Laid out in a window that has only the text: diagrams stay as their source, since
+    /// drawing one can open files, and the server's are the ones to show.
+    pub held: bool,
     /// Diagrams are drawn for the sheet they stand on.
     pub dark: bool,
     pub library: Option<&'a RefCell<Library>>,
@@ -2050,7 +2053,7 @@ impl Context<'_> {
     /// A diagram for this page, or why it can't be drawn. While its source is half typed,
     /// the last good picture stays, so the page doesn't jump.
     fn diagram(&self, kind: Kind, source: &str, width: f32, place: usize) -> Result<usize, String> {
-        let cell = self.cell().ok_or_else(String::new)?;
+        let cell = (self.cell().filter(|_| !self.extras.held)).ok_or_else(String::new)?;
         let wanted = (width * cell.0 as f32) as u32;
         let dark = self.extras.dark;
         let make = || {

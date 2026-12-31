@@ -11498,3 +11498,108 @@ The state run passed 92 of 112 Compass App tests, including 63 of the 81 that fi
 - Pictures: 108-state-margin and 108-frame-margin, wide and narrow, light and dark, on both tiers.
 - Documents as pages were missing from the list of what's left for 0.42 (#486). Their design is `docs/plans/client-drawing.md` section 10.
 - Next: built-in Vim and word wrap (codex/state-vim), then a README readable as a page. The minimap and the Timeline follow.
+
+## 2026-12-31 · Word wrap in a state window (#134)
+
+Settings changes Word wrap for open files. Alt+Z and View → Toggle Word Wrap
+change one file. From wire 1.107 the server sends the file’s wrap setting and
+each pane breaks its own rows at its width. Older windows keep their old view.
+The real-client tests cover two widths, switching while open, a press, selection,
+Find, a diagnostic and scrolling through a line taller than the pane.
+
+**Markdown still shows source.** It wraps here when frames would render a page.
+This does not cover the rendered-document App tests. Rendered Markdown,
+notebooks, LaTeX and tables remain separate work.
+
+## 2026-12-31 · Built-in Vim in state files (#134)
+
+Wire 1.107 tells the window when its keymap is `vim`. The built-in parser,
+mode and register live in that window. Each pane keeps its caret per file.
+Motions and Insert use the text on screen, including unconfirmed edits.
+An operator waits for missing lines as a whole, with Esc to cancel and later
+keys kept in order. With Word wrap, j, k and their operators count rows using
+the same breaks as drawing. gg, G and :number address file lines.
+The bar caret, shared undo and Insert grouping follow frames.
+
+Two differences remain. A state command that needs more than 65,536 lines or
+4 MiB at once can be refused where frames can run it, for example dG or yG.
+The window says “Too much text for one Vim command. Select less” and leaves
+the text intact. Also, `vim` uses the built-in parser here even on a host where
+frames start Neovim. Explicit `neovim` still awaits the second series.
+A mixed-client test puts a real Neovim frame and a built-in window on one
+file and checks both edits and separate modes. The full verify belongs to
+the merge.
+
+The five Vim and default-keymap App cases pass on both routes.
+`app::view_tests::alt_z_wraps_long_lines_and_the_caret_moves_by_row` passes
+on frames. Under forced state its `caret_line` reads the frame editor’s
+selection at line 218, where the state window owns the caret. The original
+is unchanged. `state_alt_z_wraps_long_lines_and_the_caret_moves_by_row`
+checks that sequence against the state pane and the cursor it drew.
+
+Inspected six scenes on both tiers in `target/tour-vim-{cells,pixels}`.
+Both widths of Word wrap pass air, as do all six cell pictures. The pixel
+air check flags one 2 px gap beside the selection in `02-state-vim-visual`
+at (867, 377). The same Q in Queue on frames has 2 px at (924, 377).
+The baseline is unchanged.
+
+After the margin change a wrapped match landed directly under Find at 52
+columns. The bar stays in place. The pane scrolls back to uncover the match
+or, at the beginning of the file, draws the text lower until Find moves on
+or closes. Only matches under the bar’s own columns need room. Both the
+wrapped-row regression and a two-window test check this on the state route.
+
+Find makes room once when it chooses a match or its layout changes. A
+wheel, scrollbar drag or ordinary caret move may then pass the match.
+F3 and Shift+F3 step through matches with the bar open. The one-row wheel
+and drag test runs with wrapping both on and off. The earlier test
+`find_only_makes_room_under_its_columns_and_scrolls_before_lowering_the_file`
+now checks two notches. The first removes the three spare rows above the
+file. The second scrolls three lines, so one notch never moves six rows.
+
+After rebasing onto the margin, inspected seven scenes on each tier in
+`target/tour-vim-final-{cells,pixels}`, including `02-state-wrap-find`.
+The bar stays at the top and the match is visible. Air reports four marks
+per tier. On cells these touch the Insert bracket, the two narrow changed
+line marks and the Find field. In pixels they touch the Visual selection,
+the two ends of the current match and the Find field. No baseline changes.
+
+## 2026-12-31 · A Markdown file is its page in a state window (#486)
+
+A window lays a Markdown file out as its page, with the frames' own editor over the text it
+holds, up to 256 KiB. A key shows at once and goes to the server as the one change it made.
+Lists, the wheel, the scrollbar, Find, a drag, comments on a selection, and Toggle Markdown
+Source work as on frames, and a bar marks each paragraph changed since the last commit.
+The file isn't read by the window: pictures and diagrams are still their source.
+
+Every pane's caret and selection now stay on their words when someone else changes the text
+above. Before, only a Vim window with an edit on its way did that, so another window's new line
+left a caret on other words. What's put in at a selection's end isn't in the selection.
+
+A file still being read is sent again whole when its rest arrives, with any letter just typed
+in it. The window took the missing confirmation for a refusal and put the caret back before
+that letter, so quick typing in a large file came out of order. Only Vim windows did so before
+this change. `Applied::afresh` now names the files sent whole, and those refuse nothing.
+
+Tests changed, since a `.md` file is no longer its source here:
+
+- Six in `state_comments_tests.rs` move by lines or count held lines, so they show the source
+  first, with the command a person uses. `a_comment_on_a_state_pages_words_quotes_them_as_they_read`
+  covers a comment made on a page.
+- `state_word_counts_include_selections_outside_the_window_cache` uses a file too long for a page.
+- `the_state_compass_sidebar_tracks_the_project_and_keeps_the_file_beside_it` looked for the
+  plan's `## Scope`. It looks for the page's words, and that no `##` shows.
+- The harness's client kept no measure from draw to draw, which no client does. It keeps one now.
+- `a_state_window_pastes_paths_files_and_pictures_into_its_own_document` had the code's column
+  written in, and moved with the margin. It asks the pane.
+
+A letter on a page takes 0.6 ms at 4 KiB, 2.1 at 16, 8.1 at 64, 16.7 at 128 and 31 at 256, the
+median of 20 in an optimised build (`held_page_times`). The whole page is laid out each time, by
+the editor frames use too, so the limit stays at 256 KiB until only the block typed in is.
+
+Pictures: ten scenes, `03-{state,frame}-page*`, on both tiers. Inside the page the two routes
+have the same pixels. The air check marks the same places on both, and none was accepted.
+
+Not done: Track Changes and Vim's keys show the source; comment cards aren't beside a page;
+checkboxes and links aren't pressed; figures; CSV, papers and notebooks. A file written on disk
+by an agent still replaces the whole text, so a caret keeps its place and not its words (#489).

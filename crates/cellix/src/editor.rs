@@ -275,6 +275,9 @@ pub struct Editor {
     spans_bytes: Cell<usize>,
     /// Show Markdown as an editable page rather than its source, as Xcode does.
     pub rendered: bool,
+    /// Its text is all there is of it here, as in a window drawn from data: the file it's
+    /// named for may be on another machine, so nothing it names is opened.
+    pub(crate) held: bool,
     /// What its tab says, when not its file's name: a transcript's page is named for its
     /// agent.
     pub label: Option<String>,
@@ -724,6 +727,7 @@ impl Editor {
             asked: Cell::new((u64::MAX, 0)),
             spans_bytes: Cell::new(0),
             rendered: is_page,
+            held: false,
             label: None,
             conflict: false,
             asked_about: None,
@@ -868,6 +872,11 @@ impl Editor {
     /// Forgets the changed lines, as when the file's committed copy changes.
     pub fn refresh_changes(&self) {
         self.changes.borrow_mut().0 = u64::MAX;
+    }
+
+    /// The changed lines of the text as it is, for a page that has no committed copy to compare.
+    pub(crate) fn hold_line_changes(&mut self, lines: HashMap<usize, LineChange>) {
+        self.changes = RefCell::new((self.buffer.revision(), lines));
     }
 
     fn line_changes(&self) -> std::cell::Ref<'_, (u64, HashMap<usize, LineChange>)> {
@@ -1524,12 +1533,14 @@ impl Editor {
                 zoom,
             })
         };
-        let folder = self.buffer.path().and_then(Path::parent);
+        let path = self.buffer.path().filter(|_| !self.held);
+        let folder = path.and_then(Path::parent);
         let dialect = self.dialect();
         let extras = Extras {
             dialect,
-            project: (dialect == Dialect::Latex).then(|| self.project(text)),
-            file: self.buffer.path(),
+            project: (dialect == Dialect::Latex && !self.held).then(|| self.project(text)),
+            file: path,
+            held: self.held,
             preamble: self.show_preamble,
             open,
             folder,

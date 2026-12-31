@@ -1425,6 +1425,63 @@ pub struct Full;
         ("12-state-search-pick", [*search, ["click", *ON("push_job")], ["until", "jobs.rs"], ["wait", 0.4]], {}),
     ]:
         shoot(name, keys, "src/run.rs", cwd=root, env={"CELLIX_STATE": "on"}, **extra)
+    # Exercise the built-in parser even on hosts where "vim" normally starts Neovim.
+    path = os.pathsep.join(part for part in os.environ["PATH"].split(os.pathsep)
+                           if not os.path.isfile(os.path.join(part, "nvim")))
+    for mode, keys, words, size in [
+        ("normal", "4j2w", "Col 12", "120x32"),
+        ("insert", "4jA", "INSERT", "80x24"),
+        ("visual", "4j2wv4l", "VISUAL", "120x32"),
+        ("command", "4j2w:w", ":w", "80x24"),
+    ]:
+        name = f"02-state-vim-{mode}"
+        if os.environ.get("TOUR_ONLY") and name not in os.environ["TOUR_ONLY"].split(","):
+            continue
+        place = f"{scratch}/{name}"
+        project(place)
+        os.makedirs(f"{place}/.cellix", exist_ok=True)
+        with open(f"{place}/.cellix/settings.json", "w") as f:
+            json.dump({"keymap": "vim"}, f)
+        shoot(name, [["until", "NORMAL"], ["keys", keys]], CODE_FILE, cwd=place,
+              env={"CELLIX_STATE": "on", "PATH": path}, size=size, expect=words)
+    for shape, size in [("wide", "120x32"), ("narrow", "54x22"), ("find", "54x22")]:
+        name = f"02-state-wrap-{shape}"
+        if os.environ.get("TOUR_ONLY") and name not in os.environ["TOUR_ONLY"].split(","):
+            continue
+        place = f"{scratch}/{name}"
+        project(place)
+        with open(f"{place}/{CODE_FILE}", "w") as f:
+            f.write(CODE.replace("A bounded queue.",
+                                 "A bounded queue lets workers finish the items already waiting when the producer "
+                                 "shuts down. Callers can request another item until the queue is empty."))
+        os.makedirs(f"{place}/.cellix", exist_ok=True)
+        with open(f"{place}/.cellix/settings.json", "w") as f:
+            json.dump({"word_wrap": True}, f)
+        steps = [["until", "empty."]]
+        if shape == "find":
+            steps.extend([["keys", CTRL("f")], ["keys", "waiting"], ["until", "1 of 1"]])
+        else:
+            steps.append(["click", *ON("empty.")])
+        shoot(name, [*steps, ["wait", 0.3]], CODE_FILE, cwd=place,
+              env={"CELLIX_STATE": "on"}, size=size, expect="empty.")
+    # A Markdown file as its page, on both routes: they're the same picture (#486).
+    # A page's words are laid out by letter, so the steps wait for the status bar's.
+    typing = [["keys", "\x1b[B"], ["keys", "Then measure. "], ["until", "84 words"]]
+    find = [["keys", CTRL("f")], ["keys", "Cargo"], ["until", "1 of"]]
+    for shape, steps, size, ground in [("", [], "120x40", DARK), ("-light", [], "120x40", "eff1f5"),
+                                       ("-narrow", [], "54x30", DARK), ("-typed", typing, "120x40", DARK),
+                                       ("-find", find, "120x40", DARK)]:
+        for route in ["state", "frame"]:
+            name = f"03-{route}-page{shape}"
+            if os.environ.get("TOUR_ONLY") and name not in os.environ["TOUR_ONLY"].split(","):
+                continue
+            # A folder of one name on both, so nothing but the route differs.
+            place = f"{scratch}/{name}/page"
+            project(place)
+            ready = "README.md" if shape == "-narrow" else "82 words"
+            shoot(name, [["until", ready], ["wait", 1], *steps, ["wait", 0.5]], PAGE_FILE, cwd=place,
+                  env={"CELLIX_STATE": "on" if route == "state" else "off"}, size=size,
+                  background=ground)
     # Close a dirty tab by key or from the Search pane by mouse. Each terminal has
     # a separate project so the next one never inherits the previous edit.
     changed = [["until", "A bounded queue"], ["keys", "// Unsaved edit\r"], ["until", "Unsaved edit"]]

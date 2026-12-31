@@ -12093,6 +12093,14 @@ impl App {
         }
     }
 
+    /// The rest of the file in front, read just now.
+    #[cfg(test)]
+    pub(crate) fn finish_loading_for_test(&mut self, rest: &str) {
+        if let Some(editor) = self.editor_mut() {
+            editor.buffer.read_tail_for_test(rest);
+        }
+    }
+
     /// What Stop and Quit ends, by name: every program in the side pane still running,
     /// agents and jobs, under a host or the pane's own (Codex on #107, 12).
     /// And what was started here and has no tab yet, or doesn't answer (`Ledger::left`): the same
@@ -44083,6 +44091,26 @@ mod tests {
         let mut app = App::new(dir.path().to_path_buf(), (100, 30));
         app.open(&dir.path().join("v.txt")).unwrap();
         (dir, app)
+    }
+
+    #[test]
+    fn vim_up_down_and_delete_follow_the_rows_of_a_wrapped_line() {
+        let line = (0..60).map(|i| format!("w{i:02} ")).collect::<String>();
+        let text = format!("{line}\nnext\n");
+        let (_dir, mut app) = vim_app(&text);
+        app.run(Command::ToggleWordWrap);
+        let grid = screen(&app);
+        let (x, y) = grid.cursor.unwrap();
+        let second = grid.row_text(y + 1);
+        let start = second.find('w').unwrap();
+        let cut = line.find(&second[start..start + 3]).unwrap();
+        assert!(cut > 0);
+        typed(&mut app, "j");
+        assert_eq!(screen(&app).cursor, Some((x, y + 1)));
+        typed(&mut app, "k");
+        assert_eq!(screen(&app).cursor, Some((x, y)));
+        typed(&mut app, "dj");
+        assert_eq!(app.active_text().unwrap(), &text[cut..]);
     }
 
     #[test]

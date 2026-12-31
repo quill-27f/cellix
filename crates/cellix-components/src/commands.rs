@@ -595,6 +595,8 @@ pub fn runs(command: Command) -> Runs {
         | Redo
         | ToggleComment
         | DuplicateLine
+        | ToggleWordWrap
+        | MarkdownPreview
         | MoveLineUp
         | FormatDocument
         | AcceptChange
@@ -640,7 +642,6 @@ pub fn runs(command: Command) -> Runs {
         | AskAgent
         | BlameLine
         | ReplaceInProject
-        | MarkdownPreview
         | OpenInBrowser
         | FocusAgent
         | BuildPdf
@@ -650,7 +651,6 @@ pub fn runs(command: Command) -> Runs {
         | ShowInPdf
         | MaximizePane
         | MaximizeEditor
-        | ToggleWordWrap
         | Fold
         | Unfold
         | FoldAll

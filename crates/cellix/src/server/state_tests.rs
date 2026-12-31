@@ -580,6 +580,26 @@ fn a_line_too_long_for_a_batch_is_refused_and_said() {
     }
 }
 
+/// The rest of a file arriving sends it afresh, with the letter just typed in it: that letter
+/// wasn't refused, so the caret stays after it.
+#[test]
+fn typing_as_a_file_finishes_loading_keeps_its_letters_in_order() {
+    let (_dir, mut core) = core_with(&[("book.txt", "first\n")]);
+    let mut client = StateClient::attach(&mut core, (113, 29));
+    settle(&mut core, &mut [&mut client]);
+    let mut text = String::from("first\n");
+    for (i, c) in "QWERTY".chars().enumerate() {
+        client.key(Key::Char(c), false);
+        core.app_mut().finish_loading_for_test("more\n");
+        settle(&mut core, &mut [&mut client]);
+        text.insert(i, c);
+        text.push_str("more\n");
+        let id = client.state.window.active().unwrap();
+        assert_eq!(core.app().state_buffer(id).unwrap().text(), text);
+    }
+    assert!(text_of(&client.grid).contains("QWERTYfirst"));
+}
+
 /// The trace's typing and wheel cases on the state route (docs/plans/client-drawing.md §1):
 /// the 10.4 MB file of 160,000 lines in a 113 × 29 window, ten letters and ten notches, with
 /// the bytes both ways as the wire frames them, plain and deflated as on a remote link, and
@@ -1708,23 +1728,24 @@ fn state_word_counts_follow_each_windows_selection_and_ignore_markdown_code() {
 
 #[test]
 fn state_word_counts_include_selections_outside_the_window_cache() {
-    let source = format!("café\n{}café\n", "line\n".repeat(900));
+    // Too long to be shown as its page, for which a window holds every line.
+    let source = format!("café\n{}café\n", "line\n".repeat(60_000));
     let (_dir, mut core) = core_with(&[("notes.md", &source)]);
     let mut a = StateClient::attach(&mut core, (160, 25));
     settle(&mut core, &mut [&mut a]);
     let id = a.state.window.active().unwrap();
-    assert!(a.state.replica.doc(id).unwrap().line(901).is_none());
+    assert!(a.state.replica.doc(id).unwrap().line(60_001).is_none());
     a.input(caret_chord(Key::Char('l')));
     settle(&mut core, &mut [&mut a]);
     assert!(
-        status_of(&a).contains("2 of 902 words"),
+        status_of(&a).contains("2 of 60002 words"),
         "{}",
         status_of(&a)
     );
     a.key(Key::Char('a'), true);
     settle(&mut core, &mut [&mut a]);
     assert!(
-        status_of(&a).contains("902 of 902 words"),
+        status_of(&a).contains("60002 of 60002 words"),
         "{}",
         status_of(&a)
     );
@@ -1859,7 +1880,7 @@ fn the_app_suites_state_route_attaches_as_a_window_of_this_version() {
 }
 
 // Text before the code can include multi-byte Explorer icons. Locate cells, not bytes.
-fn code_cells(grid: &cellix_render::Grid, word: &str) -> (u16, u16) {
+pub(super) fn code_cells(grid: &cellix_render::Grid, word: &str) -> (u16, u16) {
     (0..grid.height())
         .find_map(|y| {
             grid.row(y)

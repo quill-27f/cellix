@@ -23,6 +23,7 @@ pub struct Client {
     /// starts the state route.
     carried: Option<Kept>,
     markdown: Option<&'static dyn crate::markdown::Markdown>,
+    documents: Option<&'static dyn crate::document::Documents>,
 }
 
 #[derive(Debug, Default)]
@@ -89,6 +90,12 @@ impl Client {
         let press = Press::Watch { generation, rows };
         self.window
             .act_on(&self.replica, SHELL, Action::Machine(press))
+    }
+
+    /// Shows documents as pages, laid out by the host. Without it they're their source.
+    pub fn with_documents(mut self, with: &'static dyn crate::document::Documents) -> Self {
+        self.documents = Some(with);
+        self
     }
 
     /// Use the host’s Markdown layout on every connection. A client without a
@@ -274,6 +281,7 @@ impl Client {
     pub fn draw_at(&mut self, grid: &mut Grid, measure: &Rc<dyn Measure>, now: std::time::Instant) {
         // Review's page keeps the measure it's drawn by, as on the frame route.
         self.window.review.view.measure = Some(measure.clone());
+        self.window.set_documents(self.documents, measure);
         self.window.draw_at(&self.replica, grid, &**measure, now);
     }
 }
