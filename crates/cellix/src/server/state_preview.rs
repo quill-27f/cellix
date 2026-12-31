@@ -5,6 +5,8 @@
 mod render;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod window_tests;
 mod worker;
 
 use cellix_render::Bitmap;

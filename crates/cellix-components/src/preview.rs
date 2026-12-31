@@ -72,7 +72,12 @@ pub struct Picked {
     pub lines: Vec<[f32; 4]>,
 }
 
+#[derive(Debug)]
 pub struct Preview {
+    /// The state reader has no comment anchors yet.
+    pub(crate) read_only: bool,
+    pub(crate) notes: std::collections::BTreeMap<usize, String>,
+    extra: Vec<Picked>,
     name: String,
     image: bool,
     pages: Vec<Option<(Bitmap, f32, f32)>>,
@@ -128,6 +133,9 @@ impl Preview {
     pub fn new(name: String, image: bool) -> Self {
         Self {
             name,
+            read_only: false,
+            notes: Default::default(),
+            extra: Vec::new(),
             image,
             pages: Vec::new(),
             sizes: Vec::new(),
@@ -212,6 +220,111 @@ impl Preview {
 
     pub fn bitmap(&self, index: usize) -> Option<&Bitmap> {
         self.pages.get(index)?.as_ref().map(|(bitmap, ..)| bitmap)
+    }
+
+    pub(crate) fn has_sizes(&self) -> bool {
+        !self.sizes.is_empty()
+    }
+
+    /// Save a page and an offset within it. A new edition can have
+    /// different page sizes, especially when typesetting a paper.
+    pub(crate) fn position(&self, cells: bool) -> (usize, f32) {
+        let page = self.page_shown(cells);
+        if cells {
+            return (page, self.text_top as f32);
+        }
+        let above: f32 = (0..page)
+            .filter_map(|i| self.page_height(i))
+            .map(|h| h + GAP)
+            .sum();
+        (page, self.top - above)
+    }
+
+    pub(crate) fn restore_position(&mut self, (page, offset): (usize, f32), cells: bool) {
+        let page = page.min(self.page_count() - 1);
+        self.page = page;
+        if cells {
+            self.text_top = offset.max(0.) as usize;
+            return;
+        }
+        let above: f32 = (0..page)
+            .filter_map(|i| self.page_height(i))
+            .map(|h| h + GAP)
+            .sum();
+        self.top = above + offset.min(self.page_height(page).unwrap_or_default());
+        self.pan(0., 0.);
+    }
+
+    pub(crate) fn release(&mut self) {
+        self.notes.clear();
+        self.cancel_keys();
+        self.pending = None;
+        self.error = None;
+        self.pages = vec![];
+        self.sizes = vec![];
+        self.words = vec![];
+        self.text_read = vec![];
+    }
+
+    pub(crate) fn forget_page(&mut self, index: usize) {
+        self.notes.remove(&index);
+        self.words[index] = vec![];
+        self.text_read[index] = false;
+        self.pages[index] = None;
+        if self.caret.is_some_and(|(p, _)| p == index) {
+            self.cancel_keys();
+        }
+    }
+
+    /// The ledger fills just the pixels. Hit testing uses the size
+    /// painted here even while the old bitmap is being scaled.
+    pub(crate) fn reference(&mut self, index: usize, id: Option<u64>) {
+        self.pages[index] = id.map(|id| {
+            (
+                Bitmap {
+                    id,
+                    width: 0,
+                    height: 0,
+                    pixels: Default::default(),
+                    kind: cellix_render::Pixels::Rgba,
+                },
+                0.,
+                0.,
+            )
+        });
+    }
+
+    /// Never piece a quote together around a missing sheet.
+    pub(crate) fn select(&mut self, mut a: (usize, f32, f32), mut b: (usize, f32, f32)) -> bool {
+        self.cancel_keys();
+        if a.0 > b.0 {
+            std::mem::swap(&mut a, &mut b);
+        }
+        if (a.0..=b.0).any(|p| {
+            !self.text_ready(p) || (self.notes.contains_key(&p) && self.words(p).is_empty())
+        }) {
+            return false;
+        }
+        for page in a.0..=b.0 {
+            let from = if page == a.0 { (a.1, a.2) } else { (0., 0.) };
+            let to = if page == b.0 {
+                (b.1, b.2)
+            } else {
+                self.sizes[page]
+            };
+            if let Some(pick) = self.passage(page, from, to) {
+                if self.highlight.is_none() {
+                    self.highlight = Some(pick);
+                } else {
+                    self.extra.push(pick);
+                }
+            }
+        }
+        true
+    }
+
+    pub(crate) fn selected(&self) -> impl Iterator<Item = &Picked> {
+        self.highlight.iter().chain(&self.extra)
     }
 
     /// The frame reader asks for words on screen and pixels up to one page away.
@@ -404,6 +517,12 @@ impl Preview {
     /// How many points a column and a row of the view stand for on a page, as it's drawn.
     fn cell_points(&self, page: usize) -> (f32, f32) {
         let (wide, high) = self.sizes.get(page).copied().unwrap_or((1.0, 1.0));
+        if self.read_only {
+            return (
+                wide / self.page_width(page).unwrap_or(1.).max(1.),
+                high / self.page_height(page).unwrap_or(1.).max(1.),
+            );
+        }
         let Some((_, width, height)) = self.pages.get(page).and_then(Option::as_ref) else {
             return (0.0, 0.0);
         };
@@ -600,6 +719,7 @@ impl Preview {
 
     /// Lets go of the keyboard's caret and region, and the ring with them.
     pub fn cancel_keys(&mut self) {
+        self.extra.clear();
         self.caret = None;
         self.caret_anchor = None;
         self.highlight = None;
@@ -967,6 +1087,13 @@ impl Preview {
                 100,
             );
             let mut y = area.y + 1;
+            if let Some(note) = self.notes.get(&page) {
+                grid.label(left, y, note, quiet, area.right());
+                y += 1;
+                if self.words(page).is_empty() || y >= area.bottom() {
+                    return;
+                }
+            }
             if let Some(anchor) = self.lit_anchor().filter(|anchor| anchor.page == page + 1) {
                 let said = anchor
                     .comment
@@ -1007,7 +1134,13 @@ impl Preview {
                 } else {
                     high.quote.clone()
                 };
-                let said = if high.quote.is_empty() {
+                let said = if self.read_only {
+                    if self.caret.is_some() && self.caret_anchor.is_none() {
+                        format!("◆ {words} · Shift+arrows select, Esc leaves")
+                    } else {
+                        format!("◆ Selected: {words} · Copy")
+                    }
+                } else if high.quote.is_empty() {
                     format!(
                         "◆ A region on page {} · Alt+C comments · Alt+A asks",
                         high.page
@@ -1173,15 +1306,56 @@ impl Preview {
                     color: theme.text.fg,
                 });
                 draw_edge(grid, (x, y, width, height), edges, theme);
+            } else if self.read_only
+                && (!self.image || self.notes.contains_key(&index))
+                && y + height > f32::from(area.y)
+                && y < f32::from(area.bottom())
+            {
+                // A slow link leaves the paper in place beneath its bar.
+                let left = x.max(from);
+                let top = y.max(area.y as f32 + GAP);
+                let right = (x + width).min(to);
+                let bottom = (y + height).min(area.bottom() as f32);
+                if left < right && top < bottom {
+                    if let Some(note) = self.notes.get(&index) {
+                        let text_left = left.ceil() as u16 + 1;
+                        let text_right = (right.floor() as u16).saturating_sub(1);
+                        let text_top = top.ceil() as u16;
+                        let text_bottom = bottom.floor() as u16;
+                        if text_top < text_bottom && text_left < text_right {
+                            let width = (text_right - text_left) as usize;
+                            let skip = (top - y).floor().max(0.) as usize;
+                            for (line, row) in std::iter::once(note.as_str())
+                                .chain(self.page_rows(index, width).iter().map(String::as_str))
+                                .enumerate()
+                                .skip(skip)
+                                .zip(text_top..text_bottom)
+                            {
+                                let (i, words) = line;
+                                grid.label(
+                                    text_left,
+                                    row,
+                                    words,
+                                    if i == 0 { quiet } else { theme.text },
+                                    text_right,
+                                );
+                            }
+                        }
+                    } else {
+                        grid.panel(
+                            Bounds::cells(left, top, right - left, bottom - top),
+                            0,
+                            Some(cellix_render::Rgb(255, 255, 255)),
+                            None,
+                        );
+                    }
+                    draw_edge(grid, (x, y, width, height), edges, theme);
+                }
             }
             // The picked words ringed as a selection, on any page, drawn or not. A ring of
             // the line's box rather than a wash over it: a page's words are pixels, and a
             // tint over them left the selected line the faintest on the page.
-            if let Some(high) = self
-                .highlight
-                .as_ref()
-                .filter(|high| high.page == index + 1)
-            {
+            if let Some(high) = self.selected().find(|high| high.page == index + 1) {
                 let on_screen = |b: &[f32; 4]| {
                     [
                         x + b[0] * width - 0.15,
@@ -1585,6 +1759,26 @@ mod tests {
             let hit = view.hit(area, area.right() - 8, area.y).unwrap();
             assert_eq!(hit, Hit::ZoomIn);
             view.zoom(hit);
+        }
+    }
+
+    #[test]
+    fn preview_a_failed_sheet_shows_its_words_below_the_note_on_both_tiers() {
+        let mut view = paper();
+        let theme = Theme::named(None);
+        let area = Rect::new(0, 0, 80, 24);
+        view.read_only = true;
+        view.notes.insert(0, "This page can't be drawn.".into());
+        view.set_viewport(area.w, area.h - 1, (10, 20));
+        for cells in [false, true] {
+            let mut grid = Grid::new(area.w, area.h, theme.text);
+            view.draw(&mut grid, area, cells, &theme);
+            let line = |needle: &str| {
+                (0..area.h)
+                    .find(|row| grid.row_text(*row).contains(needle))
+                    .unwrap_or_else(|| panic!("missing {needle} in {}", grid.text()))
+            };
+            assert!(line("First page") > line("can't be drawn."));
         }
     }
 

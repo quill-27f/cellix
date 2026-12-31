@@ -66819,6 +66819,34 @@ def held():
         assert_eq!(shown_pdf(&app).lit, Some(anchors[0].id.clone()));
     }
 
+    #[test]
+    fn a_pdf_tab_turns_and_selects_words_on_cells_without_writing_the_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("paper.pdf");
+        let paper = synthetic_paper();
+        fs::write(&path, &paper).unwrap();
+        let mut app = App::new(dir.path().to_path_buf(), (130, 44));
+        app.open(&path).unwrap();
+        shows(&mut app, "A synthetic paper");
+        key(&mut app, Key::Right);
+        shows(&mut app, "The discussion follows the counts.");
+        key(&mut app, Key::Enter);
+        shows(&mut app, "Word caret on page 2");
+        app.handle(Event::Key(KeyEvent {
+            key: Key::End,
+            mods: Mods {
+                shift: true,
+                ..Mods::default()
+            },
+        }));
+        shows(&mut app, "Selected: The discussion follows the counts.");
+        key(&mut app, Key::Esc);
+        typed(&mut app, "Not an edit");
+        app.run(Command::Save);
+        shows(&mut app, "never written");
+        assert_eq!(fs::read(path).unwrap(), paper);
+    }
+
     /// The cell tier has the keyboard's word caret and selection too, with the words it
     /// selected said under the page and Alt+C opening the comment on them.
     #[test]

@@ -166,12 +166,14 @@ impl Client {
                 let kept = self.kept();
                 self.carried = None;
                 let size = self.window.size;
+                let cell = self.window.picture_cell();
                 self.machine = Machine::default();
                 self.replica = Replica::new(&start);
                 self.window = match kept {
                     Some(kept) => Window::resumed(size, start.epoch, kept),
                     None => Window::new(size, start.epoch),
                 };
+                self.window.preview_cell(cell);
                 self.window.set_comment_markdown(self.markdown);
             }
             ServerMsg::Snapshot(snapshot) => {
@@ -262,6 +264,15 @@ impl Client {
     /// The pointer's shape over what's under it, as the frame route's server would say it.
     pub fn pointer(&self) -> cellix_wire::Pointer {
         self.window.pointer(&self.replica)
+    }
+
+    /// Give the window its cell before the first snapshot and whenever
+    /// density changes. A page may need new pixels with no change in rows.
+    pub fn resize_display(&mut self, size: (u16, u16), cell: Option<(u32, u32)>) -> Vec<Out> {
+        if self.window.preview_cell(cell) && self.started() {
+            return self.window.resize(&mut self.replica, size);
+        }
+        self.resize(size)
     }
 
     /// The window's new size, and the lines it now wants.

@@ -29974,5 +29974,40 @@
     "title": "A short or long grey sheet is refused before expansion (#486)",
     "test": "grey_pixels_must_match_the_advertised_sheet_before_expansion",
     "passes": true
+  },
+  {
+    "id": "state-pdf-tab",
+    "milestone": 17,
+    "title": "Turn pages and select text in a read-only PDF on cells (#486)",
+    "test": "a_pdf_tab_turns_and_selects_words_on_cells_without_writing_the_file",
+    "passes": true
+  },
+  {
+    "id": "state-pdf-copy",
+    "milestone": 17,
+    "title": "Copy from a PDF and return to the same page after switching tabs (#486)",
+    "test": "a_state_pdf_tab_on_cells_reads_jumps_copies_and_never_edits_the_file",
+    "passes": true
+  },
+  {
+    "id": "state-pdf-rebuild",
+    "milestone": 17,
+    "title": "Keep the place in a PDF through zoom and a rebuild and say when it disappears (#486)",
+    "test": "a_state_pdf_scales_before_the_new_pixels_and_keeps_its_place_through_rebuild",
+    "passes": true
+  },
+  {
+    "id": "state-pdf-slow",
+    "milestone": 17,
+    "title": "Hold page geometry on a slow link and refuse to copy part of a quote (#486)",
+    "test": "preview_on_a_slow_link_keeps_the_sheet_in_place_and_never_copies_a_partial_quote",
+    "passes": true
+  },
+  {
+    "id": "state-pdf-note",
+    "milestone": 17,
+    "title": "Keep the words below the note when a page cannot be drawn (#486)",
+    "test": "preview_a_failed_sheet_shows_its_words_below_the_note_on_both_tiers",
+    "passes": true
   }
 ]

@@ -11732,3 +11732,48 @@ Send a 320 px first picture for new remote sheets wider than 640 px, when there 
 ## 2026-12-31 · Opaque grey pictures on wire 1.107 (#486)
 
 The remote writer checks RGBA pictures one at a time, stopping at the first colour or non-opaque pixel. The receiver checks the expanded size and exact single-channel length before restoring RGBA under the original id. Older peers keep the original encoding. Updated the wire and Desktop bitmap literals for the optional field and regenerated only wire-1.107.bin. The ten-page scroll also checks that every text sheet used grey for both sizes. All 74 wire unit, codec, writer and golden tests, 17 server preview checks and five-crate Clippy passed. Next are optimized arrival timings on this commit, then the PDF window.
+
+## 2026-12-31 · Read PDF tabs in the state window (#486)
+
+Each pane keeps a PDF's page and offset. A rebuild, a change in density or
+a spell behind another tab restores that place. The reader watches only
+visible pages, shows the paper at its final size, and scales the held
+picture while waiting. Cells get the words alone. A failed picture leaves
+a note above the words. Select with a drag or Enter and Shift+arrows.
+Copy checks the whole selection against the revision and the pages still
+held. A missing page leaves the clipboard alone and says why.
+
+Optimized 7f3461213 on an open document, ten page turns per link. The
+remote codec sent a median 36,770 bytes for the first grey picture and
+277,640 for the sharp one. Cumulative response bytes were 1,776, 38,621
+and 316,314. All ten turns on the near, thin link sent coarse first,
+including one whose words had already been acknowledged. Times are
+medians in ms to words / first picture / sharp picture. Measured uses
+the real codec and sleeps to simulate transport. Computed replaces the
+sleeps, which ran long under load, with RTT and each turn's transfer time.
+These exclude display paint. No live SSH connection was used.
+
+| RTT and rate | Measured | Computed |
+| --- | --- | --- |
+| No transport delay | 10 / 12 / 26 | — |
+| 10 ms, 5 Mbit/s | 61 / 183 / 699 | 22 / 86 / 568 |
+| 50 ms, 10 Mbit/s | 110 / 196 / 486 | 60 / 97 / 351 |
+| 50 ms, 50 Mbit/s | 121 / 157 / 287 | 59 / 77 / 150 |
+| 150 ms, 10 Mbit/s | 224 / 285 / 611 | 160 / 198 / 455 |
+| 150 ms, 50 Mbit/s | 232 / 252 / 348 | 161 / 178 / 250 |
+
+Next come images in the side pane, and Go to page and PageUp/PageDown
+on both routes (#495) after the shared prompt lands. Go to source and
+PDF comment anchors, including regions, are still outstanding.
+
+The 46 host, 10 component and 2 wire tests passed, including the shared
+App test, which also passed through test-state. Clippy passed on five
+crates. Desktop and the merged tree still need checks. Reviewed scenes
+170, 171-state-pdf-selection and 174 at 150×44 on both tiers. Cells air
+passed. Pixels air reports two marks in the new 171, the same as
+171-pdf-picked on frames and 170. The raster gets labelled “▸ target”,
+6 px at (1101,404) and 4 px at (799,418). No baseline change.
+
+A separate 104×36 comparison found just 2 px above the selected letters
+at (846,464)–(854,469). A 620×135 crop including the words and ring
+matched pixel for pixel on both routes. Filed #498 under #134.

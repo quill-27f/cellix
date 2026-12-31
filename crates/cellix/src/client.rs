@@ -2013,6 +2013,13 @@ impl Remote {
         });
         let snapshot = matches!(msg, ServerMsg::Snapshot(_));
         let problems = state.problems.len();
+        if snapshot {
+            state.window.preview_cell(
+                self.measure
+                    .cell_pixels()
+                    .filter(|_| !self.measure.in_cells()),
+            );
+        }
         let out = state.take(msg);
         let unreadable = state.unreadable();
         // The workspace is back once a snapshot of it is applied, as a frame says it is.
@@ -2942,7 +2949,12 @@ impl Remote {
             return;
         }
         let out = (self.state.get_mut().as_mut())
-            .map(|state| state.resize((display.cols, display.rows)))
+            .map(|state| {
+                state.resize_display(
+                    (display.cols, display.rows),
+                    display.cell.map(|(w, h)| (w.into(), h.into())),
+                )
+            })
             .unwrap_or_default();
         self.state_out(out);
         self.display = display;

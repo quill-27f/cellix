@@ -31,6 +31,7 @@ mod paste;
 mod plan;
 mod ports;
 mod prediction;
+mod preview;
 mod problems;
 mod program;
 mod project;
@@ -240,6 +241,7 @@ pub struct Window {
     pub tree: Tree,
     /// Explorer file and whether the pointer has left the tree.
     file_drag: Option<FileDrag>,
+    readers: preview::Readers,
     drawn_cell: Option<(u32, u32)>,
     /// A success message only after the agent accepted the name.
     file_drop: Option<(u64, String)>,
@@ -414,6 +416,7 @@ impl Window {
             pastes: paste::Pastes::default(),
             tree: Tree::default(),
             file_drag: None,
+            readers: Default::default(),
             drawn_cell: None,
             file_drop: None,
             tree_on: false,
@@ -752,6 +755,7 @@ impl Window {
     pub fn resize(&mut self, replica: &mut Replica, size: (u16, u16)) -> Vec<Out> {
         self.lay_out();
         if self.size != size {
+            self.readers.unseen();
             self.source.unseen();
             self.cancel_file_drag();
             self.comments.emoji = None;
@@ -788,6 +792,9 @@ impl Window {
     }
 
     fn take_applied(&mut self, replica: &mut Replica, applied: &Applied) -> Vec<Out> {
+        if applied.snapshot {
+            self.readers.reset();
+        }
         self.vim_applied(replica, applied);
         if let Some(writing) = self.comments.writing.as_mut() {
             let detached = writing.detached();
@@ -1020,6 +1027,7 @@ impl Window {
             let folders = self.tree.watch(replica);
             out.extend(folders.into_iter().map(|w| Out::Send(ClientMsg::Watch(w))));
         }
+        out.extend(self.watch_previews(replica));
         // Each shown document, with every pane's wanted and comfortable lines.
         let mut shown: Vec<(ObjectId, Vec<(Lines, Lines)>)> = Vec::new();
         self.forget_pages(replica);
@@ -1030,6 +1038,14 @@ impl Window {
             let Some(id) = pane.doc else {
                 continue;
             };
+            if replica
+                .shell
+                .tabs
+                .iter()
+                .any(|t| t.id == id && t.preview.is_some())
+            {
+                continue;
+            }
             // Not known yet, its lines are asked for where the pane stands, which is a kept
             // place after a restart.
             let range = match (replica.doc(id), whole[i]) {
@@ -1433,6 +1449,9 @@ impl Window {
                 }
                 continue;
             };
+            if self.draw_preview(i, id, grid, *area) {
+                continue;
+            }
             if let Some(doc) = self.shown(replica, id) {
                 let focused = i == self.focus && !self.side.focused;
                 let keys = !self.source.view.focused
@@ -1552,7 +1571,11 @@ impl Window {
         // As the frame route's status row: what's said at the left, where the caret is at the
         // right, and no path, which the tab names.
         let mut details = Vec::new();
-        if let Some(id) = active.filter(|_| !page && !self.side.focused) {
+        if let Some(status) = self.preview_status() {
+            details.push(status);
+        } else if let Some(id) =
+            active.filter(|id| !page && !self.side.focused && !self.preview_tab(*id))
+        {
             let mut caret = String::new();
             let view = self.panes[self.focus].view();
             let (line, column) = view.caret;
@@ -1941,6 +1964,7 @@ impl Window {
         self.outline.visible = self.outline.drawn;
         self.source.present();
         self.compass.present();
+        self.readers.present();
         self.todos.presented(now);
         self.comments.presented();
         self.asking.presented(now);
@@ -1961,6 +1985,7 @@ impl Window {
     /// The screen shows none of this window now, behind another or covered: a question in
     /// it waits to be presented again.
     pub fn unseen(&mut self) {
+        self.readers.unseen();
         self.outline.visible = None;
         self.compass.unseen();
         self.source.unseen();
@@ -2441,6 +2466,10 @@ impl Window {
             && self.comment_menu(replica, (*x, *y), measure)
         {
             return self.watch(replica);
+        }
+        if let Some(mut out) = self.reader_input(replica, input) {
+            out.extend(self.watch(replica));
+            return out;
         }
         self.document_input(replica, input, false)
     }
@@ -2940,6 +2969,9 @@ impl Window {
                 | Command::Move(..)
         );
         if on_file && let Some(out) = self.kept_from_file(replica, command) {
+            return Some(out);
+        }
+        if let Some(out) = self.preview_command(replica, command) {
             return Some(out);
         }
         Some(match command {
