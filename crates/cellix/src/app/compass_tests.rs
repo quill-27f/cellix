@@ -263,10 +263,11 @@ fn the_state_compass_sidebar_tracks_the_project_and_keeps_the_file_beside_it() {
         "COMPASS",
         "It's research",
         "Track this workspace",
-        "## Scope",
+        "Sync over HTTP",
     ] {
         assert!(text.contains(word), "{word} in {text}");
     }
+    assert!(!text.contains("## "), "the plan is its page: {text}");
     assert!(!foot(&grid).contains("Compass"));
     click(&mut app, place(&grid, "Track this workspace", false));
     let grid = until(&mut app, "tracked this project", |t| {

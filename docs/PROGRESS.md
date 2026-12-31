@@ -11587,6 +11587,8 @@ Tests changed, since a `.md` file is no longer its source here:
   first, with the command a person uses. `a_comment_on_a_state_pages_words_quotes_them_as_they_read`
   covers a comment made on a page.
 - `state_word_counts_include_selections_outside_the_window_cache` uses a file too long for a page.
+- `the_state_compass_sidebar_tracks_the_project_and_keeps_the_file_beside_it` looked for the
+  plan's `## Scope`. It looks for the page's words, and that no `##` shows.
 - The harness's client kept no measure from draw to draw, which no client does. It keeps one now.
 - `a_state_window_pastes_paths_files_and_pictures_into_its_own_document` had the code's column
   written in, and moved with the margin. It asks the pane.
