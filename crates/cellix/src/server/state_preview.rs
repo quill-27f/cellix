@@ -26,6 +26,7 @@ struct Sent {
 
 #[derive(Default)]
 pub(super) struct Link {
+    front: Option<ObjectId>,
     watched: BTreeMap<ObjectId, Watch>,
     heads: BTreeMap<ObjectId, Head>,
     sent: BTreeMap<ObjectId, u64>,
@@ -79,6 +80,7 @@ impl Link {
             self.sent.remove(&watch.id);
             self.rows.retain(|(id, _), _| *id != watch.id);
         } else {
+            self.front = Some(watch.id);
             self.watched.insert(watch.id, watch.clone());
         }
         true
@@ -147,6 +149,9 @@ impl Link {
             self.waiting = None;
             return;
         }
+        // When the total is too large to keep parsed, keep the file
+        // this window has most recently asked about.
+        targets.sort_by_key(|t| Some(t.watch.id) != self.front);
         let viewport_height = u32::from(app.size().1) * cell.map_or(0, |p| p.1);
         let request = Request {
             targets,

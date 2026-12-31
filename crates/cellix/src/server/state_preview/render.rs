@@ -7,7 +7,7 @@ use cellix_render::{Bitmap, Pixels};
 use cellix_wire::preview::{self, Book, Kind, Page, State, Word};
 use std::{path::Path, sync::Arc};
 
-const FILE_LIMIT: u64 = 64 << 20;
+pub(super) const FILE_LIMIT: u64 = 512 << 20;
 const IMAGE_PIXELS: u64 = 32_000_000;
 const LONG_SIDE: u32 = 8192;
 
@@ -85,14 +85,30 @@ pub(super) fn fit(sizes: &[Size], budget: usize) -> f64 {
     lo
 }
 
-enum Source {
-    Pdf(Document),
+pub(super) enum Source {
+    Pdf(Box<Paper>),
     Image(Vec<u8>, image::ImageFormat, (u32, u32)),
 }
 
-fn read(path: &Path, kind: Kind) -> Result<Source, String> {
-    let bytes =
-        crate::rendered::read_regular(path, FILE_LIMIT).map_err(|error| error.to_string())?;
+pub(super) struct Paper {
+    doc: Document,
+    text: std::cell::OnceCell<Option<cellix_doc::pdf::TextReader>>,
+}
+
+pub(super) fn read(path: &Path, kind: Kind) -> Result<Source, String> {
+    cellix_doc::contain::contained(|| open(path, kind))
+        .unwrap_or_else(|| Err("This file can't be read.".into()))
+}
+
+fn open(path: &Path, kind: Kind) -> Result<Source, String> {
+    let bytes = crate::rendered::read_regular(path, FILE_LIMIT).map_err(|error| {
+        let text = error.to_string();
+        if text == "the file is too large" {
+            "This file is larger than 512 MiB.".into()
+        } else {
+            text
+        }
+    })?;
     match kind {
         Kind::Pdf => {
             let doc = Document::open(bytes)?;
@@ -102,7 +118,10 @@ fn read(path: &Path, kind: Kind) -> Result<Source, String> {
             if doc.pages() > preview::MOST_PAGES {
                 return Err("This PDF has more than 16,384 pages.".into());
             }
-            Ok(Source::Pdf(doc))
+            Ok(Source::Pdf(Box::new(Paper {
+                doc,
+                text: Default::default(),
+            })))
         }
         Kind::Image => {
             let format = image::ImageFormat::from_path(path).map_err(|e| e.to_string())?;
@@ -119,15 +138,32 @@ fn read(path: &Path, kind: Kind) -> Result<Source, String> {
     }
 }
 
+#[cfg(test)]
 pub(super) fn book(path: &Path, kind: Kind) -> Result<Book, String> {
-    let sizes = match read(path, kind)? {
-        Source::Pdf(doc) => (0..doc.pages())
-            .map(|i| doc.size(i))
-            .collect::<Option<Vec<_>>>()
-            .ok_or("This PDF can't be read")?,
-        Source::Image(_, _, (w, h)) => vec![(w as f32, h as f32)],
-    };
-    checked_book(sizes)
+    read(path, kind)?.book()
+}
+
+impl Source {
+    pub fn book(&self) -> Result<Book, String> {
+        let sizes = match self {
+            Source::Pdf(paper) => (0..paper.doc.pages())
+                // A malformed media box gets a safe sheet on which
+                // to show the explanation and whatever words survived.
+                .map(|i| sheet(&paper.doc, i).unwrap_or((612., 792.)))
+                .collect(),
+            Source::Image(_, _, (w, h)) => vec![(*w as f32, *h as f32)],
+        };
+        checked_book(sizes)
+    }
+}
+
+fn sheet(doc: &Document, index: usize) -> Option<(f32, f32)> {
+    let (w, h) = cellix_doc::contain::contained(|| doc.size(index))??;
+    ((0.01..=1_000_000.).contains(&w)
+        && (0.01..=1_000_000.).contains(&h)
+        && w / h <= 2048.
+        && h / w <= 2048.)
+        .then_some((w, h))
 }
 
 pub(super) fn checked_book(sizes: Vec<(f32, f32)>) -> Result<Book, String> {
@@ -165,67 +201,33 @@ pub(super) type Decoded = (u32, Page, Option<Bitmap>);
 /// Decode all requested pages of one file from the same read. A changed
 /// file is discarded by the caller before any of these results are used.
 pub(super) fn pages(
-    path: &Path,
-    kind: Kind,
+    source: &Source,
     requested: &[(u32, Size)],
     need: &[cellix_wire::state::Lines],
     text_room: &mut usize,
-) -> Result<Vec<Decoded>, String> {
-    if requested.is_empty() {
-        return Ok(Vec::new());
-    }
-    let source = read(path, kind)?;
-    let reader = match &source {
-        Source::Pdf(doc) if !need.is_empty() => doc.text_reader(),
+) -> Vec<Decoded> {
+    let reader = match source {
+        Source::Pdf(paper) if !need.is_empty() => {
+            paper.text.get_or_init(|| paper.doc.text_reader()).as_ref()
+        }
         _ => None,
     };
     let mut result = Vec::new();
     for &(index, size) in requested {
         let i = index as usize;
-        let picture = match &source {
-            _ if size.width == 0 => None,
-            Source::Pdf(doc) => {
-                if doc.size(i) != Some(size.natural) {
-                    return Err("The PDF changed".into());
-                }
-                let draw = doc.render(i, size.width).ok_or("This PDF can't be read")?;
-                Some(bitmap(draw.width, draw.height, draw.rgba))
-            }
-            Source::Image(bytes, format, (w, h)) => {
-                let mut reader =
-                    image::ImageReader::with_format(std::io::Cursor::new(bytes), *format);
-                let mut limits = image::Limits::default();
-                limits.max_image_width = Some(*w);
-                limits.max_image_height = Some(*h);
-                limits.max_alloc = Some(IMAGE_PIXELS * 8);
-                reader.limits(limits);
-                let image = reader.decode().map_err(|e| e.to_string())?.to_rgba8();
-                let image = if size.width < *w {
-                    image::imageops::thumbnail(&image, size.width, (*h * size.width / *w).max(1))
-                } else {
-                    image
-                };
-                Some(bitmap(
-                    image.width(),
-                    image.height(),
-                    Arc::new(image.into_raw()),
-                ))
-            }
-        };
-        if picture
-            .as_ref()
-            .is_some_and(|p| p.pixels.len() > size.charge())
-        {
-            return Err("This page is too large".into());
-        }
         let words = reader
-            .as_ref()
             .filter(|_| need.iter().any(|r| r.contains(index)))
             .map_or_else(Vec::new, |reader| reader.page(i));
+        let rendered = cellix_doc::contain::contained(|| picture(source, i, size))
+            .unwrap_or_else(|| Err("This page can't be drawn.".into()));
+        let (picture, detail) = match rendered {
+            Ok(picture) => (picture, String::new()),
+            Err(error) => (None, super::worker::detail(error)),
+        };
         let mut page = Page {
             bitmap: picture.as_ref().map(|p| p.id),
             words: checked_words(words),
-            detail: String::new(),
+            detail,
         };
         if let Some(cost) = page.cost().filter(|cost| *cost <= *text_room) {
             *text_room -= cost;
@@ -234,7 +236,49 @@ pub(super) fn pages(
         }
         result.push((index, page, picture));
     }
-    Ok(result)
+    result
+}
+
+fn picture(source: &Source, i: usize, size: Size) -> Result<Option<Bitmap>, String> {
+    let picture = match source {
+        _ if size.width == 0 => None,
+        Source::Pdf(paper) => {
+            if sheet(&paper.doc, i) != Some(size.natural) {
+                return Err("This page can't be drawn.".into());
+            }
+            let draw = paper
+                .doc
+                .render(i, size.width)
+                .ok_or("This page can't be drawn.")?;
+            Some(bitmap(draw.width, draw.height, draw.rgba))
+        }
+        Source::Image(bytes, format, (w, h)) => {
+            let mut reader = image::ImageReader::with_format(std::io::Cursor::new(bytes), *format);
+            let mut limits = image::Limits::default();
+            limits.max_image_width = Some(*w);
+            limits.max_image_height = Some(*h);
+            limits.max_alloc = Some(IMAGE_PIXELS * 8);
+            reader.limits(limits);
+            let image = reader.decode().map_err(|e| e.to_string())?.to_rgba8();
+            let image = if size.width < *w {
+                image::imageops::thumbnail(&image, size.width, (*h * size.width / *w).max(1))
+            } else {
+                image
+            };
+            Some(bitmap(
+                image.width(),
+                image.height(),
+                Arc::new(image.into_raw()),
+            ))
+        }
+    };
+    if picture
+        .as_ref()
+        .is_some_and(|p| p.pixels.len() > size.charge())
+    {
+        return Err("This page is too large".into());
+    }
+    Ok(picture)
 }
 
 pub(super) fn omit_words(page: &mut Page) {

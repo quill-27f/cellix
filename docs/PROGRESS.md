@@ -11699,3 +11699,20 @@ two-sheet cap as well as the first 640 px picture. Focused tests passed
 (71 host, 8 component, 2 wire) and Clippy passed on five crates. Next
 are optimized transfer measurements, a first picture on slow links, PDF
 tabs and the image side pane. The lead runs full verification.
+
+## 2026-12-31 · Keep the PDF open when a sheet fails or the reader scrolls (#486)
+
+The preview worker now opens files up to 512 MiB and names that limit
+when refusing a larger one. It keeps the document and its text reader
+until a new file stamp or the end of the watch. Above 256 MiB of file
+bytes across watches, only the most recently requested file stays parsed.
+
+A failed picture can carry a note with the page's complete words. Other
+pages still render. The new test's first malformed sheet was drawable
+because the renderer rounds its width up to one point. A 1 × 10,000 pt
+sheet now exercises the failure, with the same checks on all three pages.
+The state reader still needs to draw that note above the words.
+
+Focused tests passed (53 host, 8 component, 2 wire) and Clippy passed
+on five crates. Next measure the optimized reader and lossless bitmap
+encodings before adding progressive delivery on remote links.

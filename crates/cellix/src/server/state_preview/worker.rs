@@ -82,15 +82,26 @@ pub(super) fn failure(error: String, missing: bool) -> Book {
         } else {
             State::Failed
         },
-        detail: if error.trim().is_empty()
-            || error.contains(['/', '\\'])
-            || error.chars().any(char::is_control)
-        {
-            "The file can't be read.".into()
-        } else {
-            error.chars().take(240).collect()
-        },
+        detail: detail(error),
     }
+}
+
+pub(super) fn detail(error: String) -> String {
+    if error.trim().is_empty() || error.contains(['/', '\\']) || error.chars().any(char::is_control)
+    {
+        "The file can't be read.".into()
+    } else {
+        error.chars().take(240).collect()
+    }
+}
+
+const CACHE_BYTES: u64 = 256 << 20;
+struct Opened {
+    path: PathBuf,
+    stamp: Option<Stamp>,
+    head: Head,
+    source: Option<render::Source>,
+    keep: bool,
 }
 
 #[derive(Default)]
@@ -98,7 +109,9 @@ struct Books {
     /// Share pixels with the last reply for sheets still on screen.
     /// Keyed by revision (unique to the open file), page and raster width.
     pictures: BTreeMap<(u64, u32, u32), Bitmap>,
-    by_id: BTreeMap<ObjectId, (PathBuf, Option<Stamp>, Head)>,
+    by_id: BTreeMap<ObjectId, Opened>,
+    #[cfg(test)]
+    opens: usize,
 }
 
 /// Keep a page's resolution steady when another sheet edges into view.
@@ -141,32 +154,91 @@ impl Books {
     /// rebuilt, first send its sizes. The client can then ask for the same
     /// point in the new layout, even if preceding pages changed size.
     fn refresh(&mut self, request: &Request) -> bool {
+        self.refresh_under(request, CACHE_BYTES)
+    }
+
+    fn refresh_under(&mut self, request: &Request, allowance: u64) -> bool {
         let mut changed = false;
         self.by_id
             .retain(|id, _| request.targets.iter().any(|t| t.watch.id == *id));
-        for target in &request.targets {
+        let stamps: Vec<_> = request.targets.iter().map(|t| stamp(&t.path)).collect();
+        let bytes: u64 = stamps
+            .iter()
+            .flatten()
+            .filter(|s| s.len <= render::FILE_LIMIT)
+            .map(|s| s.len)
+            .sum();
+        for (i, (target, file)) in request.targets.iter().zip(stamps).enumerate() {
             let id = target.watch.id;
-            let file = stamp(&target.path);
-            if self
-                .by_id
-                .get(&id)
-                .is_some_and(|(path, was, _)| *path == target.path && *was == file)
+            let keep = i == 0 || bytes <= allowance;
+            if let Some(old) = self.by_id.get_mut(&id)
+                && old.path == target.path
+                && old.stamp == file
             {
+                old.keep = keep;
+                if !keep {
+                    old.source = None;
+                }
                 continue;
             }
-            let of = cellix_doc::contain::contained(|| render::book(&target.path, target.kind))
-                .unwrap_or_else(|| Err("This file can't be read.".into()))
-                .unwrap_or_else(|e| failure(e, file.is_none()));
+            self.by_id.remove(&id);
+            let opened = self.open(target).and_then(|source| {
+                let of = source.book()?;
+                Ok((of, keep.then_some(source)))
+            });
+            let (of, source) = opened.unwrap_or_else(|e| (failure(e, file.is_none()), None));
             let head = Head {
                 id,
                 revision: next_revision(),
                 rows: of.sizes.len() as u32,
                 of,
             };
-            self.by_id.insert(id, (target.path.clone(), file, head));
+            self.by_id.insert(
+                id,
+                Opened {
+                    path: target.path.clone(),
+                    stamp: file,
+                    head,
+                    source,
+                    keep,
+                },
+            );
             changed = true;
         }
         changed
+    }
+
+    fn open(&mut self, target: &Target) -> Result<render::Source, String> {
+        #[cfg(test)]
+        {
+            self.opens += 1;
+        }
+        render::read(&target.path, target.kind)
+    }
+
+    /// The front document may be larger than the allowance on its own.
+    /// Keep it through a scroll. Any other large document is used just
+    /// for the duration of this read.
+    fn pages(
+        &mut self,
+        target: &Target,
+        decode: &[(u32, Size)],
+        room: &mut usize,
+    ) -> Result<Vec<render::Decoded>, String> {
+        if decode.is_empty() {
+            return Ok(vec![]);
+        }
+        let id = target.watch.id;
+        if self.by_id[&id].source.is_none() {
+            let opened = self.open(target)?;
+            if self.by_id[&id].keep {
+                self.by_id.get_mut(&id).unwrap().source = Some(opened);
+            } else {
+                return Ok(render::pages(&opened, decode, &target.watch.need, room));
+            }
+        }
+        let source = self.by_id[&id].source.as_ref().unwrap();
+        Ok(render::pages(source, decode, &target.watch.need, room))
     }
 
     fn draw(&mut self, request: &Request) -> Batch {
@@ -177,7 +249,7 @@ impl Books {
         let mut wanted = Vec::new();
         for target in &request.targets {
             let watch = &target.watch;
-            let (_, _, head) = &self.by_id[&watch.id];
+            let head = &self.by_id[&watch.id].head;
             batch.heads.insert(watch.id, head.clone());
             capacity.extend(reserve(target, head, request.viewport_height));
             if watch.revision != head.revision {
@@ -227,17 +299,7 @@ impl Books {
                     decode.push((index, size));
                 }
             }
-            let result = cellix_doc::contain::contained(|| {
-                render::pages(
-                    &target.path,
-                    target.kind,
-                    &decode,
-                    &target.watch.need,
-                    &mut room,
-                )
-            })
-            .unwrap_or_else(|| Err("This page can't be read.".into()));
-            match result {
+            match self.pages(target, &decode, &mut room) {
                 Ok(mut decoded) => {
                     decoded.extend(reuse);
                     decoded.sort_unstable_by_key(|(index, _, _)| *index);
@@ -256,8 +318,8 @@ impl Books {
                         rows: 0,
                         of: failure(e, false),
                     };
-                    if let Some((_, _, held)) = self.by_id.get_mut(&id) {
-                        *held = head.clone();
+                    if let Some(opened) = self.by_id.get_mut(&id) {
+                        opened.head = head.clone();
                     }
                     batch.heads.insert(id, head);
                 }
@@ -332,10 +394,11 @@ impl Worker {
                     let batch = books.draw(current);
                     // A build or atomic replacement during the read invalidates
                     // the entire answer, including every page's words.
-                    if current.targets.iter().any(|target| {
-                        let (_, seen, _) = &books.by_id[&target.watch.id];
-                        stamp(&target.path) != *seen
-                    }) {
+                    if current
+                        .targets
+                        .iter()
+                        .any(|target| stamp(&target.path) != books.by_id[&target.watch.id].stamp)
+                    {
                         continue;
                     }
                     *ready.lock().unwrap() = Some((current.clone(), batch));
@@ -353,4 +416,99 @@ impl Worker {
     pub fn poll(&self) -> Option<Reply> {
         self.ready.lock().unwrap().take()
     }
+}
+
+#[test]
+fn scrolling_ten_pages_opens_the_pdf_and_its_text_layer_once() {
+    use cellix_wire::state::Lines;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("manual.pdf");
+    std::fs::write(
+        &path,
+        cellix_doc::pdf::text_pages(&vec![vec![(20., 35., 14., "Hello")]; 10]),
+    )
+    .unwrap();
+    let mut books = Books::default();
+    let mut request = Request {
+        bytes: 16 << 20,
+        viewport_height: 900,
+        targets: vec![Target {
+            path: path.clone(),
+            kind: Kind::Pdf,
+            watch: Watch {
+                id: 7,
+                revision: 0,
+                generation: 1,
+                resolution: 160,
+                ranges: vec![Lines::new(0, 1)],
+                need: vec![],
+            },
+        }],
+    };
+    assert!(books.refresh(&request));
+    request.targets[0].watch.revision = books.by_id[&7].head.revision;
+    for i in 0..10 {
+        let w = &mut request.targets[0].watch;
+        w.generation += 1;
+        w.ranges = vec![Lines::new(i, i + 1)];
+        w.need.clone_from(&w.ranges);
+        assert!(!books.refresh(&request));
+        let reply = books.draw(&request);
+        let (index, page, pixels) = &reply.pages[&7][0];
+        assert_eq!(*index, i);
+        assert!(pixels.is_some() && page.words[0].text == "Hello");
+    }
+    assert_eq!(books.opens, 1);
+    std::fs::write(&path, cellix_doc::pdf::scan_pages(1)).unwrap();
+    assert!(books.refresh(&request));
+    assert_eq!(books.opens, 2);
+    request.targets.clear();
+    books.refresh(&request);
+    assert!(books.by_id.is_empty());
+}
+
+#[test]
+fn past_the_preview_file_allowance_only_the_front_book_stays_parsed() {
+    use cellix_wire::state::Lines;
+    let dir = tempfile::tempdir().unwrap();
+    let data = cellix_doc::pdf::scan_pages(1);
+    let targets = [7, 8]
+        .into_iter()
+        .map(|id| {
+            let path = dir.path().join(format!("{id}.pdf"));
+            std::fs::write(&path, &data).unwrap();
+            Target {
+                path,
+                kind: Kind::Pdf,
+                watch: Watch {
+                    id,
+                    revision: 0,
+                    generation: 1,
+                    resolution: 160,
+                    ranges: vec![Lines::new(0, 1)],
+                    need: vec![],
+                },
+            }
+        })
+        .collect();
+    let mut request = Request {
+        targets,
+        bytes: 16 << 20,
+        viewport_height: 900,
+    };
+    let mut books = Books::default();
+    let limit = data.len() as u64 * 2;
+    books.refresh_under(&request, limit);
+    assert!(books.by_id.values().all(|b| b.source.is_some()));
+    books.refresh_under(&request, limit - 1);
+    assert!(books.by_id[&7].source.is_some());
+    assert!(books.by_id[&8].source.is_none());
+    request.targets.reverse();
+    for target in &mut request.targets {
+        target.watch.revision = books.by_id[&target.watch.id].head.revision;
+    }
+    books.refresh_under(&request, limit - 1);
+    assert_eq!(books.draw(&request).pages.len(), 2);
+    assert!(books.by_id[&8].source.is_some());
+    assert!(books.by_id[&7].source.is_none());
 }

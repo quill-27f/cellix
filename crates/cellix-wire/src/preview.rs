@@ -91,7 +91,8 @@ pub struct Page {
     /// An id in the connection's bitmap ledger. Absent on cells.
     pub bitmap: Option<u64>,
     pub words: Vec<Word>,
-    /// A page too large to send as words can still be drawn. No partial quotes.
+    /// A page too large to send as words can still be drawn. If its
+    /// picture failed, the explanation can accompany its complete words.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub detail: String,
 }
@@ -123,7 +124,7 @@ impl Page {
     pub fn cost(&self) -> Option<usize> {
         if self.words.len() > MOST_WORDS
             || !valid_detail(&self.detail)
-            || (!self.detail.is_empty() && !self.words.is_empty())
+            || (self.bitmap.is_some() && !self.detail.is_empty() && !self.words.is_empty())
         {
             return None;
         }

@@ -11,7 +11,12 @@ fn the_remote_preview_budget_scales_two_dense_pages_evenly_beside_a_chart() {
     let natural = Size::capped(book.sizes[0], 1500, Kind::Pdf);
     let mut room = preview::HELD_TEXT;
     let raster = |size: Size, room: &mut usize| {
-        let pages = render::pages(&pdf, Kind::Pdf, &[(0, size)], &[], room).unwrap();
+        let pages = render::pages(
+            &render::read(&pdf, Kind::Pdf).unwrap(),
+            &[(0, size)],
+            &[],
+            room,
+        );
         pages.into_iter().next().unwrap().2.unwrap()
     };
     let full = raster(natural, &mut room);
@@ -95,6 +100,7 @@ struct Remote {
     decode: cellix_wire::Decoder,
     bytes: usize,
     mbps: u32,
+    transfer: Duration,
 }
 
 impl Remote {
@@ -116,6 +122,7 @@ impl Remote {
             decode: Default::default(),
             bytes: 0,
             mbps: 0,
+            transfer: Duration::ZERO,
         }
     }
 
@@ -138,9 +145,11 @@ impl Remote {
             }
             self.bytes += wire.len();
             if self.mbps > 0 {
+                let before = Instant::now();
                 std::thread::sleep(Duration::from_secs_f64(
                     wire.len() as f64 * 8e-6 / f64::from(self.mbps),
                 ));
+                self.transfer += before.elapsed();
             }
             let mut reader = &wire[..];
             let cellix_wire::Incoming::Msg(data) = self.decode.read(&mut reader).unwrap() else {
@@ -287,15 +296,18 @@ fn scrolling_ten_remote_pages_sends_each_picture_once_at_one_resolution() {
             if measure {
                 r.mbps = mbps;
                 std::thread::sleep(Duration::from_millis(rtt));
+                r.transfer = start.elapsed();
             }
             let first = i.saturating_sub(1);
             r.fill(app, id, first, i + 1, 1500);
             let (_, width, bytes) = r.sent[i as usize];
             if measure {
+                let elapsed = start.elapsed();
                 eprintln!(
-                    "page {i}: width {width}, packed {bytes} bytes, entire response {} bytes, {rtt}ms {mbps}Mbit/s {}ms",
+                    "page {i}: width {width}, packed {bytes} bytes, entire response {} bytes, {rtt}ms {mbps}Mbit/s {}ms, processing {}us",
                     r.bytes - sent,
-                    start.elapsed().as_millis()
+                    elapsed.as_millis(),
+                    elapsed.saturating_sub(r.transfer).as_micros()
                 );
                 r.mbps = 0;
             }
@@ -488,11 +500,11 @@ fn preview_errors_and_hostile_geometry_never_require_a_resync() {
     assert!(render::book(&path, Kind::Pdf).is_err());
     std::fs::File::create(&path)
         .unwrap()
-        .set_len((64 << 20) + 1)
+        .set_len((512 << 20) + 1)
         .unwrap();
     assert_eq!(
         render::book(&path, Kind::Pdf).unwrap_err(),
-        "the file is too large"
+        "This file is larger than 512 MiB."
     );
 }
 
@@ -540,5 +552,45 @@ fn dense_word_layers_share_the_limit_even_when_a_watch_retains_some_pages() {
             );
         }
         assert!(r.sent.is_empty());
+    });
+}
+
+#[test]
+fn an_undrawable_second_page_keeps_its_words_and_both_other_sheets() {
+    window(|app| {
+        let pages = vec![
+            vec![(20., 35., 14., "First")],
+            vec![(20., 35., 14., "Second")],
+            vec![(20., 35., 14., "Third")],
+        ];
+        let mut bytes = cellix_doc::pdf::text_pages(&pages);
+        // Keep all stream and xref offsets valid. A sliver this tall
+        // cannot be rasterised safely even at a width of a few pixels.
+        let operator = b"612 792";
+        let offset = bytes
+            .windows(operator.len())
+            .enumerate()
+            .filter(|(_, w)| *w == operator)
+            .nth(1)
+            .unwrap()
+            .0;
+        bytes[offset..offset + operator.len()].copy_from_slice(b"1 10000");
+        std::fs::write(app.workspace.root().join("bad-page.pdf"), bytes).unwrap();
+        let id = app.state_open("bad-page.pdf").unwrap();
+        let mut r = Remote::new(app);
+        r.head(app, id);
+        r.watch(id, 0, 3, 200);
+        let out = r.until(app, |c| matches!(c,Change::PreviewRows(f) if f.id==id));
+        r.deliver(out);
+        let book = r.replica.preview(id).unwrap();
+        assert_eq!(book.head.of.state, preview::State::Ready);
+        for i in [0, 2] {
+            let page = &book.rows.row(i).unwrap().1;
+            assert!(r.held.get(page.bitmap.unwrap()).is_some());
+        }
+        let second = &book.rows.row(1).unwrap().1;
+        assert!(second.bitmap.is_none());
+        assert_eq!(second.detail, "This page can't be drawn.");
+        assert_eq!(second.words[0].text, "Second");
     });
 }
