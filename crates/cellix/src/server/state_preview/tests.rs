@@ -594,3 +594,31 @@ fn an_undrawable_second_page_keeps_its_words_and_both_other_sheets() {
         assert_eq!(second.words[0].text, "Second");
     });
 }
+
+#[test]
+fn closing_the_last_of_three_preview_watches_keeps_the_larger_second_book_in_front() {
+    window(|app| {
+        let small = pdf(app, "first.pdf", 1);
+        let big = pdf(app, "second.pdf", 10);
+        let third = pdf(app, "third.pdf", 1);
+        assert!(big > small);
+        let mut link = Link::default();
+        let shell = app.state_shell();
+        let mut replica = Replica::default();
+        for id in [small, big, third] {
+            let watch = replica.watch_preview(id, vec![Lines::new(0, 1)], 0);
+            assert!(link.watch(&shell, &watch));
+            link.request(app, &shell, REMOTE_BUDGET / 4);
+            assert_eq!(link.desired.as_ref().unwrap().targets[0].watch.id, id);
+        }
+        let close = replica.watch_preview(third, vec![], 0);
+        assert!(link.watch(&shell, &close));
+        link.request(app, &shell, REMOTE_BUDGET / 4);
+        let targets = &link.desired.as_ref().unwrap().targets;
+        assert_eq!(targets.len(), 2);
+        assert_eq!(targets[0].watch.id, big);
+        assert!(
+            targets[0].path.metadata().unwrap().len() > targets[1].path.metadata().unwrap().len()
+        );
+    });
+}

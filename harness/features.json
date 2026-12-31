@@ -29932,5 +29932,12 @@
     "title": "Keep only the most recently watched document parsed above 256 MiB of file bytes (#486)",
     "test": "past_the_preview_file_allowance_only_the_front_book_stays_parsed",
     "passes": true
+  },
+  {
+    "id": "preview-watch-order",
+    "milestone": 17,
+    "title": "Closing the newest preview leaves the preceding watch first in the cache (#486)",
+    "test": "closing_the_last_of_three_preview_watches_keeps_the_larger_second_book_in_front",
+    "passes": true
   }
 ]

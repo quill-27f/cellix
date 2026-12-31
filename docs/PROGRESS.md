@@ -11716,3 +11716,7 @@ The state reader still needs to draw that note above the words.
 Focused tests passed (53 host, 8 component, 2 wire) and Clippy passed
 on five crates. Next measure the optimized reader and lossless bitmap
 encodings before adding progressive delivery on remote links.
+
+## 2026-12-31 · Closing the last of three preview watches (#486)
+
+Remember the order of the open watches. When the third closes and the first two together exceed the file allowance, the larger second file can stay parsed even when the first has the smaller id. All 14 server preview tests passed. Next come words before pictures and a small first sheet on Remote.
