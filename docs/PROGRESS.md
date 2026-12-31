@@ -11631,10 +11631,43 @@ in cellix-core. Frames keep file access, SyncTeX, decoding and storage.
 Two component tests cover hitting the words while an older bitmap scales
 and telling a scan from text still on its way on the cell tier.
 
-The two new tests, nine PDF reader tests and 68 focused host tests passed.
-Frame picture comparisons and Clippy are pending. The 77ea46c61 reference
-scenes have 38 pixel marks absent from the air baseline in the paper and
-image scenes, and none on cells.
+The two new tests, nine PDF reader tests, 68 focused host tests and Clippy
+passed. Compared 77ea46c61 with 0a057dd8e in
+`target/tour-preview-{before,after}-{cells,pixels}`. All 12 cell and 14
+pixel scenes drew identical previews. Only the build timer in the status
+row of `54-paper-pdf` differed, 2.9 to 3.1 s on cells and 2.8 to 3.2 s
+in pixels.
 
-The next step is to send page sizes, words and bitmap names to a state
-window over wire 1.107.
+Air reports the same marks before and after, down to the coordinates.
+Cells passed with nine known marks. Pixels still fail with 62 known marks
+and the 38 older marks outside the baseline below. No baseline changes.
+
+| Frame scene | Pixel marks |
+| --- | ---: |
+| `54-paper-pdf` | 11 |
+| `90-preview-image` | 2 |
+| `91-preview-zoomed` | 8 |
+| `92-preview-panned` | 3 |
+| `93-pane-maximized` | 6 |
+| `94-pane-restore-hover` | 6 |
+| `98-pane-drag-under` | 2 |
+
+## 2026-12-31 · Preview protocol and replica on wire 1.107 (#486)
+
+A preview has an object id, a revision and a row per page. Sizes travel
+with the head. Watches name only visible pages, with physical width in
+pixels or zero on cells. Any reserve is for the server to choose on either
+side after serving those pages. Fills carry the text layer and a bitmap
+id. A resize keeps the words and the held picture until a bitmap-only
+update arrives. Stale generations, revisions and snapshot numbers cannot
+mix pages. An older window receives neither preview field.
+
+Limits are 4,096 sizes per file, eight watched views, 64 pages and 4 MiB
+of text per connection, with at most 8,192 words and 512 KiB per page.
+Page geometry must be finite. Details carry no folder path. Nine focused
+tests, all 15 golden tests and Clippy passed. The version test checks both
+a 1.106 link and a 1.107 one. Only the unshipped 1.107 fixture changed.
+
+Next come server decoding and delivery, PDF tabs and the image side pane.
+Go to Source and PDF anchors with their comments, including region
+comments, remain gaps before switching the default.

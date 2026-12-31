@@ -13,9 +13,11 @@ use cellix_wire::state::{
 
 mod folders;
 mod pages;
+mod previews;
 mod programs;
 
 pub use pages::Diff;
+pub use previews::Preview;
 pub use programs::Prog;
 
 /// Why a batch wasn't applied, and what the window does about it.
@@ -607,6 +609,7 @@ pub struct Replica {
     programs: HashMap<ObjectId, Prog>,
     /// The diff pages this window was offered or watches (#134).
     diffs: HashMap<ObjectId, Diff>,
+    previews: previews::Held,
     /// The batch of the last snapshot, which rows of a page name: any made before it are
     /// passed over (`Fill::reset`).
     reset: u64,
@@ -887,6 +890,7 @@ impl Replica {
         let mut setup = None;
         let mut comments = None;
         let mut diffs = Vec::new();
+        let mut previews = previews::Held::new();
         let mut unknown = false;
         for object in snapshot.objects {
             match object {
@@ -949,6 +953,19 @@ impl Replica {
                 Object::Diff { head, fills } => {
                     diffs.push(self.snapshot_diff(*head, fills, snapshot.seq)?)
                 }
+                Object::Preview { head, fills } => {
+                    let id = head.id;
+                    self.preview_head(&mut previews, *head, true)?;
+                    for fill in fills {
+                        if fill.id != id {
+                            return Err(Problem::Resync {
+                                ids: vec![id],
+                                why: "Preview fill for a different file".into(),
+                            });
+                        }
+                        self.preview_rows(&mut previews, fill, snapshot.seq)?;
+                    }
+                }
                 Object::Unknown(_) => unknown = true,
             }
         }
@@ -964,6 +981,7 @@ impl Replica {
                 },
             });
         }
+        self.check_previews(&previews, shell.is_some())?;
         self.unreadable = 0;
         let mut applied = Applied {
             seq: snapshot.seq,
@@ -998,6 +1016,7 @@ impl Replica {
             applied.comments = true;
             // And every diff page offered or watched.
             self.diffs.clear();
+            self.previews.clear();
         }
         if let Some(shown) = settings {
             self.settings = Some(shown);
@@ -1032,6 +1051,8 @@ impl Replica {
             self.docs.insert(id, doc);
             applied.docs.push(id);
         }
+        applied.pages.extend(previews.keys().copied());
+        self.previews.extend(previews);
         for (id, diff) in diffs {
             self.diffs.insert(id, diff);
             applied.pages.push(id);
@@ -1085,6 +1106,7 @@ impl Replica {
         let mut folder_work: HashMap<ObjectId, Folder> = HashMap::new();
         let mut program_work: HashMap<ObjectId, Prog> = HashMap::new();
         let mut diff_work: HashMap<ObjectId, Diff> = HashMap::new();
+        let mut previews = previews::Held::new();
         let mut questions: Option<Vec<Question>> = None;
         let mut gone = Vec::new();
         let mut applied = Applied {
@@ -1454,6 +1476,9 @@ impl Replica {
                         &mut applied,
                     )?;
                 }
+                Change::PreviewHead(head) => self.preview_head(&mut previews, *head, false)?,
+                Change::PreviewRows(fill) => self.preview_rows(&mut previews, fill, self.reset)?,
+                Change::PreviewBitmap(bitmap) => self.preview_bitmap(&mut previews, bitmap)?,
                 Change::Unknown(_) => {
                     // The snapshot asked for is the repair: unreadable too, and it gives up.
                     self.unreadable = self.unreadable.max(1);
@@ -1464,6 +1489,9 @@ impl Replica {
                 }
             }
         }
+        self.check_previews(&previews, false)?;
+        applied.pages.extend(previews.keys().copied());
+        self.previews.extend(previews);
         if let Some(shell) = shell {
             self.shell = shell;
             applied.shell = true;
@@ -1513,6 +1541,7 @@ impl Replica {
             self.programs.remove(&id);
             applied.programs.retain(|p| *p != id);
             self.diffs.remove(&id);
+            self.previews.remove(&id);
             applied.pages.retain(|p| *p != id);
         }
         if applied.compass

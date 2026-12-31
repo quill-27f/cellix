@@ -25,6 +25,7 @@ pub mod machine;
 mod msg;
 pub mod page;
 pub mod ports;
+pub mod preview;
 pub mod profile;
 pub mod remote;
 pub mod review;

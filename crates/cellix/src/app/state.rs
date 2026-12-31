@@ -261,6 +261,7 @@ impl App {
                     dirty: editor.buffer.is_dirty(),
                     remote: self.tab_is_remote(index),
                     incomplete: editor.buffer.incomplete(),
+                    preview: None,
                     facts: Some(Facts {
                         language: Self::status_language(editor).into(),
                         tabs: editor.indentation.tabs,
@@ -286,6 +287,7 @@ impl App {
             // The state route has no Neovim input yet. Use the built-in
             // parser for "vim" even where this view has an idle Neovim.
             vim: self.settings.keymap.as_deref() == Some("vim"),
+            preview: None,
             programs: self.state_programs(),
             // The view's, which Desktop's keyboard replaces (`use_keyboard`), in an order that
             // encodes the same each time.

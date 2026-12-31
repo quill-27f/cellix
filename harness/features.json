@@ -29799,5 +29799,54 @@
     "title": "A preview on cells distinguishes a page still arriving from one without text (#486)",
     "test": "preview_cells_distinguish_a_page_still_on_its_way_from_a_scan",
     "passes": true
+  },
+  {
+    "id": "preview-version",
+    "milestone": 17,
+    "title": "A 1.106 window keeps its original tabs and advertised kinds (#486)",
+    "test": "preview_a_1_106_link_receives_neither_the_kind_nor_the_side_tab",
+    "passes": true
+  },
+  {
+    "id": "preview-unknown",
+    "milestone": 17,
+    "title": "A future preview kind or state stays distinct from ordinary text (#486)",
+    "test": "a_future_preview_kind_or_state_cannot_turn_into_text",
+    "passes": true
+  },
+  {
+    "id": "preview-watch-limits",
+    "milestone": 17,
+    "title": "Bound preview watches, page geometry and text before use (#486)",
+    "test": "preview_watches_and_words_are_bounded_before_use",
+    "passes": true
+  },
+  {
+    "id": "preview-batch",
+    "milestone": 17,
+    "title": "Refuse a malformed preview snapshot or update as a whole (#486)",
+    "test": "preview_bad_page_sizes_and_overflowing_fills_refuse_the_whole_batch",
+    "passes": true
+  },
+  {
+    "id": "preview-pages-held",
+    "milestone": 17,
+    "title": "Count the preview pages of all visible files together (#486)",
+    "test": "preview_page_limits_apply_to_all_the_files_in_a_snapshot_together",
+    "passes": true
+  },
+  {
+    "id": "preview-revision",
+    "milestone": 17,
+    "title": "Discard late pages after a file changes, a resize or another snapshot (#486)",
+    "test": "preview_late_fills_cannot_mix_pages_after_a_rebuild_resize_or_snapshot",
+    "passes": true
+  },
+  {
+    "id": "preview-bitmap",
+    "milestone": 17,
+    "title": "A sharper picture can replace a held page without replacing its text (#486)",
+    "test": "preview_resize_changes_only_the_bitmap_and_keeps_the_words",
+    "passes": true
   }
 ]

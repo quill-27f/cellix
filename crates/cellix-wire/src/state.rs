@@ -525,6 +525,9 @@ pub struct Tab {
     /// What the status bar says of the file past where the caret is (1.89).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub facts: Option<Facts>,
+    /// A read-only preview instead of a text buffer (1.107).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preview: Option<crate::preview::Kind>,
 }
 
 /// What the frame route's status bar says of a document, besides where the caret is and its
@@ -718,6 +721,9 @@ pub struct Shell {
     /// This view uses the built-in Vim engine in its file editor (1.107).
     #[serde(default, skip_serializing_if = "is_false")]
     pub vim: bool,
+    /// This window's preview in the side pane (1.107).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preview: Option<Box<crate::preview::Side>>,
 }
 
 /// First window that runs the built-in Vim keymap on the replica.
@@ -849,6 +855,10 @@ pub enum Object {
     /// Project comments (1.64).
     Comments(Box<crate::comments::Shown>),
     TodosDoing(u32),
+    Preview {
+        head: Box<crate::preview::Head>,
+        fills: Vec<crate::preview::Fill>,
+    },
     #[serde(untagged)]
     Unknown(rmpv::Value),
 }
@@ -1080,6 +1090,9 @@ pub enum Change {
     Machine(Box<crate::machine::Sample>),
     MachineReply(crate::machine::Notice),
     CommitPrompt(u64),
+    PreviewHead(Box<crate::preview::Head>),
+    PreviewRows(crate::preview::Fill),
+    PreviewBitmap(crate::preview::Bitmap),
     #[serde(untagged)]
     Unknown(rmpv::Value),
 }

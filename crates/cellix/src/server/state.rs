@@ -162,6 +162,8 @@ pub(super) struct Link {
     pub programs: ProgramLink,
     /// What it was sent of Compass (1.32).
     pub compass: CompassLink,
+    /// A window that reads page sizes, text layers and picture references.
+    previews: bool,
     /// The Settings page open in this window (1.37).
     pub settings: SettingsLink,
     pub comments: CommentsLink,
@@ -741,6 +743,7 @@ impl Link {
         );
         new.settings = SettingsLink::new(minor >= SETTINGS_MINOR);
         new.compass.sidebar = minor >= cellix_wire::compass::SIDEBAR_SINCE;
+        new.previews = minor >= cellix_wire::preview::SINCE;
         new.comments = CommentsLink::new(minor, display);
         new.facts = minor >= cellix_wire::state::FACTS_MINOR;
         new.wrap = minor >= cellix_wire::state::WRAP_SINCE;
@@ -771,6 +774,7 @@ impl Link {
             tree: TreeLink::default(),
             programs: ProgramLink::default(),
             compass: CompassLink::default(),
+            previews: false,
             shows: Shows::default(),
             settings: SettingsLink::default(),
             comments: CommentsLink::default(),
@@ -848,6 +852,9 @@ impl Link {
         if self.settings.on() {
             kinds.push("Settings".into());
         }
+        if self.previews {
+            kinds.push("Preview".into());
+        }
         if self.review.on() {
             kinds.push("Diff".into());
         }
@@ -896,6 +903,12 @@ impl Link {
     /// The shell as this client reads it: no programs before 1.30.
     fn shell_of(&self, app: &App, mut shell: Shell) -> Shell {
         shell.vim &= self.vim;
+        if !self.previews {
+            for tab in &mut shell.tabs {
+                tab.preview = None;
+            }
+            shell.preview = None;
+        }
         if self.machine.is_none() {
             shell.memory_tip = None;
         }
@@ -2954,5 +2967,32 @@ impl Keystroke {
             && app
                 .state_buffer(self.id)
                 .is_some_and(|buffer| buffer.revision() == self.revision)
+    }
+}
+
+#[cfg(test)]
+mod preview_tests {
+    use super::*;
+    use cellix_wire::preview::{Kind, Side};
+
+    #[test]
+    fn preview_a_1_106_link_receives_neither_the_kind_nor_the_side_tab() {
+        let (_dir, core) = super::super::state_harness::two_files();
+        let mut shell = core.app.state_shell();
+        shell.tabs[0].preview = Some(Kind::Pdf);
+        shell.preview = Some(Box::new(Side {
+            id: 42,
+            kind: Kind::Image,
+            label: "plot.png".into(),
+        }));
+        for (minor, on) in [(106, false), (107, true)] {
+            let link = Link::for_minor(1, 1, minor, cellix_wire::Link::Remote);
+            assert_eq!(link.start().kinds.iter().any(|k| k == "Preview"), on);
+            let offered = link.shell_of(&core.app, shell.clone());
+            assert_eq!(offered.tabs[0].preview.is_some(), on);
+            assert_eq!(offered.preview.is_some(), on);
+            assert_eq!(offered.tabs.len(), shell.tabs.len());
+            assert!(offered.tabs[1].preview.is_none());
+        }
     }
 }
