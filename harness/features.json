@@ -29785,5 +29785,12 @@
     "title": "The toolbar puts in the project's pictures and exports a page to Word on the server (#490)",
     "test": "a_state_pages_toolbar_puts_in_pictures_and_exports",
     "passes": true
+  },
+  {
+    "id": "state-menu-clears-words",
+    "milestone": 17,
+    "title": "A menu opened in a state window covers each word whole or clears it, as on frames (#497)",
+    "test": "a_state_windows_menu_leaves_no_word_as_a_shard_beside_it",
+    "passes": true
   }
 ]

@@ -442,6 +442,40 @@ impl<A: Choice> Menu<A> {
             .collect();
     }
 
+    /// Moves one that has just opened along by up to three columns, where that leaves fewer
+    /// words of `under`, which it's about to be drawn on, showing as shards beside it or
+    /// touching it (`Grid::layer_hazards`, #157). Where no move helps it stays.
+    pub fn settle_over(
+        &mut self,
+        under: &Grid,
+        theme: &Theme,
+        measure: &dyn Measure,
+        screen: Rect,
+    ) {
+        if std::mem::replace(&mut self.settled, true) || measure.cell_pixels().is_none() {
+            return;
+        }
+        let hazards = |menu: &Self| {
+            let mut grid = under.clone();
+            menu.draw(&mut grid, None, theme);
+            grid.layer_hazards(measure).len()
+        };
+        // From where it opened, as the screen's edge can stop a move short.
+        let from = self.area.x as i16;
+        let mut best = (hazards(self), 0i16);
+        for by in [-1i16, -2, -3, 1, 2, 3] {
+            if best.0 == 0 {
+                break;
+            }
+            self.move_along(from + by - self.area.x as i16, measure, screen);
+            let found = hazards(self);
+            if found < best.0 {
+                best = (found, by);
+            }
+        }
+        self.move_along(from + best.1 - self.area.x as i16, measure, screen);
+    }
+
     /// Where its panel's edges are, in columns with their fractions.
     pub fn edges(&self) -> (f32, f32) {
         (self.left(), f32::from(self.area.right()))

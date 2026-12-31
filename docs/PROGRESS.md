@@ -11623,3 +11623,10 @@ frames' is cut off at 120 columns.
 
 Not done: a picture from the clipboard, Open in Browser, and Track Changes on a page, which
 still turns to its source.
+
+## 2026-12-31 · A state window's menus clear the words beside them (#497)
+
+A menu that has just opened moves along by up to three columns where that leaves fewer words cut
+by its edge or touching it, the rule every menu on frames has (#157). It's decided as the menu is
+first drawn, over the page already painted, for every menu a state window opens. The moves count
+from the column it opened at, so the screen's edge stopping one doesn't throw off the rest.

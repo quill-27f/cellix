@@ -496,3 +496,21 @@ fn a_picture_chosen_after_its_page_went_is_not_put_in() {
     let text = text_of(&a.grid);
     assert!(text.contains("The page changed"), "{text}");
 }
+
+/// A menu that opens over words covers each whole or clears it, as every menu does on frames.
+#[test]
+fn a_state_windows_menu_leaves_no_word_as_a_shard_beside_it() {
+    let (_dir, mut core) = core_with(&[("README.md", README)]);
+    let mut a = StateClient::attach(&mut core, (120, 40));
+    a.measure = std::rc::Rc::new(cellix_render::FontMeasure::new(17, 37));
+    settle(&mut core, &mut [&mut a]);
+    // At the heading, whose mark stands in the margin the Style menu opens over.
+    a.key(cellix_wire::Key::Home, true);
+    for tool in ["Paragraph Style", "Image", "Diagram", "Export"] {
+        press(&mut a, tool);
+        assert!(a.grid.caret.is_none(), "{tool} is open");
+        let cut = a.grid.layer_hazards(&*a.measure);
+        assert!(cut.is_empty(), "{tool}: {cut:#?}");
+        a.key(cellix_wire::Key::Esc, false);
+    }
+}
