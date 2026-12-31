@@ -17,6 +17,7 @@ use crate::menu::{Item, Menu};
 use crate::program_tabs::TabMark;
 use crate::splits::{self, BUILTINS, Cut, Listed, Splits};
 use crate::state::replica::Replica;
+use crate::tab_drag;
 
 /// What a window has asked the server about the person's layouts, and what it last had of them.
 #[derive(Clone, Debug, Default)]
@@ -279,6 +280,84 @@ impl Window {
                 self.hits.push((under, Hit::StartIn(g)));
             }
         }
+    }
+
+    /// The groups a dragged tab can go to: the whole pane where it isn't cut yet.
+    fn drop_groups(&self) -> Vec<(usize, Rect)> {
+        let Some(area) = self.layout().side else {
+            return Vec::new();
+        };
+        let groups = self.side.group_rects(area);
+        if groups.is_empty() {
+            return vec![(0, Side::whole(area))];
+        }
+        groups
+    }
+
+    fn held_landing(&self) -> Option<(usize, Option<bool>)> {
+        let (id, held) = self.side.held.as_ref().filter(|(_, h)| h.moving)?;
+        let splits = &self.side.splits;
+        let own = splits.group(&key(*id));
+        tab_drag::landing(&self.drop_groups(), held.at, own, splits.cuts.len())
+    }
+
+    /// Follows a held tab, and lands it when it's let go. False where none is held.
+    pub(super) fn drag_held(&mut self, replica: &Replica, kind: MouseKind, x: f32, y: f32) -> bool {
+        let Some((id, held)) = &mut self.side.held else {
+            return false;
+        };
+        let id = *id;
+        match kind {
+            MouseKind::Drag => {
+                held.follow((x.max(0.0) as u16, y.max(0.0) as u16), x.max(0.0));
+            }
+            MouseKind::Up => {
+                if held.moving {
+                    held.follow((x.max(0.0) as u16, y.max(0.0) as u16), x.max(0.0));
+                }
+                let landing = self.held_landing();
+                self.side.held = None;
+                let keys = keys(&replica.shell.programs);
+                if let Some((g, side)) = landing
+                    && keys.contains(&key(id))
+                {
+                    let mut splits = self.side.splits.now(&keys, Some(&key(id)));
+                    if splits.place(&key(id), g, side, &keys) {
+                        self.side.splits = splits;
+                        self.side.active = Some(id);
+                        self.side.focused = true;
+                    }
+                }
+            }
+            // The button came up unseen, outside the window.
+            _ => {
+                self.side.held = None;
+                return false;
+            }
+        }
+        true
+    }
+
+    /// Lets go of a held tab where it was. Whether one was being dragged.
+    pub(super) fn let_go_of_tab(&mut self) -> bool {
+        self.side.held.take().is_some_and(|(_, held)| held.moving)
+    }
+
+    /// Where a dragged tab would land, and the tab under the pointer.
+    pub(super) fn draw_held_tab(&self, look: Look, replica: &Replica, grid: &mut Grid) {
+        let Some((id, held)) = self.side.held.as_ref().filter(|(_, h)| h.moving) else {
+            return;
+        };
+        let Some(program) = replica.shell.programs.iter().find(|p| p.id == *id) else {
+            return;
+        };
+        if let Some((g, side)) = self.held_landing()
+            && let Some((_, r)) = self.drop_groups().into_iter().find(|(at, _)| *at == g)
+        {
+            tab_drag::draw_landing(grid, look, r, side);
+        }
+        let icon = crate::icons::program_icon(&program.name, program.shell, program.browser);
+        tab_drag::draw_held(grid, look, held, (icon, &program.label), self.size);
     }
 
     /// A press on what starts, closes or lists programs in the pane's strips. None for any other.

@@ -53,6 +53,7 @@ pub mod splits;
 pub mod state;
 pub mod suggest;
 pub mod support;
+pub mod tab_drag;
 pub mod tabs;
 pub mod terminal;
 pub mod theme;

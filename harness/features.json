@@ -30380,5 +30380,12 @@
     "title": "A decimal in a table keeps the cell menu free of file actions (#486)",
     "test": "a_decimal_in_a_page_table_does_not_offer_to_open_a_file",
     "passes": true
+  },
+  {
+    "id": "state-tab-drag",
+    "milestone": 17,
+    "title": "A program's tab in a state window's side pane is dragged into a split and back, and Esc leaves it (#134)",
+    "test": "a_state_window_drags_a_programs_tab_into_a_split_and_back",
+    "passes": true
   }
 ]

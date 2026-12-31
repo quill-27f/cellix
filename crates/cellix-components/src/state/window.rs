@@ -1799,6 +1799,9 @@ impl Window {
         {
             self.todos.draw_tip(grid, area, hover, measure, &theme);
         }
+        if !floats && question::asked(replica).is_none() {
+            self.draw_held_tab(look, replica, grid);
+        }
         if !floats
             && self.menu.is_none()
             && !self.palette.is_open()
@@ -2775,6 +2778,13 @@ impl Window {
         {
             return self.key_command(replica, cellix_input::Command::CommandPalette);
         }
+        match input {
+            Input::Mouse { kind, x, y, .. } if self.drag_held(replica, *kind, *x, *y) => {
+                return Some(Vec::new());
+            }
+            Input::Key { key: Key::Esc, .. } if self.let_go_of_tab() => return Some(Vec::new()),
+            _ => {}
+        }
         let area = self.layout().side;
         if self.side.has(side::Panel::Comments)
             && !self.side.dragging
@@ -2862,6 +2872,7 @@ impl Window {
                             self.side.remember(&replica.shell.programs);
                             self.side.active = Some(id);
                             self.side.focused = true;
+                            self.side.held = Some((id, crate::tab_drag::Held::new(at)));
                             Some(Vec::new())
                         }
                         _ if over_body => {
@@ -3661,7 +3672,8 @@ impl Window {
     }
 
     fn cancel_file_drag(&mut self) {
-        if self.file_drag.take().is_some_and(|drag| drag.moved) {
+        let tab = self.let_go_of_tab();
+        if self.file_drag.take().is_some_and(|drag| drag.moved) || tab {
             self.said = Some("The window changed size: drag it again".into());
         }
     }

@@ -2,6 +2,7 @@
 use super::*;
 use cellix_components::groups::{self, Group, GroupTab};
 use cellix_components::look::Look;
+use cellix_components::tab_drag;
 use serde::{Deserialize, Serialize};
 
 pub(crate) use cellix_components::splits::{
@@ -557,65 +558,23 @@ impl App {
         if groups.is_empty() {
             groups.push((0, self.dock_area()?));
         }
-        let (g, r) = groups.into_iter().find(|(_, r)| r.contains(x, y))?;
         if self.docked() || self.view.in_pane {
             return None;
         }
-        let other = g != self.dock.splits.group(&key(self.dock.sessions.get(i)?));
-        if y > r.y && self.dock.splits.cuts.len() < 3 {
-            if y >= r.bottom() - r.h / 4 {
-                return Some(Landing::Group(g, Some(false)));
-            }
-            if x >= r.right() - r.w / 4 {
-                return Some(Landing::Group(g, Some(true)));
-            }
-        }
-        other.then_some(Landing::Group(g, None))
+        let own = (self.dock.splits).group(&key(self.dock.sessions.get(i)?));
+        let cuts = self.dock.splits.cuts.len();
+        let (g, side) = tab_drag::landing(&groups, (x, y), own, cuts)?;
+        Some(Landing::Group(g, side))
     }
     pub(super) fn draw_group_drop(&self, grid: &mut Grid, g: usize, side: Option<bool>) {
-        if let Some(mut r) = self
-            .group_rects()
-            .into_iter()
-            .find(|(i, _)| *i == g)
-            .map(|(_, r)| r)
-            .or_else(|| self.dock_area())
-        {
-            match side {
-                Some(true) => {
-                    r.x += r.w / 2;
-                    r.w /= 2
-                }
-                Some(false) => {
-                    r.y += r.h / 2;
-                    r.h /= 2
-                }
-                _ => {}
-            }
-            if self.view.measure.in_cells() {
-                grid.set_style(r, |style| Style {
-                    bg: self.view.theme.selection,
-                    ..style
-                });
-            }
-            grid.wash(
-                Bounds::cells(r.x as f32, r.y as f32, r.w as f32, r.h as f32),
-                28,
-                (self.view.theme.accent, DROP_WASH),
-                Some(self.view.theme.accent),
-            );
-            let label = drop_label(side);
-            let width = self.view.measure.width(label, Font::default());
-            let x = r.x as f32 + ((r.w as f32 - width) / 2.).max(0.);
-            let cell = r.x + r.w.saturating_sub(label.len() as u16) / 2;
-            grid.label_at(
-                x,
-                cell,
-                r.y + r.h / 2,
-                label,
-                self.view.theme.text,
-                r.right(),
-                100,
-            );
+        let groups = self.group_rects().into_iter();
+        let at = groups.filter(|(i, _)| *i == g).map(|(_, r)| r).next();
+        if let Some(r) = at.or_else(|| self.dock_area()) {
+            let look = Look {
+                theme: &self.view.theme,
+                measure: &*self.view.measure,
+            };
+            tab_drag::draw_landing(grid, look, r, side);
         }
     }
 }

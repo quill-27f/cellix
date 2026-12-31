@@ -2385,3 +2385,78 @@ fn a_state_window_manages_its_layouts_and_an_older_one_gets_none() {
     let text = older.grid.text();
     assert!(text.contains("Update the server to save layouts"), "{text}");
 }
+
+/// A program's tab dragged to the foot of the pane opens a split there, back on the other
+/// group's strip joins it, and Esc or a release where it was leaves everything as it stood.
+#[test]
+fn a_state_window_drags_a_programs_tab_into_a_split_and_back() {
+    let (_dir, mut core) = two_files();
+    for name in ["Upper", "Lower"] {
+        core.app_mut()
+            .start_stand_in(name, &format!("echo {name} ready; cat"));
+    }
+    let mut client = StateClient::attach(&mut core, (150, 40));
+    settle(&mut core, &mut [&mut client]);
+    let mouse = |client: &mut StateClient, kind, (x, y): (u16, u16)| {
+        client.input(Input::Mouse {
+            kind,
+            x: f32::from(x) + 0.5,
+            y: f32::from(y) + 0.5,
+            steps: 1,
+            mods: Default::default(),
+        });
+    };
+    let tab = |client: &StateClient, name: &str| {
+        let programs = &client.state.replica.shell.programs;
+        let id = programs.iter().find(|p| p.label == name).unwrap().id;
+        let hit = cellix_components::state::window::Hit::Program(id);
+        (0..40u16)
+            .flat_map(|y| (0..150u16).map(move |x| (x, y)))
+            .find(|(x, y)| client.state.window.hit(*x, *y) == Some(hit))
+            .unwrap_or_else(|| panic!("no tab {name}: {}", client.grid.text()))
+    };
+    let both = |client: &StateClient| {
+        let text = client.grid.text();
+        text.contains("Upper ready") && text.contains("Lower ready")
+    };
+
+    // Let go of with Esc: nothing moves, and the release after it does nothing.
+    let from = tab(&client, "Lower");
+    let foot = (125, 37);
+    mouse(&mut client, MouseKind::Left, from);
+    mouse(&mut client, MouseKind::Drag, foot);
+    settle(&mut core, &mut [&mut client]);
+    assert!(
+        client.grid.text().contains("Split Down"),
+        "{}",
+        client.grid.text()
+    );
+    client.key(Key::Esc, false);
+    mouse(&mut client, MouseKind::Up, foot);
+    settle(&mut core, &mut [&mut client]);
+    assert!(!client.grid.text().contains("Split Down"));
+    assert!(!both(&client), "{}", client.grid.text());
+
+    // Dropped at the foot it has the lower half.
+    mouse(&mut client, MouseKind::Left, from);
+    mouse(&mut client, MouseKind::Drag, foot);
+    mouse(&mut client, MouseKind::Up, foot);
+    settle_until(&mut core, &mut [&mut client], |c| both(c[0]));
+    let (upper, lower) = (tab(&client, "Upper"), tab(&client, "Lower"));
+    assert!(lower.1 > upper.1 + 10, "{}", client.grid.text());
+
+    // On the other's strip it joins it, and its own group closes.
+    mouse(&mut client, MouseKind::Left, lower);
+    mouse(&mut client, MouseKind::Drag, (upper.0 + 1, upper.1));
+    settle(&mut core, &mut [&mut client]);
+    assert!(
+        client.grid.text().contains("Move to Split"),
+        "{}",
+        client.grid.text()
+    );
+    mouse(&mut client, MouseKind::Up, (upper.0 + 1, upper.1));
+    settle(&mut core, &mut [&mut client]);
+    assert_eq!(tab(&client, "Lower").1, tab(&client, "Upper").1);
+    assert!(!both(&client), "{}", client.grid.text());
+    assert_eq!(core.app().state_shell().programs.len(), 2);
+}

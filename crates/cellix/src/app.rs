@@ -3,6 +3,7 @@ pub(crate) mod tasks;
 mod workflow;
 
 use cellix_components::support::{Client as UiClient, Feature, Support};
+use cellix_components::tab_drag::{self, DROP_WASH};
 use cellix_components::{dialog, layout_form, tabs};
 use cellix_wire::files::Open;
 use std::cell::RefCell;
@@ -869,18 +870,11 @@ enum Landing {
 #[derive(Clone, Copy, Debug)]
 struct TabDrag {
     what: Dragged,
-    from: (u16, u16),
-    at: (u16, u16),
-    fine_x: f32,
-    moving: bool,
+    held: tab_drag::Held,
 }
 
-/// Columns a press on a tab moves before it's a drag.
-const DRAG_START: u16 = 2;
 /// The narrowest a pane may be split to.
 const LEAST_PANE: u16 = 20;
-/// The wash where something would land: the accent at about 14%.
-const DROP_WASH: u8 = 36;
 
 /// What the tooltip on the pane's maximize button says.
 const MAXIMIZE_TIP: &str = "Maximize or double-click the tab";
@@ -20671,7 +20665,11 @@ impl App {
     /// let go of here, and said; an edge stays where it was brought. A selection stands as it
     /// is, without scrolling on, and its release ends it.
     pub(crate) fn let_go_of_drags(&mut self) {
-        let tab = self.view.tab_drag.take().is_some_and(|drag| drag.moving);
+        let tab = self
+            .view
+            .tab_drag
+            .take()
+            .is_some_and(|drag| drag.held.moving);
         let file = self.view.file_drag.take().is_some_and(|drag| drag.moved);
         let pages = self.cancel_drag();
         self.view.autoscroll = None;
@@ -20699,7 +20697,12 @@ impl App {
     /// Lets go of a press in the Preview, putting the pages back where they were. Returns
     /// whether there was one.
     fn cancel_drag(&mut self) -> bool {
-        if self.view.tab_drag.take().is_some_and(|drag| drag.moving) {
+        if self
+            .view
+            .tab_drag
+            .take()
+            .is_some_and(|drag| drag.held.moving)
+        {
             return true;
         }
         let bar = matches!(self.view.drag, Drag::PreviewBar(_));
@@ -33288,13 +33291,8 @@ impl App {
     }
 
     fn press_tab(&mut self, what: Dragged, x: u16, y: u16) {
-        self.view.tab_drag = Some(TabDrag {
-            what,
-            from: (x, y),
-            at: (x, y),
-            fine_x: f32::from(x),
-            moving: false,
-        });
+        let held = tab_drag::Held::new((x, y));
+        self.view.tab_drag = Some(TabDrag { what, held });
     }
 
     /// Follows a tab being dragged, and lands it when it's let go.
@@ -33302,12 +33300,10 @@ impl App {
         let Some(mut drag) = self.view.tab_drag.take() else {
             return;
         };
-        drag.at = (mouse.x, mouse.y);
-        drag.fine_x = mouse.fine_x;
-        drag.moving |= mouse.x.abs_diff(drag.from.0) >= DRAG_START || mouse.y != drag.from.1;
+        drag.held.follow((mouse.x, mouse.y), mouse.fine_x);
         if mouse.kind == MouseKind::Drag {
             self.view.tab_drag = Some(drag);
-        } else if drag.moving {
+        } else if drag.held.moving {
             let landing = self.landing(&drag);
             self.land(drag.what, landing);
         }
@@ -33328,7 +33324,7 @@ impl App {
 
     /// Where a dragged tab would land if it were let go now.
     fn landing(&self, drag: &TabDrag) -> Landing {
-        let (x, y) = drag.at;
+        let (x, y) = drag.held.at;
         let main = self.main_area();
         match drag.what {
             Dragged::Editor(editor) => {
@@ -33470,7 +33466,7 @@ impl App {
 
     /// Where a dragged tab would land, and the tab under the pointer.
     fn draw_tab_drag(&self, grid: &mut Grid) {
-        let Some(drag) = self.view.tab_drag.filter(|d| d.moving) else {
+        let Some(drag) = self.view.tab_drag.filter(|d| d.held.moving) else {
             return;
         };
         let theme = &self.view.theme;
@@ -33530,7 +33526,7 @@ impl App {
             Landing::PaneTabs(_) => {
                 if let Some(area) = self.dock_area() {
                     let views = matches!(drag.what, Dragged::View(_));
-                    let (_, x) = self.dock.slot(self.title_of(area), drag.at.0, views);
+                    let (_, x) = self.dock.slot(self.title_of(area), drag.held.at.0, views);
                     self.insertion_bar(grid, f32::from(x), area.y);
                 }
             }
@@ -33583,34 +33579,11 @@ impl App {
                 (icon, session.map(Session::label).unwrap_or_default())
             }
         };
-        let font = Font::default();
-        let wide = self.view.measure.width(&name, font) + 4.5;
-        // Below and right of the pointer, so what it's aiming at stays in sight.
-        let left = (drag.fine_x + 0.7).min(f32::from(self.view.size.0) - wide - 0.5);
-        let top = f32::from(drag.at.1) + 1.0;
-        let top = top.min(f32::from(self.view.size.1) - 2.4);
-        if self.view.measure.in_cells() {
-            let style = theme.tab_active;
-            let label = format!(" {name} ");
-            grid.put_str(
-                left as u16,
-                top.round() as u16,
-                &label,
-                style,
-                self.view.size.0,
-            );
-            return;
-        }
-        let bounds = Bounds::cells(left, top, wide, 1.0);
-        grid.popup(bounds, 26, theme.tint, theme.popup_border);
-        let icon_bounds = Bounds::cells(left + 0.8, top + 0.13, 2.0, 0.74);
-        grid.paint.push(cellix_render::Paint::Icon {
-            bounds: icon_bounds,
-            icon,
-            color: theme.text.fg,
-        });
-        let colour = (theme.text.fg, false);
-        grid.text_run((left + 3.0, top), left + wide, &name, colour, font);
+        let look = cellix_components::look::Look {
+            theme,
+            measure: &*self.view.measure,
+        };
+        tab_drag::draw_held(grid, look, &drag.held, (icon, &name), self.view.size);
     }
 
     /// The thin accent bar between tabs where a dragged one would go.
@@ -36422,7 +36395,7 @@ impl App {
         let landing = self
             .view
             .tab_drag
-            .filter(|d| d.moving)
+            .filter(|d| d.held.moving)
             .map(|d| self.landing_said(&d));
         self.view.status_browser.set(None);
         // Why an answer was refused comes before what the browser says.

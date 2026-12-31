@@ -11995,3 +11995,14 @@ Nine scenes per tier and route were reviewed, including a press that must show t
 ## 2026-12-31 · A stale Add Comment on a page (#486)
 
 After the target changed, the page menu refused Add Comment but said the page had changed. It now gives the file menu’s exact words about the selection. Other page actions keep their message. The unchanged the_state_file_menu_keeps_a_selection_and_rejects_a_changed_target and both focused page menu checks passed.
+
+## 2026-12-31 · A program's tab is dragged into a split in a window drawn from data (#134)
+
+- Its tab at the foot or the right of a group cuts a new one there, and on another group joins it. Esc, a
+  release where it was, or a window that changes size leaves everything as it stood.
+- When a press is a drag, where it lands and how both are drawn is one piece of code for both routes
+  (`tab_drag`). Pictures of the two match in pixels, and in cells.
+- Left: frames also name the landing at the foot of the window; moving a tab along one strip, and the files'
+  tabs, aren't dragged in a state window yet.
+- Cell scenes of a remote review's and a small card's menu pressed "…" or a set distance from a word. On cells
+  the button is "⋯", and they press that.
