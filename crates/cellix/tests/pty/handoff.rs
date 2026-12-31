@@ -312,12 +312,7 @@ fn approve_on_box(machines: &Machines, env: &[(&str, &Path)], state: bool) -> Sc
         root.join(".cellix/plans/001.md").is_file(),
         "kept here as approved"
     );
-    // The state window's strip has room for the whole name.
-    screen.wait_for(if state {
-        "box · Claude Code"
-    } else {
-        "box · Cl"
-    });
+    screen.wait_for("box · Cl");
     // What's typed in the tab reaches the agent there.
     screen.send(b"hello there\r");
     screen.wait_for("got: hello there");

@@ -113,7 +113,7 @@ impl Window {
     }
 
     fn plan_ready(&self, replica: &Replica) -> bool {
-        let Some(plan) = &replica.shell.plan else {
+        let Some(plan) = replica.shell.plan.as_deref() else {
             return false;
         };
         self.file() == Some(plan.document)
@@ -146,7 +146,7 @@ impl Window {
             self.plan.drawn = self.plan_ready(replica) && self.plan.draft_for == self.plan.pending;
             return;
         }
-        let Some(plan) = replica.shell.plan.as_ref().filter(|_| area.h > 0) else {
+        let Some(plan) = replica.shell.plan.as_deref().filter(|_| area.h > 0) else {
             return;
         };
         let theme = &self.theme;
@@ -326,7 +326,7 @@ impl Window {
             .map(|(_, button)| *button);
         match button {
             Some(Button::Open) => {
-                if let Some(p) = &replica.shell.plan {
+                if let Some(p) = replica.shell.plan.as_deref() {
                     self.pick(Some(p.document));
                     self.side.focused = false;
                     return Some(self.watch(replica));
@@ -366,7 +366,7 @@ impl Window {
     }
 
     fn answer_plan(&mut self, replica: &Replica, decision: PlanDecision) -> Vec<Out> {
-        let Some(plan) = &replica.shell.plan else {
+        let Some(plan) = replica.shell.plan.as_deref() else {
             return Vec::new();
         };
         let ms = self.plan.since.map_or(0, |t| t.elapsed().as_millis());
@@ -394,7 +394,7 @@ impl Window {
         let Some(serial) = self.plan.choosing else {
             return;
         };
-        if applied.snapshot || self.plan.pending != replica.shell.plan {
+        if applied.snapshot || self.plan.pending.as_ref() != replica.shell.plan.as_deref() {
             self.close_machines();
         } else if let Some(reply) = &applied.plan_machines
             && reply.serial == serial

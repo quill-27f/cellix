@@ -129,6 +129,7 @@ mod state;
 mod state_ask;
 pub(crate) use state::{Behalf, Over};
 pub(crate) use state_ask::StateAsk;
+pub(crate) mod state_agents;
 pub(crate) mod state_surfaces;
 mod status_end;
 mod stopping;
@@ -6326,7 +6327,12 @@ impl App {
     }
 
     /// Shows `review`, over a change that waits if one is in view.
+    /// A state window's goes in that window alone.
     fn show_review(&mut self, review: Review) {
+        if self.view.behalf.is_some() {
+            self.view.state_review = Some(review);
+            return;
+        }
         self.leave_review(Until::Page);
         self.review.show(review);
     }
@@ -24744,6 +24750,7 @@ impl App {
                     name,
                     urgency,
                     since: self.agents.since.get(&event.session).copied(),
+                    ago: None,
                     detail,
 
                     session: event.session.clone(),
@@ -24781,7 +24788,7 @@ impl App {
                 leads: (look(index).filter(|_| helped && over.is_none())).and_then(|l| l.colour),
                 folded: (look(index).filter(|_| helped && over.is_none())).map(|l| l.folded),
                 heading: false,
-                asks: None,
+                question: None,
             };
             if row.parent.is_none()
                 && let Some(gone) = ended_lead(sessions, index)
@@ -24796,6 +24803,7 @@ impl App {
                         name: format!("Started by {gone}, not here now"),
                         urgency: Urgency::Idle,
                         since: None,
+                        ago: None,
                         detail: String::new(),
                         session: id.clone(),
                         parent: None,

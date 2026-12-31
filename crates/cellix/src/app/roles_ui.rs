@@ -211,6 +211,11 @@ impl App {
     pub(super) fn edit_role(&mut self, path: &Path) {
         if let Err(e) = self.open(path) {
             self.say(format!("Could not open the role: {e}"));
+            return;
+        }
+        let opened = self.state_id_of(path);
+        if let Some(window) = &mut self.view.behalf {
+            window.program = opened;
         }
     }
 

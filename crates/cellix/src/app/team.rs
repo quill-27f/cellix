@@ -395,6 +395,7 @@ impl App {
                     name,
                     urgency,
                     since: None,
+                    ago: None,
                     detail: (session.unreached_line())
                         .unwrap_or_else(|| doing.detail().to_string()),
                     session: Self::row_key(session)?,

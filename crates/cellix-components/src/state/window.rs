@@ -7,6 +7,7 @@
 //! A surface of its own (a tree, a dialog, the palette) is another part beside these: it
 //! takes an area from `layout`, draws there, adds its hits, and says what it watches.
 
+mod agents;
 mod ask;
 mod carets;
 mod chrome;
@@ -171,6 +172,8 @@ pub enum Hit {
     PickTab,
     /// One of the icons at the top right, by its place there.
     Corner(usize),
+    Agents,
+    AgentsClose,
     Ports,
     PortsClose,
     Comments,
@@ -326,6 +329,7 @@ pub struct Window {
     worktree: Option<Box<worktree::Draft>>,
     plan: plan::Bar,
     starters: start::Pending,
+    agents: agents::Part,
     asking_reviewers: Option<u64>,
     setting_up_reviewers: Option<u64>,
     reviewers: Option<cellix_wire::state::Reviewers>,
@@ -484,6 +488,7 @@ impl Window {
             worktree: None,
             plan: Default::default(),
             starters: Default::default(),
+            agents: Default::default(),
             asking_reviewers: None,
             setting_up_reviewers: None,
             reviewers: None,
@@ -857,7 +862,7 @@ impl Window {
         self.take_machines(replica, applied);
         if applied.shell {
             self.vim_setting(replica);
-            self.plan.take(replica.shell.plan.as_ref(), replica.minor);
+            self.plan.take(replica.shell.plan.as_deref(), replica.minor);
             let open: Vec<ObjectId> = replica.shell.tabs.iter().map(|t| t.id).collect();
             self.close_panes(&open);
             for (i, pane) in self.panes.iter_mut().enumerate() {
@@ -973,6 +978,7 @@ impl Window {
             }
         }
         self.take_starters(replica, applied);
+        self.take_offer(replica, applied);
         self.outline.take(applied);
         self.take_source(replica, applied);
         self.todos.take(applied);
@@ -1614,7 +1620,15 @@ impl Window {
                     &mut self.hits,
                 );
             }
-            if self.side.shows_ports() {
+            if self.side.shows(side::Panel::Agents) {
+                self.draw_agents(
+                    replica,
+                    area,
+                    grid,
+                    measure,
+                    !floats && self.plan.feedback.is_none(),
+                );
+            } else if self.side.shows_ports() {
                 self.draw_ports(
                     replica,
                     area,
@@ -1908,6 +1922,7 @@ impl Window {
         self.machine_menu(measure, !floats);
         self.reviewer_menu(measure, !floats);
         self.starter_menu(measure, !floats);
+        self.offered_menu(measure, !floats);
         self.layout_menu(replica, measure, !floats);
         self.comment_agent_menu(measure);
         self.remote_menu(measure);
@@ -2082,6 +2097,15 @@ impl Window {
             }
             // The arrow over a scrollbar, as over the frame route's.
             None if self.scrollbar_at(x, y).is_some() => Pointer::Default,
+            None if self.side.shows(side::Panel::Agents)
+                && layout.side.is_some_and(|s| over(s.body)) =>
+            {
+                if self.agents.points(x, y) {
+                    Pointer::Pointer
+                } else {
+                    Pointer::Default
+                }
+            }
             None if self.side.shows_ports() && layout.side.is_some_and(|s| over(s.body)) => {
                 if self.ports.points(x, y) {
                     Pointer::Pointer
@@ -2360,6 +2384,7 @@ impl Window {
         if !passive {
             self.file_drop = None;
             self.starters = Default::default();
+            self.agents.forget();
             self.palette.loading = None;
             self.said = None;
         }
@@ -2884,6 +2909,7 @@ impl Window {
             if self.side.active.is_none()
                 && self.side.focused
                 && (self.side.shows_ports()
+                    || self.side.shows(side::Panel::Agents)
                     || self.side.shows(side::Panel::Comments)
                     || self.visible_image().is_some())
             {
@@ -2936,6 +2962,13 @@ impl Window {
             && !self.side.dragging
             && let Some(area) = area
             && let Some(out) = self.comments_input(replica, input, area, measure)
+        {
+            return Some(out);
+        }
+        if self.side.has(side::Panel::Agents)
+            && !self.side.dragging
+            && let Some(area) = area
+            && let Some(out) = self.agents_input(replica, input, area)
         {
             return Some(out);
         }
@@ -3662,6 +3695,8 @@ impl Window {
                     | Hit::ZoomSplit
                     | Hit::AgentsHeader(_)
                     | Hit::MoreTabs(_)
+                    | Hit::Agents
+                    | Hit::AgentsClose
                     | Hit::Ports
                     | Hit::PortsClose
                     | Hit::Comments

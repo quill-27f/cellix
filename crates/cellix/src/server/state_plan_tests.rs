@@ -68,7 +68,7 @@ fn a_plan_decision_waits_for_the_right_tab_and_the_current_text() {
     settle(&mut core, &mut [&mut a, &mut legacy]);
     assert!(legacy.state.replica.shell.plan.is_none());
     assert!(a.grid.text().contains("private"));
-    let seen = a.state.replica.shell.plan.clone().unwrap();
+    let seen = *a.state.replica.shell.plan.clone().unwrap();
     let answer = |c: &mut StateClient, ms| {
         let out = c.state.window.act_on(
             &c.state.replica,
@@ -211,7 +211,7 @@ fn reconnecting_or_replacing_a_plan_invalidates_the_machine_list() {
     assert!(a.grid.text().contains("build-box"), "{}", a.grid.text());
     let serial = a.state.replica.through;
     let choose = |window: &mut StateClient| {
-        let plan = window.state.replica.shell.plan.clone().unwrap();
+        let plan = *window.state.replica.shell.plan.clone().unwrap();
         let out = window.state.window.act_on(
             &window.state.replica,
             plan.document,

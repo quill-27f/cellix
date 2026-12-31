@@ -227,6 +227,9 @@ pub(super) struct Link {
     plans: bool,
     remote_plan: Option<RemotePlan>,
     ports: bool,
+    /// It shows the Agents tab (1.107), and the menu it was last sent for it.
+    agents: bool,
+    offered: Option<(u64, Vec<crate::menu::Item>)>,
     /// Its client sends, with a Settings press on a row named by place, the revision of the
     /// list it painted (1.43): one from before can't, and its such presses are refused.
     pub rows_checked: bool,
@@ -754,6 +757,7 @@ impl Link {
             new.remote_plan = Some(RemotePlan::default());
         }
         new.ports = minor >= cellix_wire::state::PORTS_SINCE;
+        new.agents = minor >= cellix_wire::agents_list::SINCE;
         new.compass_opens = minor >= COMPASS_OPEN_MINOR;
         new.replaces = minor >= REPLACE_MINOR;
         new.programs = ProgramLink::new(minor >= PROGRAM_MINOR, minor, display);
@@ -847,6 +851,8 @@ impl Link {
             plans: false,
             remote_plan: None,
             ports: false,
+            agents: false,
+            offered: None,
             rows_checked: false,
             refusals_named: false,
             colours: false,
@@ -980,6 +986,9 @@ impl Link {
         }
         if !self.ports {
             shell.ports = None;
+        }
+        if !self.agents {
+            shell.agents = None;
         }
         if !self.plans {
             shell.plan = None;
@@ -1286,6 +1295,7 @@ impl Link {
         }
         self.reviewers = None;
         self.starters = None;
+        self.offered = None;
         if let Some(tasks) = &mut self.tasks {
             **tasks = Default::default();
         }
@@ -1960,6 +1970,42 @@ impl Link {
                 app.watch_state_ports(open);
                 Ok(())
             }
+            Action::WatchAgents(open) if self.agents && id == SHELL => {
+                self.offered = None;
+                app.watch_state_agents(open);
+                Ok(())
+            }
+            Action::Agents { press, menu }
+                if self.agents && id == SHELL && app.state_question().is_none() =>
+            {
+                self.offered = None;
+                let sent = self
+                    .shell
+                    .as_ref()
+                    .and_then(|shell| shell.agents.as_deref());
+                match sent.filter(|_| app.view.state_agents) {
+                    None => Err((Outcome::Conflict, "Open the list of agents again".into())),
+                    Some(sent) => (app.state_agents_press(sent, press, menu))
+                        .map(|items| {
+                            if let Some(items) = items {
+                                let rows = crate::app::state_agents::said(&items);
+                                let serial = act.serial;
+                                let menu = cellix_wire::agents_list::Menu { serial, rows };
+                                self.programs.pending.push(Change::Menu(menu));
+                                self.offered = Some((serial, items));
+                            }
+                        })
+                        .map_err(|why| (Outcome::Conflict, why)),
+                }
+            }
+            Action::PickMenu { serial, path }
+                if self.agents && id == SHELL && app.state_question().is_none() =>
+            {
+                (self.offered.take_if(|(of, _)| *of == serial))
+                    .ok_or_else(|| "Open the menu again".to_string())
+                    .and_then(|(_, items)| app.pick_state_menu(&items, &path))
+                    .map_err(|why| (Outcome::Rejected, why))
+            }
             Action::Port { row, action } if self.ports && id == cellix_wire::state::SHELL => {
                 let sent = self.shell.as_ref().and_then(|shell| shell.ports.as_ref());
                 if !app.view.state_ports
@@ -1978,7 +2024,7 @@ impl Link {
                 }
             }
             Action::Plan { seen, decision, ms } if self.plans => {
-                let sent = self.shell.as_ref().and_then(|shell| shell.plan.as_ref());
+                let sent = self.shell.as_ref().and_then(|shell| shell.plan.as_deref());
                 if self.shows.over().is_some()
                     || u128::from(ms) < cellix_components::state::window::QUESTION_WAIT.as_millis()
                     || seen.document != id
@@ -2845,6 +2891,9 @@ impl Link {
             | Action::ReviewFile { .. }
             | Action::Comment { .. }
             | Action::WatchPorts(_)
+            | Action::WatchAgents(_)
+            | Action::Agents { .. }
+            | Action::PickMenu { .. }
             | Action::Port { .. }
             | Action::Plan { .. }
             | Action::Setup(_)

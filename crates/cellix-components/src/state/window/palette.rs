@@ -1147,6 +1147,9 @@ impl Window {
             });
             return Some(out);
         }
+        if command == Command::ListAgents && replica.minor >= cellix_wire::agents_list::SINCE {
+            return Some(self.toggle_agents(replica));
+        }
         if command == Command::ListAgents {
             let agents: Vec<_> = replica
                 .shell

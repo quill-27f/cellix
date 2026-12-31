@@ -2810,6 +2810,8 @@ fn state_quick_open_can_focus_an_existing_agent_without_starting_another() {
     let id = core.app().state_shell().programs[0].id;
     let mut a = StateClient::attach(&mut core, (140, 30));
     settle(&mut core, &mut [&mut a]);
+    // From a server with the Agents tab, the command opens that.
+    a.state.replica.minor = cellix_wire::agents_list::SINCE - 1;
     a.state.window.side.put_away();
     a.key(Key::Char('p'), true);
     a.typed(">list agents");

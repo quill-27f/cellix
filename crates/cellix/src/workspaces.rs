@@ -2849,7 +2849,7 @@ pub(crate) fn paint_rail_agent(
     // the pill, and the name a column before the time.
     let want = crate::agents::want_of(a);
     let pill = (a.urgency == Urgency::NeedsYou && right >= 28).then(|| {
-        let wide = crate::agents::said_width(want, measure);
+        let wide = crate::agents::said_width(want, measure, crate::app::row_allows());
         f32::from(right) - wide - if cells { 1.0 } else { 0.8 }
     });
     let end = match pill {
@@ -2908,7 +2908,13 @@ pub(crate) fn paint_rail_agent(
     if let Some(at) = pill {
         grid.label_right_at(at, end, y, &time, dim, 87);
         let from = grid.paint.len();
-        crate::agents::draw_needs_you(grid, (f32::from(right), y), want, look, base.bg);
+        crate::agents::draw_needs_you(
+            grid,
+            (f32::from(right), y),
+            (want, crate::app::row_allows()),
+            look,
+            base.bg,
+        );
         // It stands on the row's own fill here: as tall as a pill with the row to itself, it
         // all but filled that, two outlines a pixel or two apart.
         for paint in &mut grid.paint[from..] {
@@ -5174,6 +5180,7 @@ mod tests {
         let measure = FontMeasure::new(19, 56).with_type_row(40);
         let theme = Theme::default();
         let agent = crate::agents::Row {
+            ago: None,
             icon: Icon::AgentClaude,
             name: "claude-1".into(),
             urgency: crate::agents::Urgency::NeedsYou,

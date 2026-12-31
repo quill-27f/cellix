@@ -12,7 +12,7 @@ use cellix_wire::state::{Facts, Mark, ObjectId, ProgramTab, Shell, Tab};
 /// refuses for it reads it, never what another window, or the workspace itself, shows.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Behalf {
-    /// A program to bring forward in this window alone when the command finishes.
+    /// A program or document to bring forward in this window alone when the command finishes.
     pub program: Option<ObjectId>,
     /// The page of its own that stood over its files.
     pub over: Option<Over>,
@@ -340,11 +340,12 @@ impl App {
                 .map(|(name, keys)| (name.clone(), keys.clone()))
                 .collect(),
             problems: Self::problem_counts(problems),
-            plan: self.state_plan(),
+            plan: self.state_plan().map(Box::new),
             ports: self
                 .view
                 .state_ports
                 .then(|| self.port_rows().into_boxed_slice()),
+            agents: self.state_agents(),
             remote: None,
             disabled_starters: Default::default(),
             tracked: self

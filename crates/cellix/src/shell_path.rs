@@ -33,9 +33,7 @@ pub const WAIT: Duration = Duration::from_secs(5);
 pub const READ: &str = "read";
 /// What `VAR` starts with when it wasn't.
 pub const FAILED: &str = "failed: ";
-/// What a list of agents says where the shell's PATH couldn't be read.
-pub const NOTE: &str =
-    "Couldn't read your shell's PATH: agents installed by nvm or similar may be missing";
+pub use cellix_components::agents_list::SHELL_NOTE as NOTE;
 
 /// Folders agents are often installed in, looked in after the shell's PATH, or alone where it
 /// couldn't be read. A home folder with a `:` in its name would split, so it's left out.

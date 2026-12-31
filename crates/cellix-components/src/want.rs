@@ -2,7 +2,7 @@
 //! options, C): approval to give, a question to answer, something that failed, something
 //! done, something to know. Each has one colour, one verb in a pill, and a shape of its own, so
 //! they differ without colour too; the same in Desktop, a pixel terminal and the cell tier.
-use cellix_render::{Icon, Rgb};
+use cellix_render::{Bounds, Font, Grid, Icon, Measure, Rgb, Style};
 
 use crate::theme::Theme;
 
@@ -279,6 +279,182 @@ fn ago_short(seconds: u64) -> String {
         60..3600 => format!("{}m", seconds / 60),
         3600..86400 => format!("{}h", seconds / 3600),
         _ => format!("{}d", seconds / 86400),
+    }
+}
+
+/// The size of a pill's verb, of the words'.
+const PILL_WORDS: u8 = 72;
+
+/// What a notification wants of the person as a pill of its colour, its shape and its verb in
+/// it (#127). Every pill is as wide as the widest verb's, so the titles after them line up,
+/// and keeps more than 8 px of air before its shape and after its verb.
+pub struct WantPill {
+    want: Want,
+    x: u16,
+    left: f32,
+    /// Columns it takes, the title starting a column after.
+    pub cells: u16,
+    wide: f32,
+    /// What it says, its want's verb unless `saying` gave it another.
+    verb: &'static str,
+    /// How wide that verb is, where the pill is painted.
+    verb_width: f32,
+    in_cells: bool,
+}
+
+/// The pill of `want` from `left`, which may fall between columns, as the Agents list stands
+/// it at its row's end, saying its want's verb.
+pub fn want_pill_at(measure: &dyn Measure, left: f32, want: Want) -> WantPill {
+    let x = left.floor() as u16;
+    if measure.in_cells() {
+        let most = Want::ALL.iter().map(|w| w.verb().len()).max().unwrap_or(0) as u16;
+        return WantPill {
+            want,
+            x,
+            left,
+            cells: most + 2,
+            wide: f32::from(most + 2),
+            verb: want.verb(),
+            verb_width: 0.0,
+            in_cells: true,
+        };
+    }
+    let verbs = (Want::ALL.iter())
+        .map(|w| measure.width(w.verb(), font(PILL_WORDS, false)))
+        .fold(0.0, f32::max);
+    // Air, the shape, a gap, the verb, air.
+    let wide = PILL_AIR + PILL_SHAPE + PILL_GAP + verbs + PILL_AIR;
+    WantPill {
+        want,
+        x,
+        left,
+        // Up to the column its end falls in, from the one its start does.
+        cells: (left + wide).ceil() as u16 - x,
+        wide,
+        verb: want.verb(),
+        verb_width: measure.width(want.verb(), font(PILL_WORDS, false)),
+        in_cells: false,
+    }
+}
+
+/// What a Notifications row that would say APPROVE says while no row may Allow: nothing on
+/// the list approves (claude-1 on ui-expert's review of #172's scenes, for 0.40).
+const ASKS: &str = "ASKS";
+
+/// Columns of air either end of a pill, the shape's and the gap after it.
+const PILL_AIR: f32 = 0.7;
+const PILL_SHAPE: f32 = 1.0;
+const PILL_GAP: f32 = 0.35;
+
+/// The word a request's pill says: APPROVE where a row may Allow, else ASKS, as nothing in
+/// the list approves (#154: the Agents list says what Notifications says).
+pub fn approval_word(allows: bool) -> &'static str {
+    if allows { Want::Approval.verb() } else { ASKS }
+}
+
+/// The pill a notification wanting `want` wears, from `left`, in the word `approval_word`
+/// gives a request: Notifications' rows and the Agents list's both wear it (#154).
+pub fn said_pill(measure: &dyn Measure, left: f32, want: Want, allows: bool) -> WantPill {
+    let pill = want_pill_at(measure, left, want);
+    if want == Want::Approval {
+        pill.saying(approval_word(allows), measure)
+    } else {
+        pill
+    }
+}
+
+impl WantPill {
+    /// The cells its shape, a space and its verb take on the cell tier.
+    pub fn said_cells(&self) -> f32 {
+        self.verb.chars().count() as f32 + 2.0
+    }
+
+    /// The pill saying `verb` in its want's place, no wider: the pill keeps the width the
+    /// longest verb needs, so titles stay in line.
+    fn saying(self, verb: &'static str, measure: &dyn Measure) -> Self {
+        let verb_width = if self.in_cells {
+            0.0
+        } else {
+            measure.width(verb, font(PILL_WORDS, false))
+        };
+        Self {
+            verb,
+            verb_width,
+            ..self
+        }
+    }
+
+    /// How wide it is, in columns.
+    pub fn width(&self) -> f32 {
+        self.wide
+    }
+
+    pub fn draw(&self, grid: &mut Grid, y: u16, theme: &Theme, ground: Rgb) {
+        let colour = self.want.colour(theme);
+        let left = self.left;
+        if self.in_cells {
+            // A console's font: the shape's character and the verb, in its colour.
+            let style = Style {
+                fg: colour,
+                bg: ground,
+                bold: true,
+                ..theme.text
+            };
+            let said = format!("{} {}", self.want.mark(), self.verb);
+            grid.put_str(self.x, y, &said, style, self.x + self.cells);
+            return;
+        }
+        // Tall enough that its words keep 8 px over and under them on the terminal's line.
+        let bounds = Bounds::cells(left, f32::from(y) + 0.1, self.wide, 0.8);
+        grid.panel(bounds, 50, Some(colour), None);
+        let ink = self.want.ink(theme);
+        // The shape as the tabs and Desktop draw it, a disc with its mark cut out, about the
+        // verb's height (the ui-expert's review: an outline the capitals' size read apart).
+        let side = 0.72;
+        // The shape and the verb stand in the middle of the pill, which is as wide as the
+        // longest verb needs: as much air before the shape as after this verb, not all the
+        // spare room on the right (the ui-expert's review of 0.39: FAILED 15 and 40 px, DONE
+        // 15 and 50).
+        let gap = (PILL_SHAPE - side) / 2.0 + PILL_GAP;
+        let own = self.verb_width.max(0.0);
+        let start = left + (self.wide - (side + gap + own)) / 2.0;
+        let middle = start + side / 2.0;
+        grid.paint.push(cellix_render::Paint::Icon {
+            bounds: Bounds::cells(
+                middle - side,
+                f32::from(y) + 0.5 - side / 2.0,
+                side * 2.0,
+                side,
+            ),
+            icon: self.want.mark_icon(),
+            color: ink,
+        });
+        let words = start + side + gap;
+        // Its cells keep the row's own ground: in the pill's colour, they painted a square
+        // block over the round pill (the ui-expert's review of #127).
+        let style = Style {
+            fg: ink,
+            bg: ground,
+            bold: false,
+            ..theme.text
+        };
+        grid.label_at(
+            words,
+            words.floor() as u16,
+            y,
+            self.verb,
+            style,
+            self.x + self.cells,
+            PILL_WORDS,
+        );
+    }
+}
+
+fn font(size: u8, bold: bool) -> Font {
+    Font {
+        size,
+        bold,
+        ..Font::default()
     }
 }
 

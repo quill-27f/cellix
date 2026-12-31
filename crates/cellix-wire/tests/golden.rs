@@ -569,6 +569,7 @@ fn golden_tree() -> Vec<Either> {
                     problems: (0, 0),
                     plan: None,
                     ports: None,
+                    agents: None,
                     tracked: Vec::new(),
                     remote: None,
                     layouts: Default::default(),
@@ -621,6 +622,66 @@ fn golden_tree() -> Vec<Either> {
         ),
         act(5, 7, Action::Discard),
     ]
+}
+
+fn golden_agents() -> cellix_wire::agents_list::Panel {
+    use cellix_wire::agents_list::*;
+    Panel {
+        rows: vec![Row {
+            icon: Icon::AgentClaude,
+            name: "claude-1".into(),
+            urgency: Urgency::NeedsYou,
+            since: None,
+            ago: Some("3m".into()),
+            detail: "Claude asks to run make".into(),
+            session: "s1".into(),
+            parent: None,
+            usage: Some(Usage {
+                context: 10,
+                window: 200,
+                input: 30,
+                output: 4,
+                model: "m".into(),
+            }),
+            warn: false,
+            title: "Pricing".into(),
+            family: Family {
+                leads: Some(2),
+                folded: Some(true),
+                question: Some(false),
+                ..Default::default()
+            },
+        }],
+        list: List {
+            starters: vec![Starter {
+                name: "Claude Code".into(),
+                like: "claude".into(),
+                runs: "claude".into(),
+                shell: false,
+            }],
+            trees: vec![Tree {
+                branch: "main".into(),
+                folder: Some("w".into()),
+                changes: 2,
+            }],
+            roles: vec![Role {
+                name: "tester".into(),
+                like: Some("claude".into()),
+                installed: true,
+                note: "tests".into(),
+                place: "built in".into(),
+            }],
+            harness: Some(HarnessRow {
+                title: "Single lead".into(),
+                note: "Lead Claude".into(),
+                paused: false,
+            }),
+            own_worktree: Some(true),
+            none_found: None,
+            shell_failed: false,
+            docked: false,
+        },
+    }
 }
 
 /// A program on the state route (1.30): its tab in the shell, a watch of its screen and some
@@ -945,7 +1006,7 @@ fn golden_program() -> Vec<Either> {
             seq: 22,
             through: 18,
             changes: vec![Change::Shell(Shell {
-                plan: Some(plan.clone()),
+                plan: Some(Box::new(plan.clone())),
                 ..Default::default()
             })],
         })),
@@ -968,6 +1029,57 @@ fn golden_program() -> Vec<Either> {
             target: cellix_wire::state::SHELL,
             revision: 0,
             action: Action::WatchPorts(true),
+        })),
+        Either::Client(ClientMsg::Act(Act {
+            epoch: 9,
+            serial: 21,
+            target: cellix_wire::state::SHELL,
+            revision: 0,
+            action: Action::WatchAgents(true),
+        })),
+        Either::Client(ClientMsg::Act(Act {
+            epoch: 9,
+            serial: 22,
+            target: cellix_wire::state::SHELL,
+            revision: 0,
+            action: Action::Agents {
+                press: cellix_wire::agents_list::Press::Role(1, "tester".into()),
+                menu: true,
+            },
+        })),
+        Either::Client(ClientMsg::Act(Act {
+            epoch: 9,
+            serial: 23,
+            target: cellix_wire::state::SHELL,
+            revision: 0,
+            action: Action::PickMenu {
+                serial: 22,
+                path: vec![1, 0],
+            },
+        })),
+        Either::Server(ServerMsg::Delta(Delta {
+            epoch: 9,
+            base: 22,
+            seq: 23,
+            through: 22,
+            changes: vec![Change::Menu(cellix_wire::agents_list::Menu {
+                serial: 22,
+                rows: vec![cellix_wire::agents_list::MenuRow {
+                    label: "Start".into(),
+                    on: true,
+                    ..Default::default()
+                }],
+            })],
+        })),
+        Either::Server(ServerMsg::Delta(Delta {
+            epoch: 9,
+            base: 22,
+            seq: 23,
+            through: 22,
+            changes: vec![Change::Shell(Shell {
+                agents: Some(Box::new(golden_agents())),
+                ..Default::default()
+            })],
         })),
         Either::Server(ServerMsg::Delta(Delta {
             epoch: 9,
@@ -4247,6 +4359,7 @@ fn a_shell_reads_across_1_13_and_1_16_both_ways() {
         problems: (2, 5),
         plan: None,
         ports: None,
+        agents: None,
         tracked: Vec::new(),
         remote: None,
         layouts: Box::new(cellix_wire::layouts::List {

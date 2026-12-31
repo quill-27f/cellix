@@ -15,6 +15,7 @@ use std::path::{Path, PathBuf};
 use serde_json::Value;
 
 pub use cellix_components::agent_task::tokens;
+pub use cellix_components::agents_list::Usage;
 
 /// Where Cellix keeps the pages it makes of transcripts, inside the project's `.cellix`.
 pub const PAGES: &str = ".cellix/transcripts";
@@ -60,47 +61,25 @@ pub struct Turn {
     pub context: Option<(u64, u64)>,
 }
 
-/// How full the context is, and what the session has used.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Usage {
-    /// Tokens the last reply took in, which is what the next one starts from.
-    pub context: u64,
-    pub window: u64,
-    /// Every reply's input and output, added up.
-    pub input: u64,
-    pub output: u64,
-    pub model: String,
-}
-
-impl Usage {
-    /// How full the context is, in percent, once anything has been used.
-    pub fn percent(&self) -> Option<u8> {
-        if self.context == 0 || self.window == 0 {
-            return None;
-        }
-        Some((self.context * 100 / self.window).min(100) as u8)
+/// The tooltip on the agent's tab.
+pub fn describe(usage: &Usage) -> String {
+    let percent = usage.percent().unwrap_or(0);
+    let mut text = format!(
+        "Context {} of {} ({percent}%)",
+        tokens(usage.context),
+        tokens(usage.window)
+    );
+    if percent >= FULL {
+        text.push_str(", it compacts any moment");
+    } else if percent >= WARN {
+        text.push_str(", it compacts soon");
     }
-
-    /// The tooltip on the agent's tab.
-    pub fn describe(&self) -> String {
-        let percent = self.percent().unwrap_or(0);
-        let mut text = format!(
-            "Context {} of {} ({percent}%)",
-            tokens(self.context),
-            tokens(self.window)
-        );
-        if percent >= FULL {
-            text.push_str(", it compacts any moment");
-        } else if percent >= WARN {
-            text.push_str(", it compacts soon");
-        }
-        text.push_str(&format!(
-            " · session {} in, {} out · right-click to open the transcript",
-            tokens(self.input),
-            tokens(self.output)
-        ));
-        text
-    }
+    text.push_str(&format!(
+        " · session {} in, {} out · right-click to open the transcript",
+        tokens(usage.input),
+        tokens(usage.output)
+    ));
+    text
 }
 
 /// Most of a transcript a page reads. A chat can run to hundreds of megabytes, where reading

@@ -4141,7 +4141,7 @@ impl Dock {
         let session = self.sessions.get(index)?;
         let usage = (session.usage.as_ref())
             .filter(|u| u.percent().is_some())
-            .map(crate::transcript::Usage::describe);
+            .map(crate::transcript::describe);
         // What it's doing, in a word, first.
         match (session.state_word(), usage) {
             (Some(word), Some(usage)) => Some(format!("{word} · {usage}")),

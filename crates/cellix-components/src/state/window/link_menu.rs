@@ -5,6 +5,7 @@
 
 use cellix_input::{Key, KeyEvent};
 use cellix_render::{Measure, Rect};
+use cellix_wire::state::{Action, SHELL};
 use cellix_wire::{Input, MouseKind};
 
 use super::{Named, Out, Window};
@@ -67,6 +68,11 @@ pub enum LinkPick {
     /// Runs one of the window's own commands.
     Run(cellix_input::Command),
     NewWorktree,
+    /// A row of a menu the workspace made (`agents`).
+    Offered {
+        serial: u64,
+        path: Vec<u16>,
+    },
     Reviewer(cellix_wire::state::ReviewWith),
     Machine {
         serial: u64,
@@ -158,6 +164,7 @@ impl Window {
                 Some(
                     LinkPick::Reviewer(_)
                         | LinkPick::StartProgram { .. }
+                        | LinkPick::Offered { .. }
                         | LinkPick::GiveTodo { .. }
                 )
             ))
@@ -295,6 +302,9 @@ impl Window {
                 launch,
             } => self.pick_starter(replica, serial, index, launch),
             LinkPick::NewWorktree => self.new_worktree(replica),
+            LinkPick::Offered { serial, path } => {
+                self.act_on(replica, SHELL, Action::PickMenu { serial, path })
+            }
             LinkPick::Reviewer(press) => self.pick_reviewer(replica, press),
             LinkPick::Remote(press) => self.remote_press(replica, press),
             LinkPick::EndReview(document, revision) => {

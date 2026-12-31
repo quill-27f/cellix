@@ -97,6 +97,17 @@ pub struct Item<A> {
 }
 
 impl<A: Choice> Item<A> {
+    /// The row at `path`: its place at each level.
+    pub fn at<'a>(items: &'a [Self], path: &[u16]) -> Option<&'a Self> {
+        let (first, rest) = path.split_first()?;
+        let item = items.get(usize::from(*first))?;
+        if rest.is_empty() {
+            Some(item)
+        } else {
+            Self::at(&item.sub, rest)
+        }
+    }
+
     pub fn new(label: impl Into<Cow<'static, str>>, action: A) -> Self {
         let keys = action.keys();
         Self {
@@ -247,6 +258,11 @@ pub struct Menu<A> {
 }
 
 impl<A: Choice> Menu<A> {
+    /// Its rows, for a window drawn from data to show.
+    pub fn into_items(self) -> Vec<Item<A>> {
+        self.items
+    }
+
     /// Opens at `(x, y)`, or as near as fits on screen.
     pub fn new(
         (x, y): (u16, u16),
