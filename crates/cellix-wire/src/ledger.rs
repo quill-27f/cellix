@@ -111,6 +111,7 @@ fn head(bitmap: &Bitmap) -> BitmapHead {
         height: bitmap.height,
         kind: bitmap.kind,
         deflated: false,
+        encoding: Default::default(),
         bytes: bitmap.pixels.clone(),
     }
 }
@@ -135,14 +136,32 @@ impl Held {
         Self::default()
     }
 
-    /// Keeps a picture that came, inflating its bytes if they're deflated. Its bytes are kept
-    /// as the server's bitmap had them, whatever their length: the rasterizer reads what's
-    /// there, on either side.
+    /// Restore the original pixels before charging, caching or painting them.
     pub fn take(&mut self, head: BitmapHead) -> io::Result<()> {
+        let grey = if head.encoding == crate::BitmapEncoding::Grey {
+            Some(
+                head.grey_len()
+                    .ok_or_else(|| crate::invalid("Invalid grey bitmap size"))?,
+            )
+        } else {
+            None
+        };
         let pixels = if head.deflated {
             Arc::new(crate::inflate(&head.bytes)?)
         } else {
             head.bytes
+        };
+        let pixels = if let Some(n) = grey {
+            if n != pixels.len() {
+                return Err(crate::invalid("Invalid grey bitmap length"));
+            }
+            let mut rgba = Vec::with_capacity(n * 4);
+            for &v in pixels.iter() {
+                rgba.extend_from_slice(&[v, v, v, 255]);
+            }
+            Arc::new(rgba)
+        } else {
+            pixels
         };
         self.bitmaps.insert(
             head.id,
@@ -226,6 +245,70 @@ mod tests {
     use super::Held;
     use crate::frames::BitmapHead;
 
+    #[test]
+    fn only_a_new_peer_gets_one_channel_for_an_opaque_grey_picture() {
+        use crate::{BitmapEncoding, Message, ServerMsg};
+        for (minor, last, grey) in [
+            (106, [7, 7, 7, 255], false),
+            (107, [7, 7, 7, 255], true),
+            (107, [7, 7, 7, 254], false),
+            (107, [7, 7, 8, 255], false),
+            (107, [8, 7, 7, 255], false),
+        ] {
+            let rgba = Arc::new([[9, 9, 9, 255], last].concat());
+            let picture = Bitmap {
+                id: 7,
+                width: 2,
+                height: 1,
+                kind: Pixels::Rgba,
+                pixels: rgba.clone(),
+            };
+            let mut sent = super::Sent::with_budget(1024);
+            let mut head = sent.name([&picture]).pop().unwrap();
+            let original = crate::encode(&head).unwrap();
+            head.for_minor(minor);
+            assert_eq!(crate::encode(&head).unwrap(), original);
+            let Some(ServerMsg::Bitmap(head)) = ServerMsg::Bitmap(head).packed() else {
+                panic!()
+            };
+            assert_eq!(head.encoding == BitmapEncoding::Grey, grey);
+            assert_eq!(
+                crate::inflate(&head.bytes).unwrap().len(),
+                if grey { 2 } else { 8 }
+            );
+            let mut held = Held::new();
+            held.take(head).unwrap();
+            assert_eq!(held.get(7).unwrap().pixels, rgba);
+            assert_eq!(sent.total(), 8);
+            assert_eq!(held.bytes(), 8);
+        }
+    }
+
+    #[test]
+    fn grey_pixels_must_match_the_advertised_sheet_before_expansion() {
+        let mut held = Held::new();
+        for (w, h, n) in [(2, 2, 3), (2, 2, 5), (u32::MAX, 2, 1), (u32::MAX, 1, 1)] {
+            for deflated in [false, true] {
+                let bytes = vec![42; n];
+                let head = BitmapHead {
+                    id: 5,
+                    width: w,
+                    height: h,
+                    kind: Pixels::Rgba,
+                    encoding: crate::BitmapEncoding::Grey,
+                    deflated,
+                    bytes: Arc::new(if deflated {
+                        crate::deflate(&bytes).unwrap()
+                    } else {
+                        bytes
+                    }),
+                };
+                assert!(held.take(head).is_err());
+                assert!(held.is_empty());
+            }
+        }
+    }
+
     /// A grid drawn from data names its pictures without their pixels: those the client holds
     /// are filled in, as a frame's are, and one it doesn't hold isn't drawn.
     #[test]
@@ -237,6 +320,7 @@ mod tests {
             height: 1,
             kind: Pixels::Rgba,
             deflated: false,
+            encoding: Default::default(),
             bytes: Arc::new(vec![1, 2, 3, 4]),
         })
         .unwrap();

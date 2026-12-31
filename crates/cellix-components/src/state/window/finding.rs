@@ -68,6 +68,10 @@ impl Window {
         let Some(id) = self.file() else {
             return Vec::new();
         };
+        if self.preview_tab(id) {
+            self.said = Some("Find doesn't search PDFs yet".into());
+            return self.close_find(replica);
+        }
         if replica.minor < SEARCH_MINOR {
             self.said = Some("This server can't find in files".into());
             return Vec::new();
@@ -235,6 +239,17 @@ impl Window {
     /// The bar looks through whichever file is in front, and closes with the last.
     pub(super) fn follow_find(&mut self, replica: &Replica) -> Vec<Out> {
         let active = self.active();
+        if self.finding.is_some()
+            && active.is_some_and(|id| {
+                replica
+                    .shell
+                    .tabs
+                    .iter()
+                    .any(|t| t.id == id && t.preview.is_some())
+            })
+        {
+            return self.close_find(replica);
+        }
         let Some(finding) = &mut self.finding else {
             return Vec::new();
         };

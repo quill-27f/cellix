@@ -160,6 +160,7 @@ fn picture(id: u64, length: usize) -> ServerMsg {
         height: 1,
         kind: Pixels::Rgba,
         deflated: false,
+        encoding: Default::default(),
         bytes: Arc::new((0..length).map(|n| (n / 7) as u8).collect()),
     })
 }

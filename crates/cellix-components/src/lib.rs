@@ -33,6 +33,7 @@ pub mod page;
 pub mod palette;
 pub mod panels;
 pub mod ports;
+pub mod preview;
 pub mod private;
 pub mod remote;
 pub mod review;

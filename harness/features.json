@@ -29792,5 +29792,278 @@
     "title": "A menu opened in a state window covers each word whole or clears it, as on frames (#497)",
     "test": "a_state_windows_menu_leaves_no_word_as_a_shard_beside_it",
     "passes": true
+  },
+  {
+    "id": "preview-zoom-hit",
+    "milestone": 17,
+    "title": "Preview hits follow a zoomed page while new pixels are on the way (#486)",
+    "test": "preview_hits_follow_the_painted_page_while_zoom_waits_for_new_pixels",
+    "passes": true
+  },
+  {
+    "id": "preview-text-layer",
+    "milestone": 17,
+    "title": "A preview on cells distinguishes a page still arriving from one without text (#486)",
+    "test": "preview_cells_distinguish_a_page_still_on_its_way_from_a_scan",
+    "passes": true
+  },
+  {
+    "id": "preview-version",
+    "milestone": 17,
+    "title": "A 1.106 window keeps its original tabs and advertised kinds (#486)",
+    "test": "preview_a_1_106_link_receives_neither_the_kind_nor_the_side_tab",
+    "passes": true
+  },
+  {
+    "id": "preview-unknown",
+    "milestone": 17,
+    "title": "A future preview kind or state stays distinct from ordinary text (#486)",
+    "test": "a_future_preview_kind_or_state_cannot_turn_into_text",
+    "passes": true
+  },
+  {
+    "id": "preview-watch-limits",
+    "milestone": 17,
+    "title": "Bound preview watches, page geometry and text before use (#486)",
+    "test": "preview_watches_and_words_are_bounded_before_use",
+    "passes": true
+  },
+  {
+    "id": "preview-batch",
+    "milestone": 17,
+    "title": "Refuse a malformed preview snapshot or update as a whole (#486)",
+    "test": "preview_bad_page_sizes_and_overflowing_fills_refuse_the_whole_batch",
+    "passes": true
+  },
+  {
+    "id": "preview-pages-held",
+    "milestone": 17,
+    "title": "Count the preview pages of all visible files together (#486)",
+    "test": "preview_page_limits_apply_to_all_the_files_in_a_snapshot_together",
+    "passes": true
+  },
+  {
+    "id": "preview-revision",
+    "milestone": 17,
+    "title": "Discard late pages after a file changes, a resize or another snapshot (#486)",
+    "test": "preview_late_fills_cannot_mix_pages_after_a_rebuild_resize_or_snapshot",
+    "passes": true
+  },
+  {
+    "id": "preview-bitmap",
+    "milestone": 17,
+    "title": "A sharper picture can replace a held page without replacing its text (#486)",
+    "test": "preview_resize_changes_only_the_bitmap_and_keeps_the_words",
+    "passes": true
+  },
+  {
+    "id": "preview-remote-pages",
+    "milestone": 17,
+    "title": "Scrolling through ten sheets on a remote link keeps one resolution and sends one sharp bitmap per sheet (#486)",
+    "test": "scrolling_ten_remote_pages_sends_each_picture_once_at_one_resolution",
+    "passes": true
+  },
+  {
+    "id": "preview-bitmap-crossing",
+    "milestone": 17,
+    "title": "A watch crossing a picture receives its name again and keeps its words (#486)",
+    "test": "a_new_watch_crossing_the_first_or_a_sharper_picture_gets_its_name_again",
+    "passes": true
+  },
+  {
+    "id": "preview-share-figures",
+    "milestone": 17,
+    "title": "Two dense PDF panes and a Compass plot fit the same remote bitmap allowance (#486)",
+    "test": "two_remote_documents_and_a_compass_plot_stay_held_together",
+    "passes": true
+  },
+  {
+    "id": "preview-neighbours",
+    "milestone": 17,
+    "title": "At the page limit visible sheets take every slot before their neighbours (#486)",
+    "test": "sixty_four_visible_pages_leave_no_room_for_neighbours_on_either_side",
+    "passes": true
+  },
+  {
+    "id": "preview-layers",
+    "milestone": 17,
+    "title": "The word limit covers the pages retained across all watches in one window (#486)",
+    "test": "dense_word_layers_share_the_limit_even_when_a_watch_retains_some_pages",
+    "passes": true
+  },
+  {
+    "id": "preview-data-limits",
+    "milestone": 17,
+    "title": "A 16,384 page manual opens and larger manuals, invalid geometry and paths in errors cannot cause a resync (#486)",
+    "test": "preview_errors_and_hostile_geometry_never_require_a_resync",
+    "passes": true
+  },
+  {
+    "id": "preview-rebuild",
+    "milestone": 17,
+    "title": "A rebuilt PDF gets a fresh reading and a deleted PDF reports it is missing (#486)",
+    "test": "a_rebuilt_pdf_replaces_the_whole_revision_then_reports_a_missing_file",
+    "passes": true
+  },
+  {
+    "id": "preview-open-paths",
+    "milestone": 17,
+    "title": "Opening a preview explicitly follows frame rules for symlinks and files outside the workspace (#486)",
+    "test": "an_explicit_preview_follows_the_frame_open_for_an_outside_file_and_a_link",
+    "passes": true
+  },
+  {
+    "id": "preview-window-sizes",
+    "milestone": 17,
+    "title": "Two windows can ask for different widths of one PDF (#486)",
+    "test": "two_windows_keep_independent_resolutions_for_the_same_pdf",
+    "passes": true
+  },
+  {
+    "id": "preview-bad-sheet",
+    "milestone": 17,
+    "title": "An unreadable picture leaves its sheet’s words and the other sheets intact (#486)",
+    "test": "an_undrawable_second_page_keeps_its_words_and_both_other_sheets",
+    "passes": true
+  },
+  {
+    "id": "preview-open-once",
+    "milestone": 17,
+    "title": "Scroll ten PDF sheets with a single open, parsing the text layer once (#486)",
+    "test": "scrolling_ten_pages_opens_the_pdf_and_its_text_layer_once",
+    "passes": true
+  },
+  {
+    "id": "preview-file-budget",
+    "milestone": 17,
+    "title": "Keep only the most recently watched document parsed above 256 MiB of file bytes (#486)",
+    "test": "past_the_preview_file_allowance_only_the_front_book_stays_parsed",
+    "passes": true
+  },
+  {
+    "id": "preview-watch-order",
+    "milestone": 17,
+    "title": "Closing the newest preview leaves the preceding watch first in the cache (#486)",
+    "test": "closing_the_last_of_three_preview_watches_keeps_the_larger_second_book_in_front",
+    "passes": true
+  },
+  {
+    "id": "preview-words-first",
+    "milestone": 17,
+    "title": "A window can read the words before the first picture arrives (#486)",
+    "test": "preview_words_arrive_before_any_picture_and_stay_for_the_raster",
+    "passes": true
+  },
+  {
+    "id": "preview-coarse",
+    "milestone": 17,
+    "title": "A new remote PDF sheet can arrive at 320 pixels before the full picture (#486)",
+    "test": "a_local_sheet_and_a_zoom_of_a_held_remote_sheet_go_straight_to_full_size",
+    "passes": true
+  },
+  {
+    "id": "preview-skip-coarse",
+    "milestone": 17,
+    "title": "An idle link sends just the sharp page when both are ready (#486)",
+    "test": "an_idle_preview_link_skips_a_coarse_sheet_if_the_sharp_one_is_ready",
+    "passes": true
+  },
+  {
+    "id": "preview-wire-grey",
+    "milestone": 17,
+    "title": "An opaque grey picture can travel as one channel while the ledger still counts RGBA (#486)",
+    "test": "only_a_new_peer_gets_one_channel_for_an_opaque_grey_picture",
+    "passes": true
+  },
+  {
+    "id": "preview-wire-grey-length",
+    "milestone": 17,
+    "title": "A short or long grey sheet is refused before expansion (#486)",
+    "test": "grey_pixels_must_match_the_advertised_sheet_before_expansion",
+    "passes": true
+  },
+  {
+    "id": "state-pdf-tab",
+    "milestone": 17,
+    "title": "Turn pages and select text in a read-only PDF on cells (#486)",
+    "test": "a_pdf_tab_turns_and_selects_words_on_cells_without_writing_the_file",
+    "passes": true
+  },
+  {
+    "id": "state-pdf-copy",
+    "milestone": 17,
+    "title": "Copy from a PDF and return to the same page after switching tabs (#486)",
+    "test": "a_state_pdf_tab_on_cells_reads_jumps_copies_and_never_edits_the_file",
+    "passes": true
+  },
+  {
+    "id": "state-pdf-rebuild",
+    "milestone": 17,
+    "title": "Keep the place in a PDF through zoom and a rebuild and say when it disappears (#486)",
+    "test": "a_state_pdf_scales_before_the_new_pixels_and_keeps_its_place_through_rebuild",
+    "passes": true
+  },
+  {
+    "id": "state-pdf-slow",
+    "milestone": 17,
+    "title": "Hold page geometry on a slow link and refuse to copy part of a quote (#486)",
+    "test": "preview_on_a_slow_link_keeps_the_sheet_in_place_and_never_copies_a_partial_quote",
+    "passes": true
+  },
+  {
+    "id": "state-pdf-note",
+    "milestone": 17,
+    "title": "Keep the words below the note when a page cannot be drawn (#486)",
+    "test": "preview_a_failed_sheet_shows_its_words_below_the_note_on_both_tiers",
+    "passes": true
+  },
+  {
+    "id": "state-pdf-unavailable",
+    "milestone": 17,
+    "title": "Enter repeats the PDF error or stays quiet while the file is opening (#486)",
+    "test": "enter_on_an_unavailable_pdf_never_promises_words",
+    "passes": true
+  },
+  {
+    "id": "state-pdf-comment-note",
+    "milestone": 17,
+    "title": "Explain why this window cannot yet add PDF comments (#486)",
+    "test": "a_pdf_comment_says_which_window_lacks_it",
+    "passes": true
+  },
+  {
+    "id": "pdf-find-note",
+    "milestone": 17,
+    "title": "Explain that Find does not yet search PDF text on either route (#486)",
+    "test": "find_on_a_pdf_explains_why_it_cannot_look_through_the_page",
+    "passes": true
+  },
+  {
+    "id": "state-pdf-path",
+    "milestone": 17,
+    "title": "Name just the folder above the PDF reader (#486)",
+    "test": "a_pdf_names_the_file_on_its_bar_and_only_the_folder_on_the_path_row",
+    "passes": true
+  },
+  {
+    "id": "pdf-go-to-page",
+    "milestone": 17,
+    "title": "Ctrl+L asks for a page in a PDF and handles numbers like Go to line (#495)",
+    "test": "go_to_page_on_a_pdf_clamps_numbers_and_ignores_other_answers",
+    "passes": true
+  },
+  {
+    "id": "pdf-by-view",
+    "milestone": 17,
+    "title": "PageUp and PageDown keep two rows in sight when scrolling a PDF (#495)",
+    "test": "the_pdf_page_keys_keep_two_rows_in_sight",
+    "passes": true
+  },
+  {
+    "id": "text-go-to-line",
+    "milestone": 17,
+    "title": "Ctrl+L keeps its prompt and destination in a text file (#495)",
+    "test": "go_to_line_keeps_its_label_and_destination_on_a_text_file",
+    "passes": true
   }
 ]

@@ -268,6 +268,7 @@ fn server_messages() -> Vec<ServerMsg> {
             height: 1,
             kind: Pixels::Rgba,
             deflated: false,
+            encoding: Default::default(),
             bytes: Arc::new(vec![1, 2, 3, 4, 5, 6, 7, 8]),
         }),
         ServerMsg::ForgetBitmaps(vec![1, 2, 3]),

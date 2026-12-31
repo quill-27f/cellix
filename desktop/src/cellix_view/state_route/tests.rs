@@ -844,6 +844,7 @@ fn desktop_state_window_shows_a_programs_picture_once_its_bitmap_comes() {
             height: 2,
             kind: Pixels::Rgba,
             deflated: false,
+            encoding: Default::default(),
             bytes: Arc::new(Vec::new()),
         })],
     );

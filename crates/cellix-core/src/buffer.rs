@@ -350,10 +350,22 @@ impl Buffer {
     /// An empty buffer for a file shown some other way than as text, so its tab works as any
     /// file's does.
     pub fn stand_in(path: &Path) -> io::Result<Self> {
+        // The preview reads its own bytes off the main loop. In
+        // particular a stand-in must never open a pipe or read a huge
+        // file into memory just to compute a hash for a save it forbids.
+        let meta = fs::metadata(path)?;
+        if !meta.is_file() {
+            return Err(io::Error::other("it isn't a regular file"));
+        }
         Ok(Self {
             read_only: true,
             stands_in: true,
-            ..Self::open_as(path, "")?
+            path: Some(path.to_path_buf()),
+            disk: Some(OnDisk::File {
+                stat: Stat::of(&meta),
+                bytes: None,
+            }),
+            ..Self::from_text("")
         })
     }
 

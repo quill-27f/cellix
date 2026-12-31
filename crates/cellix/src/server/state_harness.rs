@@ -155,7 +155,12 @@ impl StateClient {
         }
         conn.send(&said).unwrap();
         core.connect(server).unwrap();
-        Self::over(conn, size)
+        let mut client = Self::over(conn, size);
+        client
+            .state
+            .window
+            .preview_cell(cell.map(|(w, h)| (w.into(), h.into())));
+        client
     }
 
     /// The window at `conn`, which has said hello.
@@ -643,7 +648,12 @@ pub(crate) fn draw(app: &App, grid: &mut Grid) -> bool {
     let route = slot.get_or_insert_with(|| Box::new(Route::new(app)));
     // A view can change size without a terminal resize event, for example
     // when the parent workspace resizes it or a test switches views.
-    let out = route.client.resize(app.size());
+    let out = route.client.resize_display(
+        app.size(),
+        app.measure()
+            .cell_pixels()
+            .filter(|_| !app.measure().in_cells()),
+    );
     route.out(out);
     route.settle(app);
     route.draw(app, grid);
@@ -769,6 +779,7 @@ pub(crate) struct Route {
     link: state::Link,
     shared: state::Shared,
     client: Client,
+    pictures: cellix_wire::ledger::Held,
     /// Actions that came while the App could only be read, for its next turn.
     acts: Vec<ClientMsg>,
     opened: Option<crate::app::WorkspaceRequest>,
@@ -797,6 +808,7 @@ impl Route {
             conn,
             link,
             shared,
+            pictures: Default::default(),
             client: Client::new(app.size())
                 .with_card_markdown(&crate::card_page::Pages)
                 .with_documents(&crate::held_page::HeldPages),
@@ -834,7 +846,16 @@ impl Route {
             moved = true;
             if let ServerMsg::Workspace(ask) = msg {
                 self.opened = crate::client::request_in(ask);
+            } else if let ServerMsg::Bitmap(head) = msg {
+                self.pictures.take(head).unwrap();
+            } else if let ServerMsg::ForgetBitmaps(ids) = msg {
+                self.pictures.forget(&ids);
             } else if Client::wants(&msg) {
+                self.client.window.preview_cell(
+                    app.measure()
+                        .cell_pixels()
+                        .filter(|_| !app.measure().in_cells()),
+                );
                 let out = self.client.take(msg);
                 self.out(out);
             }
@@ -914,11 +935,13 @@ impl Route {
         let draw_at = now + cellix_components::state::window::QUESTION_WAIT.saturating_sub(arm);
         if (grid.width(), grid.height()) == app.size() {
             self.client.draw_at(grid, &app.measure(), draw_at);
+            self.pictures.fill(grid);
             return;
         }
         let blank = cellix_render::Style::default();
         let mut own = Grid::new(1, 1, blank);
         self.client.draw_at(&mut own, &app.measure(), draw_at);
+        self.pictures.fill(&mut own);
         let mut parts = own.into_parts();
         let under = std::mem::replace(grid, Grid::new(1, 1, blank)).into_parts();
         let mut cells = under.cells;

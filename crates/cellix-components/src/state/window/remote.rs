@@ -157,7 +157,18 @@ impl Window {
         let page = self.page_in_use(replica).is_some();
         let path = (self.file().filter(|_| !page))
             .and_then(|id| replica.shell.tabs.iter().find(|t| t.id == id))
-            .map(|t| path_words(&t.path, tabs, tabs.right(), measure));
+            .map(|t| {
+                // A PDF's own bar already names the file. The server may
+                // use a different path separator from this window.
+                let path = if t.preview == Some(cellix_wire::preview::Kind::Pdf) {
+                    t.path
+                        .rsplit_once(['/', '\\'])
+                        .map_or("", |(parent, _)| parent)
+                } else {
+                    &t.path
+                };
+                path_words(path, tabs, tabs.right(), measure)
+            });
         if let Some(path) = path.filter(|p| !p.is_empty()) {
             let x = f32::from(tabs.x) + 1.5;
             grid.label_at(x, tabs.x + 2, 1, &path, style, tabs.right(), PATH_TEXT);

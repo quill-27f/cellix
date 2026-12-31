@@ -5,6 +5,7 @@ pub mod diagram;
 pub mod line_end;
 mod loading;
 pub mod pattern;
+pub mod pdf;
 mod selection;
 pub mod table;
 mod workspace;

@@ -235,6 +235,18 @@ fn golden_bytes() -> Vec<u8> {
     let (mut frame, heads) = sender.frame(&grid, None, &mut sent).unwrap();
     // The dialog placement it draws, which a window times (1.27).
     frame.dialog = Some(123);
+    // The optional single channel on a remote picture (1.107).
+    let grey = cellix_wire::BitmapHead {
+        id: 8107,
+        width: 2,
+        height: 1,
+        kind: Pixels::Rgba,
+        encoding: cellix_wire::BitmapEncoding::Grey,
+        deflated: false,
+        bytes: Arc::default(),
+    };
+    cellix_wire::write(&mut out, &ServerMsg::Bitmap(grey), false).unwrap();
+    cellix_wire::write_bytes(&mut out, &[17, 201]).unwrap();
     for head in heads {
         let bytes = head.bytes.clone();
         cellix_wire::write(&mut out, &ServerMsg::Bitmap(head), false).unwrap();
@@ -290,6 +302,7 @@ fn golden_bytes() -> Vec<u8> {
         .chain(golden_brought())
         .chain(golden_margin())
         .chain(golden_vim())
+        .chain(golden_preview())
         .chain(golden_badge())
     {
         match msg {
@@ -531,6 +544,7 @@ fn golden_tree() -> Vec<Either> {
                     memory_tip: None,
                     changed_files: 0,
                     vim: false,
+                    preview: None,
                     revision: 5,
                     tabs: vec![Tab {
                         id: 7,
@@ -540,6 +554,7 @@ fn golden_tree() -> Vec<Either> {
                         remote: true,
                         incomplete: true,
                         facts: None,
+                        preview: None,
                     }],
                     active: None,
                     root: "golden".into(),
@@ -2575,6 +2590,159 @@ fn golden_margin() -> Vec<Either> {
     }))]
 }
 
+fn golden_preview() -> Vec<Either> {
+    use cellix_wire::preview::{Book, Fill, Head, Kind, Page, Side, State, Word};
+    use cellix_wire::state::{Change, Delta, Lines, Object, Shell, Snapshot, Tab, Watch};
+    let shell = Shell {
+        revision: 4,
+        active: Some(31),
+        tabs: vec![Tab {
+            id: 31,
+            label: "study.pdf".into(),
+            preview: Some(Kind::Pdf),
+            ..Tab::default()
+        }],
+        preview: Some(Box::new(Side {
+            id: 32,
+            label: "plot.png".into(),
+            kind: Kind::Image,
+        })),
+        ..Shell::default()
+    };
+    let mut head = Head {
+        id: 31,
+        revision: 1,
+        rows: 0,
+        of: Book {
+            state: State::Reading,
+            sizes: vec![],
+            detail: String::new(),
+        },
+    };
+    let snapshot = Snapshot {
+        epoch: 9,
+        seq: 4,
+        through: 1,
+        objects: vec![
+            Object::Shell(Box::new(shell)),
+            Object::Preview {
+                head: Box::new(head.clone()),
+                fills: vec![],
+            },
+        ],
+    };
+    head.revision = 2;
+    head.rows = 1;
+    head.of.state = State::Ready;
+    head.of.sizes.push((612., 792.));
+    vec![
+        Either::Server(ServerMsg::Snapshot(Snapshot {
+            epoch: 9,
+            seq: 3,
+            through: 0,
+            objects: vec![Object::Shell(Box::new(Shell {
+                revision: 3,
+                tabs: vec![Tab {
+                    id: 7,
+                    label: "notes.txt".into(),
+                    ..Tab::default()
+                }],
+                ..Shell::default()
+            }))],
+        })),
+        Either::Server(ServerMsg::Snapshot(snapshot)),
+        Either::Server(ServerMsg::Delta(Delta {
+            epoch: 9,
+            base: 4,
+            seq: 5,
+            through: 1,
+            changes: vec![Change::PreviewHead(Box::new(head))],
+        })),
+        Either::Client(ClientMsg::Watch(Watch {
+            id: 31,
+            generation: 2,
+            resolution: 1024,
+            revision: 2,
+            ranges: vec![Lines::new(0, 1)],
+            need: vec![Lines::new(0, 1)],
+        })),
+        Either::Server(ServerMsg::Delta(Delta {
+            epoch: 9,
+            base: 5,
+            seq: 6,
+            through: 1,
+            changes: vec![Change::PreviewRows(Fill {
+                id: 31,
+                revision: 2,
+                generation: 2,
+                reset: 4,
+                first: 0,
+                rows: vec![(
+                    8192,
+                    Page {
+                        bitmap: Some(71),
+                        detail: String::new(),
+                        words: vec![Word {
+                            text: "Results".into(),
+                            bounds: [30., 14., 74., 26.],
+                        }],
+                    },
+                )],
+            })],
+        })),
+        Either::Client(ClientMsg::Watch(Watch {
+            id: 31,
+            generation: 3,
+            resolution: 1360,
+            revision: 2,
+            ranges: vec![Lines::new(0, 1)],
+            need: vec![],
+        })),
+        Either::Server(ServerMsg::Delta(Delta {
+            epoch: 9,
+            base: 6,
+            seq: 7,
+            through: 1,
+            changes: vec![Change::PreviewBitmap(cellix_wire::preview::Bitmap {
+                id: 31,
+                revision: 2,
+                generation: 3,
+                reset: 4,
+                index: 0,
+                bitmap: 72,
+            })],
+        })),
+        Either::Server(ServerMsg::Delta(Delta {
+            epoch: 9,
+            base: 7,
+            seq: 8,
+            through: 1,
+            changes: vec![
+                Change::Shell(Shell {
+                    revision: 5,
+                    tabs: vec![Tab {
+                        id: 31,
+                        label: "study.pdf".into(),
+                        preview: Some(Kind::Unknown),
+                        ..Tab::default()
+                    }],
+                    ..Shell::default()
+                }),
+                Change::PreviewHead(Box::new(Head {
+                    id: 31,
+                    revision: 3,
+                    rows: 0,
+                    of: Book {
+                        state: State::Unknown,
+                        sizes: vec![],
+                        detail: String::new(),
+                    },
+                })),
+            ],
+        })),
+    ]
+}
+
 fn golden_vim() -> Vec<Either> {
     use cellix_wire::state::{Change, Delta, Shell};
     vec![Either::Server(ServerMsg::Delta(Delta {
@@ -3417,6 +3585,7 @@ fn the_state_conversation_reads_back_as_it_was_written() {
         .chain(golden_brought())
         .chain(golden_margin())
         .chain(golden_vim())
+        .chain(golden_preview())
         .chain(golden_badge())
         .chain(restart_refused())
     {
@@ -3728,6 +3897,7 @@ fn a_shell_reads_across_1_13_and_1_16_both_ways() {
         memory_tip: Some("Memory short".into()),
         changed_files: 7,
         vim: false,
+        preview: None,
         disabled_starters: Default::default(),
         revision: 2,
         tabs: vec![Tab {
@@ -3737,6 +3907,7 @@ fn a_shell_reads_across_1_13_and_1_16_both_ways() {
             dirty: true,
             remote: true,
             incomplete: true,
+            preview: None,
             facts: Some(cellix_wire::state::Facts {
                 language: "Rust".into(),
                 tabs: true,
