@@ -46,6 +46,15 @@ pub(super) fn on_panes(command: Command) -> bool {
     )
 }
 
+/// A notebook's, which the window sends as presses on the cells it shows (`notebook_command`).
+fn on_notebook(command: Command) -> bool {
+    use Command::*;
+    matches!(
+        command,
+        RunCell | RunAllCells | ClearOutputs | InterruptKernel | RestartKernel
+    )
+}
+
 /// How a file is laid out in the window, which an older server doesn't say (1.107).
 fn on_layout(command: Command) -> bool {
     matches!(command, Command::ToggleWordWrap | Command::MarkdownPreview)
@@ -60,6 +69,7 @@ fn offered(command: Command, settings: bool, review: bool, setup: bool) -> bool 
     on_workspace(command)
         || (settings && on_window(command))
         || on_panes(command)
+        || on_notebook(command)
         || (review && on_review(command))
         || matches!(
             command,
@@ -75,11 +85,6 @@ fn offered(command: Command, settings: bool, review: bool, setup: bool) -> bool 
                 | DuplicateLine
                 | ToggleWordWrap
                 | MarkdownPreview
-                | RunCell
-                | RunAllCells
-                | ClearOutputs
-                | InterruptKernel
-                | RestartKernel
                 | MoveLineUp
                 | FormatDocument
                 | AcceptChange
@@ -1253,7 +1258,8 @@ mod tests {
             let itself = matches!(
                 command,
                 FindInFile | ReplaceInFile | SelectAll | NextTab | PreviousTab
-            ) || on_panes(*command);
+            ) || on_panes(*command)
+                || on_notebook(*command);
             let runs = runs(*command);
             assert_eq!(itself, runs == Runs::Nowhere, "{title}");
             assert_ne!(runs, Runs::Unseen, "{title}");
