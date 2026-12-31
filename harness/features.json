@@ -30184,5 +30184,19 @@
     "title": "Preview keeps the program's divider and centers the image on the whole sheet (#486)",
     "test": "the_preview_and_program_share_the_divider_and_the_picture_uses_the_whole_sheet",
     "passes": true
+  },
+  {
+    "id": "page-picture-number",
+    "milestone": 17,
+    "title": "Notebook alternatives keep the raw positions of picture outputs without decoding them (#486)",
+    "test": "picture_numbers_skip_unreadable_outputs_without_decoding_or_losing_their_words",
+    "passes": true
+  },
+  {
+    "id": "page-project-svg",
+    "milestone": 17,
+    "title": "Project SVG figures have a pixel limit and cannot load a second file (#486)",
+    "test": "a_project_svg_cannot_read_a_second_file_or_allocate_an_unbounded_sheet",
+    "passes": true
   }
 ]

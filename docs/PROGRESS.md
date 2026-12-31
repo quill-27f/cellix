@@ -11889,3 +11889,11 @@ pan and maximize. Of 28 pixel marks, 25 match the frame marks exactly.
 The other three are the Markdown alt text “Loss by step” at
 (757,504)–(806,511) in 90, 91 and 92. Figures in the page remain with
 the page work. No baseline changes. Full verify belongs to the merge.
+
+## 2026-12-31 · Read one page figure at a time (#486)
+
+A notebook can now give the kernel's words with the raw output number
+of each PNG or JPEG, even after an unreadable output. A caller can
+take that one result with a byte limit. Project SVGs get a bounded
+sheet and cannot open another file by name. All 134 cellix-doc tests
+passed. The state watch and the window follow.
