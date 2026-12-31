@@ -101,6 +101,8 @@ pub trait Document: Debug {
     /// The lines that differ from the last commit, each by where it starts. They're of the text
     /// last `set`.
     fn changed(&mut self, lines: &[(u64, Edited)]);
+    /// The lines with open comments, each by where it starts in the text last `set`.
+    fn commented(&mut self, lines: &[u64]);
     fn draw(&mut self, grid: &mut Grid, area: Rect, theme: &Theme, focused: bool);
     /// The place in the text at a spot of the screen.
     fn place_at(&self, area: Rect, spot: (f32, u16)) -> u64;

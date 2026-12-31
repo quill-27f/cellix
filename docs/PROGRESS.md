@@ -12066,3 +12066,11 @@ Reviewed 68 pictures in target/tour-askb-{frame,state}-{cells,pixels}. Both rout
   the same code as frames. It gives way to a message that needs the room.
 - `opening_an_agent_brings_its_terminal_to_the_requesting_window_even_at_64_columns` had used the caret's absence from the foot to show that keys went to the agent. Frames
   keep it there, so the test now wants it there; what was typed and the file's unchanged text still prove the rest.
+## 2026-12-31 · What a review of the Ask pictures found in a window drawn from data (#134, #504)
+
+- Folders took git's letters only at the tree's next look, up to two seconds after the count on the Git icon.
+  They come with it now.
+- A page drew a caret through words chosen on it, and while Ask's field had the keys. Frames draw none.
+- A line with an open comment has its mark in a page's margin.
+- Left: spelling marks on pages (the underline the review missed), comment marks beside source, and the count in
+  the Comments tab. The state pictures of the selection's buttons need `CELLIX_STATE=on` for the whole tour.

@@ -317,6 +317,35 @@ fn spent(client: &Raw, before: ([usize; 2], [usize; 2])) -> [usize; 2] {
     [0, 1].map(|link| client.up[link] - before.0[link] + client.down[link] - before.1[link])
 }
 
+/// Git's letters come with the count on the Git icon, not at the tree's next look: folders
+/// stood plain for two seconds beside it.
+#[test]
+fn a_state_windows_tree_has_gits_letters_as_soon_as_the_workspace_does() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dunce::canonicalize(dir.path()).unwrap();
+    std::fs::write(root.join("notes.txt"), "one\n").unwrap();
+    git(&root, &["init", "-q"]);
+    git(&root, &["add", "-A"]);
+    git(&root, &["commit", "-qm", "files"]);
+    let mut core = core_in(&root);
+    let mut a = Raw::attach(&mut core);
+    settle(&mut core, &mut [&mut a]);
+    a.open(TREE);
+    settle(&mut core, &mut [&mut a]);
+    let letter = |a: &Raw| a.replica.folder(TREE).unwrap().entries[0].status;
+    assert_eq!(letter(&a), None);
+    std::fs::write(root.join("notes.txt"), "two\n").unwrap();
+    core.app_mut().git_says_for_test("notes.txt", 'M');
+    // Far enough on for the server's tick, and short of the two seconds to the next look.
+    let now = later(1);
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while letter(&a) != Some('M') {
+        assert!(Instant::now() < deadline, "the letter never came");
+        settle_at(&mut core, &mut [&mut a], now);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
 /// The cost of a large folder in a repository: 5,000 files sent whole when opened, then a
 /// busy git status (every file changed at once, as a build or a formatter does), then one
 /// new file, and how long a look at the folder takes on the server's loop. Printed for the

@@ -102,6 +102,8 @@ struct HeldPage {
     notebook: Option<Rc<Notebook>>,
     measure: Rc<dyn Measure>,
     editor: Editor,
+    /// The lines with open comments, counting from one.
+    comments: Vec<usize>,
 }
 
 impl std::fmt::Debug for HeldPage {
@@ -140,6 +142,7 @@ impl HeldPage {
         Self {
             name,
             notebook: None,
+            comments: Vec::new(),
             measure,
             editor,
         }
@@ -304,9 +307,19 @@ impl Document for HeldPage {
         self.editor.held_picture(slot, picture);
     }
 
+    fn commented(&mut self, lines: &[u64]) {
+        let rope = self.editor.buffer.rope();
+        self.comments = (lines.iter())
+            .map(|&at| rope.byte_to_line(rope.len_bytes().min(at as usize)) + 1)
+            .collect();
+    }
+
     fn draw(&mut self, grid: &mut Grid, area: Rect, theme: &Theme, focused: bool) {
         let registry = REGISTRY.with(Rc::clone);
-        let marks = Marks::default();
+        let marks = Marks {
+            comments: self.comments.clone(),
+            ..Marks::default()
+        };
         (self.editor).draw(grid, area, theme, focused, &registry, &marks);
     }
 

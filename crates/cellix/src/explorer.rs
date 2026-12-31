@@ -30,6 +30,8 @@ pub struct Explorer {
     pub anchor: Option<PathBuf>,
     /// Git status letters by absolute path, with directories marked for what they hold.
     pub status: HashMap<PathBuf, char>,
+    /// Counts the changes to those letters, for a window that holds listings with them.
+    pub marked: u64,
 }
 
 impl Explorer {
