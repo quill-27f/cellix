@@ -48,7 +48,7 @@ impl Window {
         let x = if measure.in_cells() { x.floor() } else { x };
         let (words, open) =
             self.comments
-                .with_list(shown, file, self.compact(), (area, measure), |list| {
+                .with_list(shown, file, self.short_cards(), (area, measure), |list| {
                     let mark = threads::words_mark(pane, list, measure);
                     let held = self.comments.words.filter(|w| extend && w.mark == mark);
                     let selected = threads::spot_at(
@@ -97,7 +97,7 @@ impl Window {
         self.comments.words = self.comments.with_list(
             shown,
             path(self, replica).as_deref(),
-            self.compact(),
+            self.short_cards(),
             (area, measure),
             |list| {
                 selection.range(pane, list, measure)?;
@@ -132,7 +132,7 @@ impl Window {
             self.comments.with_list(
                 shown,
                 path(self, replica).as_deref(),
-                self.compact(),
+                self.short_cards(),
                 (area, measure),
                 |list| {
                     let range = selection.range(pane, list, measure)?;
@@ -174,7 +174,7 @@ impl Window {
         let items = self.comments.with_list(
             shown,
             file.as_deref(),
-            self.compact(),
+            self.short_cards(),
             (area, measure),
             |list| {
                 let mut items = Vec::new();

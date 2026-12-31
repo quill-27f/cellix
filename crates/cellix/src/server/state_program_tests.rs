@@ -818,11 +818,18 @@ fn a_state_window_opens_a_helper_in_its_own_terminal_and_leaves_peek_alone() {
     }
 }
 
-/// The narrow window hides the side pane until it has the keyboard. A new
-/// program should come to the front only in the window that asked for it.
+/// A window too short to stand the side pane under the file hides it until it
+/// has the keyboard, and a taller one has both in view. A new program should come to the front only in the window that asked for it.
 #[cfg(unix)]
 #[test]
 fn opening_an_agent_brings_its_terminal_to_the_requesting_window_even_at_64_columns() {
+    for rows in [16, 40] {
+        opening_an_agent_at_64_columns(rows);
+    }
+}
+
+#[cfg(unix)]
+fn opening_an_agent_at_64_columns(rows: u16) {
     let (dir, mut core) = two_files();
     let stand_in = dir.path().join("test-agent");
     crate::test_program::write_program(&stand_in, "#!/bin/sh\necho NEW_AGENT_SCREEN\nexec cat\n")
@@ -831,13 +838,13 @@ fn opening_an_agent_brings_its_terminal_to_the_requesting_window_even_at_64_colu
         .stand_in_for_agents(&stand_in.display().to_string());
     core.app_mut()
         .start_stand_in("Lead", "echo FIRST_AGENT_SCREEN; exec cat");
-    let mut a = StateClient::attach(&mut core, (64, 40));
+    let mut a = StateClient::attach(&mut core, (64, rows));
     let mut b = StateClient::attach(&mut core, (140, 40));
     settle_until(&mut core, &mut [&mut a, &mut b], |c| {
         text_of(&c[1].grid).contains("FIRST_AGENT_SCREEN")
     });
     let first = b.state.window.side.active;
-    assert!(a.state.window.layout().side.is_none());
+    assert_eq!(a.state.window.layout().side.is_none(), rows == 16);
     let notes = buffer_text(&core, "notes.txt");
     for name in ["Open Claude Code", "Open Codex"] {
         a.input(Input::Key {
@@ -1907,7 +1914,10 @@ fn a_state_acp_card_covered_by_a_tip_or_the_palette_grants_nothing_until_seen_ag
 #[cfg_attr(not(unix), ignore = "the stand-in agent runs under python3")]
 fn a_state_acp_card_makes_room_and_restores_the_original_pane_without_answering() {
     let (dir, mut core, mut client, id) = acp_window(false);
-    let plan = serde_json::json!({"call":{"kind":"execute","title":"Run the setup",
+    // Too long a claim for a row of its own over the command at any width here.
+    let title =
+        "Run the setup of every package here, then its tests, then the setup once more ".repeat(2);
+    let plan = serde_json::json!({"call":{"kind":"execute","title":title,
         "locations":[], "rawInput":{"command":"echo verify"}}});
     std::fs::write(dir.path().join("fake_acp_plan.json"), plan.to_string()).unwrap();
     ask_to_edit(&mut core, &mut client);
@@ -1924,21 +1934,28 @@ fn a_state_acp_card_makes_room_and_restores_the_original_pane_without_answering(
     press_word(&mut client, "Make the window taller to read the command");
     settle(&mut core, &mut [&mut client]);
     assert_eq!(client.state.window.layout().side.unwrap().body, area);
-    // Where the heading wraps, width is worth a row, and one press shows the command.
-    let found = (60..100)
-        .flat_map(|w| (8..20).map(move |h| (w, h)))
+    // Where the heading wraps, in a pane dragged narrow, width is worth a row, and one press
+    // shows what it asks.
+    client.state.window.side.width = Some(24);
+    let found = (84..100)
+        .flat_map(|w| (8..24).map(move |h| (w, h)))
         .find(|to| {
             size(&mut core, &mut client, *to);
             client.grid.text().contains("Make this pane taller to read")
         });
-    assert!(found.is_some(), "no size where width helps");
+    assert!(found.is_some(), "no size where the window's room helps");
     let area = client.state.window.layout().side.unwrap().body;
     assert!(!client.grid.text().contains("[Allow]"));
     press_word(&mut client, "Make this pane taller");
     settle(&mut core, &mut [&mut client]);
-    assert!(client.state.window.layout().side.unwrap().body.w > area.w);
+    let given = client.state.window.layout().side.unwrap().body;
+    assert!(given.w > area.w || given.h > area.h);
     let text = client.grid.text();
-    assert!(text.contains("echo verify"), "{found:?}: {text}");
+    // The first row of what it asks, and that there's more to read before Allow.
+    assert!(
+        text.contains("It says: Run the setup") && text.contains(" to allow"),
+        "{found:?}: {text}"
+    );
     press_word(&mut client, "⤡");
     settle(&mut core, &mut [&mut client]);
     assert_eq!(client.state.window.layout().side.unwrap().body, area);

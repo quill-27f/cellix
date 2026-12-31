@@ -278,11 +278,12 @@ fn a_resolution_cannot_apply_to_a_comment_edited_since_the_press() {
     );
 }
 
+/// In a window too short for the pane to stand under the file, it covers it.
 #[test]
 fn compact_comments_and_ports_keep_their_tabs_and_never_type_in_the_hidden_editor() {
     use cellix_input::Command::{ShowComments, ShowPorts};
     let (_dir, mut core) = in_view();
-    let mut client = StateClient::attach(&mut core, (64, 32));
+    let mut client = StateClient::attach(&mut core, (64, 16));
     settle(&mut core, &mut [&mut client]);
     let id = client.state.window.active().unwrap();
     panel(&mut client, ShowPorts);

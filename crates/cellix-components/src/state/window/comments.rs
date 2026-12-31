@@ -383,10 +383,10 @@ impl Window {
     }
 
     pub(super) fn toggle_comments(&mut self, replica: &Replica) {
-        if self.side.shows(Panel::Comments) && (!self.compact() || self.side.focused) {
+        if self.side.shows(Panel::Comments) && (!self.side_covers() || self.side.focused) {
             self.close_comments(replica);
         } else {
-            self.side.show(Panel::Comments, self.compact());
+            self.show_panel(Panel::Comments);
         }
     }
 
@@ -461,7 +461,7 @@ impl Window {
         let (last, top, count) = self.comments.with_list(
             shown,
             file.as_deref(),
-            self.compact(),
+            self.short_cards(),
             (area, measure),
             |mut list| {
                 if let Some(selection) = self.comments.words.filter(|s| !s.empty()) {
@@ -532,7 +532,7 @@ impl Window {
     /// A private answer becomes public only on Make a Comment. The
     /// new list may still be on its way when the host returns the id.
     pub(super) fn reveal_answer_comment(&mut self, id: u32) {
-        self.side.show(Panel::Comments, self.compact());
+        self.show_panel(Panel::Comments);
         self.comments.kind = None;
         self.comments.words = None;
         self.comments.lit = Some(id);
@@ -559,7 +559,7 @@ impl Window {
             self.said = Some("Wait for the file to finish opening or saving".into());
             return Vec::new();
         }
-        self.side.show(Panel::Comments, self.compact());
+        self.show_panel(Panel::Comments);
         if self
             .comments
             .kind
@@ -583,7 +583,7 @@ impl Window {
         }
         // In a narrow window the selected card expands to show its
         // controls. Keep them reachable until the pane is put away.
-        self.side.focused = self.compact();
+        self.side.focused = self.side_covers();
         let out = self.open(replica, t.file.clone());
         self.comments.target = Some((t.id, card.revision));
         self.follow_comment(replica);
@@ -914,7 +914,7 @@ impl Window {
         self.comments.undo_keys = false;
         self.comments.target = None;
         self.side.focused = false;
-        if self.compact() {
+        if self.side_covers() {
             self.close_comments(replica);
         }
         self.clear_carets();
@@ -978,7 +978,7 @@ impl Window {
         let (press, button, menu, batch) = self.comments.with_list(
             shown,
             file.as_deref(),
-            self.compact(),
+            self.short_cards(),
             (area, measure),
             |list| {
                 let press = threads::hit(pane, list, self.comments.top, (x, y as u16, y), measure);
@@ -1277,7 +1277,7 @@ impl Window {
                             if *kind == MouseKind::Middle {
                                 self.close_comments(replica);
                             } else {
-                                self.side.show(Panel::Comments, self.compact());
+                                self.show_panel(Panel::Comments);
                             }
                             return Some(Vec::new());
                         }

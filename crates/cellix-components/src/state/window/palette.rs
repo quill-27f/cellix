@@ -677,10 +677,9 @@ impl Open {
 
 impl Window {
     fn task_size(&self) -> (u16, u16) {
-        self.side
-            .open_area(self.size, self.tree_width(), self.compact())
-            .map(|area| self.side.grouped(area))
-            .map_or((80, 24), |area| (area.body.w.max(1), area.body.h.max(1)))
+        let area = self.side.open_area(self.size, self.side_left(), false);
+        let body = self.side.grouped(area).body;
+        (body.w.max(1), body.h.max(1))
     }
 
     /// The query can be edited before the rows arrive. A late reply

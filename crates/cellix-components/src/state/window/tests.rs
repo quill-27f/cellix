@@ -3060,19 +3060,34 @@ fn a_state_split_stands_beside_the_file_and_goes_with_its_own() {
     assert!(status.contains("Not enough room to split"), "{status}");
 }
 
+/// Where the two don't fit side by side the pane stands under the file, whether or not it has
+/// the keyboard, and in a window too short for that it has the window while it does.
 #[test]
-fn the_side_pane_keeps_its_narrow_split_until_windows_can_stack_it() {
+fn the_side_pane_stands_under_the_file_in_a_narrow_window() {
     let mut f = with_program();
     f.window.tree_on = true;
-    for w in 70..84 {
+    for w in 60..88 {
         let out = f.window.resize(&mut f.replica, (w, 20));
         f.take(out);
-        let side = f.window.layout().side.unwrap();
-        let rail = if w < 73 { 0 } else { 4 };
-        assert_eq!(side.divider.x, rail + 44);
-        assert_eq!(side.tabs.x, rail + 45);
-        assert_eq!(side.body, Rect::new(rail + 46, 1, w - rail - 47, 18));
+        assert!(!f.window.side.focused);
+        let layout = f.window.layout();
+        let side = layout.side.unwrap();
+        let rail = if w < 70 { 0 } else { 4 };
+        assert!(side.under, "{w}");
+        assert_eq!(side.tabs, Rect::new(rail, 11, w - rail, 1), "{w}");
+        assert_eq!(side.body, Rect::new(rail + 1, 12, w - rail - 1, 7), "{w}");
+        assert_eq!((layout.tabs.x, layout.tabs.w), (rail, w - rail));
+        assert_eq!(layout.panes[0].bottom(), 11, "{w}");
     }
+    let out = f.window.resize(&mut f.replica, (88, 20));
+    f.take(out);
+    assert!(!f.window.layout().side.unwrap().under);
+    let out = f.window.resize(&mut f.replica, (72, 16));
+    f.take(out);
+    assert!(f.window.layout().side.is_none(), "too short for both");
+    f.window.side.focused = true;
+    let side = f.window.layout().side.unwrap();
+    assert_eq!((side.under, side.tabs.y, side.tabs.w), (false, 0, 68));
 }
 
 #[test]
@@ -3352,9 +3367,12 @@ fn a_state_windows_top_right_opens_its_comments_and_terminal() {
     let cell = at(&f, 0);
     f.press(cell.x + 1, 0);
     assert!(!f.window.side.shows(side::Panel::Comments), "pressed again");
-    // No room beside a tab: none, rather than one over it.
-    let out = f.window.resize(&mut f.replica, (24, 30));
+    // No room beside a tab, in a window too short for the pane to stand under the file: none,
+    // rather than one over it.
+    f.window.side.focused = true;
+    let out = f.window.resize(&mut f.replica, (24, 14));
     f.take(out);
+    assert!(f.window.layout().side.is_some());
     f.draw();
     assert!(!shown(&f), "{}", f.grid.text());
 }

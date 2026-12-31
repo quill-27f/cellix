@@ -30424,6 +30424,27 @@
     "passes": true
   },
   {
+    "id": "state-pane-under",
+    "milestone": 17,
+    "title": "A state window with no room for the side pane beside the file stands it under the file, its row, icons and tabs where the frame's are (#134, #502)",
+    "test": "the_side_pane_stands_under_the_file_as_it_does_on_frames",
+    "passes": true
+  },
+  {
+    "id": "state-pane-under-drag",
+    "milestone": 17,
+    "title": "The line over a side pane under the file drags in a state window to the frame's rows (#134, #502)",
+    "test": "dragging_the_line_over_a_stacked_pane_gives_it_the_frames_rows",
+    "passes": true
+  },
+  {
+    "id": "state-panel-button",
+    "milestone": 17,
+    "title": "A button at a narrow state window's top right hides the pane under the file and shows it (#134, #502)",
+    "test": "the_panel_button_of_a_narrow_window_shows_and_hides_the_pane",
+    "passes": true
+  },
+  {
     "id": "consent-card-words",
     "milestone": 17,
     "title": "The card where an agent asks to start another cuts no word it has room for",

@@ -343,7 +343,12 @@ pub fn field_lift(measure: &dyn Measure) -> f32 {
 
 /// Whether a row has room for a control to stand in it with its words in its middle.
 pub fn roomy(measure: &dyn Measure) -> bool {
-    measure.row_air() >= ROOMY
+    roomy_rows(measure.row_air())
+}
+
+/// The same for rows this many times as tall as the terminal's line.
+pub fn roomy_rows(times: f32) -> bool {
+    times >= ROOMY
 }
 /// The band behind a pointed or picked row of a list, `row` from its first column to its
 /// last and `inset` rows short of its top and foot: `LINE_AIR` in from the line round the

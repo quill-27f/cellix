@@ -12137,3 +12137,23 @@ Reviewed 68 pictures in target/tour-askb-{frame,state}-{cells,pixels}. Both rout
 - The peek at a helper's screen, from its row in the Agents list, isn't in a state window yet: the row shows its tab.
 - On frames too: with pictures on, the card cut words from the middle of its lines ("in th…nd costs its own tokens")
   with rows to spare. It wraps by the width its words take in the grid now, and breaks a long path over two rows.
+
+
+## 2027-01-01: a narrow state window stands the side pane under the file (#502)
+
+- Under 84 columns beside the sidebar a state window squeezed the pane beside the file, and under 70 it hid the file
+  behind it. It stands under the file now, as on frames: 45 % of the rows, more for a conversation, dragged by its line
+  or an empty stretch of its row. Under 80 columns the five icons lead its row, the view showing named beside its icon,
+  and one button at the top right shows or hides the pane. Three tests compare the two routes, one of them every row over
+  the status row at six sizes.
+- A window of 16 rows or fewer gives the pane the window while it has the keyboard, as before.
+- What's opened in the pane from a drawer over a narrow window puts the drawer away: a to-do's discussion opened behind it.
+- The views' own columns stay in every window on the cell tier, as on frames; they went to make room for a narrow split.
+- The pane's edge shows in the accent while it's dragged, beside the file too.
+- A permission card with no room under the file offers to make the pane taller.
+- Tests whose premise was the old narrow layout moved to a window too short to stand the pane under the file:
+  `compact_comments_and_ports_…`, `opening_an_agent_…_at_64_columns` (which runs at both heights) and
+  `state_todo_compact_discussion_…`. The one for "Make this pane taller" (`a_state_acp_card_makes_room_…`) drags the
+  pane narrow, as nothing else makes it so narrow now. `the_rail_leaves_room_…` expects the views' columns at 98 columns too.
+- Left: dragging the pane's tab to stand it under the file in a wide window, which frames keep per workspace (#513), and the
+  views' own column on the cell tier, which looks different from the frame's (#514).

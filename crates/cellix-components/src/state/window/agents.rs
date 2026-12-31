@@ -83,7 +83,7 @@ impl Window {
             return self.close_agents(replica);
         }
         let subscribe = !self.side.has(Panel::Agents);
-        self.side.show(Panel::Agents, self.compact());
+        self.show_panel(Panel::Agents);
         if subscribe {
             self.act_on(replica, SHELL, Action::WatchAgents(true))
         } else {
@@ -161,7 +161,7 @@ impl Window {
                             return Some(self.close_agents(replica));
                         }
                         Some(Hit::Agents) => {
-                            self.side.show(Panel::Agents, self.compact());
+                            self.show_panel(Panel::Agents);
                             return Some(Vec::new());
                         }
                         _ => {}
@@ -303,14 +303,15 @@ impl Window {
         let rows = items(offer.rows, offer.serial, &[]);
         let mut menu = Menu::new(at, rows, measure, screen);
         // On the row under the tab row it would stand on that row's line.
-        if drop || menu.top() == 1 {
+        let under = |row: Rect| menu.top() == row.bottom();
+        let layout = self.layout();
+        if drop || under(layout.tabs) || layout.side.is_some_and(|side| under(side.tabs)) {
             menu.hang(measure, screen);
         }
         // Nor do its sides stand on a sheet's line, as on frames.
         if !measure.in_cells() {
-            let layout = self.layout();
             let mut lines = vec![f32::from(layout.tabs.x), f32::from(layout.tabs.right())];
-            if let Some(side) = layout.side {
+            if let Some(side) = layout.side.filter(|side| !side.under) {
                 let left = f32::from(side.divider.x) + 0.5;
                 lines.extend([left, f32::from(side.tabs.right())]);
             }
