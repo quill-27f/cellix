@@ -2778,7 +2778,13 @@
     "'$ sleep 60' right of a line": 2
   },
   "cells-108-terminal-state": {
-    "'$ printf 'test refuses_once_full ... FAILED\\n\\nthrea' left of a line": 4
+    "'$ printf 'test refuses_once_full ... FAILED\\n\\nthrea' left of a line": 4,
+    "'$ printf 'test refuses_once_full ... FAILED\\n\\nthrea' right of a line": 2,
+    "'$' right of a line": 2,
+    "'Full)\\n'' right of a line": 2,
+    "'d panicked at src/queue.rs:16:9:\\nassertion failed:' right of a line": 2,
+    "'queue.push(4).is_err()\\n' right of a line": 2,
+    "'test refuses_once_full ... FAILED' right of a line": 2
   },
   "cells-11-find-drag": {
     "'› push_back(item)' above a line": 6
@@ -3466,6 +3472,10 @@
     "'$' right of a line": 2,
     "'▸>' right of a line": 3
   },
+  "cells-246-state-layout-code": {
+    "'$' right of a line": 2,
+    "'▸>' right of a line": 3
+  },
   "cells-247-harness-lead-start": {
     "'[✓ Engineering]' above a line": 4,
     "'[✓ Engineering]' right of a line": 5
@@ -3479,6 +3489,12 @@
     "'▸>' right of a line": 3
   },
   "cells-249-layout-narrow": {
+    "'$' right of a line": 2,
+    "'23▎' left of a line": 4,
+    "'24▎/// Returned when the queue is full.' left of a line": 4,
+    "'25▎pub struct Full;' left of a line": 4
+  },
+  "cells-249-state-layout-narrow": {
     "'$' right of a line": 2,
     "'23▎' left of a line": 4,
     "'24▎/// Returned when the queue is full.' left of a line": 4,
