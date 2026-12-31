@@ -11615,5 +11615,11 @@ comes up in the window.
 A picture from the project goes in by its path from the page, `../` where it's outside the page's
 folder. Frames copy such a picture into `images` beside the page.
 
+An open menu hides the text's caret in every state window, as on frames; the page's stood in the
+Style menu's words. The bar, its table picker and its diagrams match frames' pictures. The Style
+and Image menus open a column to the right of frames', which move a menu off the words beside it
+(#157): state windows don't yet, for any menu (#497). The symbols panel fits the window, where
+frames' is cut off at 120 columns.
+
 Not done: a picture from the clipboard, Open in Browser, and Track Changes on a page, which
 still turns to its source.

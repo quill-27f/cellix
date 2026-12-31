@@ -262,7 +262,15 @@ impl Window {
             }
         };
         let screen = Rect::new(0, 0, self.size.0, self.size.1);
-        self.menu = Some(Menu::new((x, below), items, measure, screen));
+        let mut menu = Menu::new((x, below), items, measure, screen);
+        // Its sides stand on neither of the sheet's lines, as on frames.
+        if !measure.in_cells() {
+            let sheet = self.layout().tabs;
+            let lines = [f32::from(sheet.x), f32::from(sheet.right())];
+            let by = crate::measures::clear_of_lines(&lines, menu.edges(), measure);
+            menu.move_along(by, measure, screen);
+        }
+        self.menu = Some(menu);
         Vec::new()
     }
 }

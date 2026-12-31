@@ -297,11 +297,6 @@ fn a_comment_on_a_state_pages_words_quotes_them_as_they_read() {
             repeat: false,
         });
     }
-    let command = |a: &mut StateClient, named| {
-        let state = &mut a.state;
-        let out = (state.window).command(&mut state.replica, named, &cellix_render::CellMeasure);
-        a.out(out.expect("a command a state window has"));
-    };
     command(&mut a, cellix_input::Command::AddComment);
     settle(&mut core, &mut [&mut a]);
     a.typed("By what?");
@@ -348,6 +343,13 @@ fn a_window_from_before_pages_cant_switch_a_file_to_its_source() {
             assert_eq!(rejected, refused, "{command} at 1.{minor}");
         }
     }
+}
+
+/// Runs a command as the palette does.
+fn command(a: &mut StateClient, named: cellix_input::Command) {
+    let state = &mut a.state;
+    let out = (state.window).command(&mut state.replica, named, &cellix_render::CellMeasure);
+    a.out(out.expect("a command a state window has"));
 }
 
 /// Presses `name` on the bar over the page.
@@ -442,6 +444,8 @@ fn a_state_pages_toolbar_puts_in_pictures_and_exports() {
     settle(&mut core, &mut [&mut a]);
     press_word(&mut a, "Last");
     press(&mut a, "Image");
+    // The page's caret doesn't show through what's over it.
+    assert_eq!((a.grid.caret, a.grid.cursor), (None, None));
     press_word(&mut a, "From This Project");
     settle_until(&mut core, &mut [&mut a], |c| {
         text_of(&c[0].grid).contains("one.png")

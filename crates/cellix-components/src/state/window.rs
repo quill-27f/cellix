@@ -1741,10 +1741,15 @@ impl Window {
         if measure.in_cells() {
             popup_theme.popup = theme.popup_ground(true);
         }
+        let picking = self.page_picker.is_some() && self.page_tools_row(replica).is_some();
+        // The keys are the menu's, so no caret shows through it, as on frames.
+        if self.menu.is_some() || picking {
+            (grid.caret, grid.cursor) = (None, None);
+        }
         if let Some(menu) = &self.menu {
             menu.draw(grid, menu.pointer, &popup_theme);
         }
-        if self.page_tools_row(replica).is_some() {
+        if picking {
             self.draw_page_picker(grid, &popup_theme);
         }
         if let Some(picker) = &self.comments.emoji {
