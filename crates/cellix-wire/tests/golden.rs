@@ -2962,6 +2962,7 @@ fn golden_ask() -> Vec<Either> {
         press(
             2,
             Action::Ask(Ask::Start {
+                copy_of: Some(1),
                 from: 4,
                 to: 8,
                 question: "Define".into(),
@@ -2976,6 +2977,7 @@ fn golden_ask() -> Vec<Either> {
         ),
         press(4, Action::CancelAsk { turn: 3 }),
         press(5, Action::Ask(Ask::Integrations)),
+        press(7, Action::Ask(Ask::Comment { turn: 2 })),
         press(
             6,
             Action::Ask(Ask::Open {
@@ -2989,7 +2991,11 @@ fn golden_ask() -> Vec<Either> {
             seq: 3,
             through: 3,
             changes: [
-                Event::Agent(Ok(Cli::Claude)),
+                Event::Agent {
+                    cli: Ok(Cli::Claude),
+                    copy: true,
+                },
+                Event::Comment(7),
                 Event::Started(Cli::Claude),
                 Event::Doing("Reading".into()),
                 Event::Text {

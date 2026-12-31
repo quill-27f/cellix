@@ -140,7 +140,7 @@ impl App {
     /// The Claude Code session working here that a question can be asked in a copy of: the
     /// agent in the side pane, or inside Claude Code the one this pane is in, once its hooks
     /// have said its session.
-    fn copyable_session(&self) -> Option<String> {
+    pub(super) fn copyable_session(&self) -> Option<String> {
         let index = (0..self.dock.sessions.len())
             .filter(|i| self.dock.sessions[*i].agent())
             .find(|i| self.dock.sessions[*i].name == "Claude Code");
@@ -939,6 +939,19 @@ impl App {
         let Some(side) = self.side.take() else {
             return;
         };
+        let Some(id) = self.record_answer(&side) else {
+            return;
+        };
+        self.dock.open = true;
+        self.dock.show_comments();
+        self.lit_thread = Some(id);
+        self.show_lit_comment(id);
+        self.say("Made a comment of the question and its answer. Reply to send it on");
+    }
+
+    /// The host owns both the question and the agent's reply. Only the
+    /// asking window should change which pane and comment it is showing.
+    pub(super) fn record_answer(&mut self, side: &Side) -> Option<u32> {
         let author = side.cli.map_or("Agent", Cli::name).to_string();
         let question = self.side_question_words(&side.asked);
         let reply = Reply::new(author, side.answer.trim().to_string());
@@ -949,9 +962,7 @@ impl App {
                 range,
                 file,
             } => {
-                let Some(editor) = self.editors.get(*editor) else {
-                    return;
-                };
+                let editor = self.editors.get(*editor)?;
                 let rope = editor.buffer.rope();
                 let line = rope.char_to_line(range.0.min(rope.len_chars())) + 1;
                 let whole: String = rope
@@ -1009,11 +1020,7 @@ impl App {
         });
         self.threads_seen = None;
         self.save_threads();
-        self.dock.open = true;
-        self.dock.show_comments();
-        self.lit_thread = Some(id);
-        self.show_lit_comment(id);
-        self.say("Made a comment of the question and its answer. Reply to send it on");
+        Some(id)
     }
 
     /// Keeps the question and its answer in the document's own Notes entry, outside it, so
@@ -1197,19 +1204,7 @@ impl App {
                 }
             }
             About::Page { file, .. } => {
-                rows.push(Row::Words(file.to_string()));
-                if !side.quote.trim().is_empty() {
-                    for line in threads::wrap(
-                        &format!("The words the question is on: {}", side.quote),
-                        width,
-                        measure,
-                    ) {
-                        rows.push(Row::Words(line));
-                    }
-                }
-                rows.push(Row::Words(
-                    "The whole document is sent with the question.".to_string(),
-                ));
+                return cellix_components::ask::page_preview(file, &side.quote, width, measure);
             }
             About::Output { tab, text, .. } => {
                 rows.push(Row::Words(format!("{tab}'s output")));

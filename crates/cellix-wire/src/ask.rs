@@ -86,7 +86,13 @@ pub enum Ask {
         turn: u64,
         address: String,
     },
+    /// Only a completed turn on this link can become a comment.
+    Comment {
+        turn: u64,
+    },
     Start {
+        /// The serial of the offer. The session itself stays on the host.
+        copy_of: Option<u64>,
         from: u64,
         to: u64,
         question: String,
@@ -106,7 +112,11 @@ pub struct Answer {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Event {
-    Agent(Result<Cli, Option<Cli>>),
+    Agent {
+        cli: Result<Cli, Option<Cli>>,
+        copy: bool,
+    },
+    Comment(u32),
     Started(Cli),
     Doing(String),
     /// Replace the suffix starting at this UTF-8 byte. Zero starts an answer over.
