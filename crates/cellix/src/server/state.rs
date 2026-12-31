@@ -1013,7 +1013,7 @@ impl Link {
             });
             watched.cells = None;
             if let Some(book) = app.state_notebook(*id).filter(|_| self.notebooks) {
-                let cells = state_notebook::whole(*id, book, &mut watched.cells);
+                let cells = state_notebook::whole(*id, &book, &mut watched.cells);
                 objects.push(Object::Notebook(cells));
             }
         }
@@ -1498,7 +1498,7 @@ impl Link {
             }
             // With the edit that numbered them, so none lands under another cell.
             if let Some(book) = app.state_notebook(*id).filter(|_| self.notebooks)
-                && let Some(cells) = state_notebook::changed(*id, book, &mut watched.cells)
+                && let Some(cells) = state_notebook::changed(*id, &book, &mut watched.cells)
             {
                 changes.push(Change::Notebook(cells));
             }
@@ -2046,6 +2046,9 @@ impl Link {
                     ))
                 }
             }
+            Action::Cells(press) if self.notebooks => app
+                .state_cells(id, press)
+                .map_err(|why| (Outcome::Rejected, why)),
             Action::Command(command) => app
                 .state_command(id, &command, act.revision)
                 .map_err(|why| (Outcome::Rejected, why)),
@@ -2740,6 +2743,7 @@ impl Link {
             | Action::ReviewWith(_)
             | Action::Review(_)
             | Action::Replace { .. }
+            | Action::Cells(_)
             | Action::Unknown(_) => {
                 Err((Outcome::Rejected, "Not something this server does".into()))
             }

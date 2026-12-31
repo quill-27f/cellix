@@ -4,11 +4,19 @@
 use std::collections::BTreeMap;
 
 use cellix_doc::notebook::{self, Cells as _, Notebook};
-use cellix_wire::notebook::{Cell, Cells, Kind, MOST_BYTES, MOST_LINE, Output};
+use cellix_wire::notebook::{Cell, Cells, Kernel, Kind, MOST_BYTES, MOST_LINE, Output};
 use cellix_wire::state::ObjectId;
 
 /// Those of a notebook's cells with something under them.
 type Under = BTreeMap<u32, Cell>;
+
+/// A notebook as the App has it now.
+pub(crate) struct Book<'a> {
+    pub(crate) book: &'a Notebook,
+    /// `Editor::page_stamp`.
+    pub(crate) stamp: u64,
+    pub(crate) kernel: Kernel,
+}
 
 /// What a window holds of them, and `Editor::page_stamp` as they were read: reading them again
 /// goes through everything printed.
@@ -16,6 +24,7 @@ type Under = BTreeMap<u32, Cell>;
 pub(super) struct Told {
     stamp: u64,
     cells: Under,
+    kernel: Kernel,
 }
 
 const LEFT_OUT: &str = "Not shown here: this notebook printed too much";
@@ -69,48 +78,51 @@ fn under(book: &Notebook) -> Under {
 }
 
 /// The whole of it, for a window that holds nothing of it.
-pub(super) fn whole(
-    id: ObjectId,
-    (book, stamp): (&Notebook, u64),
-    told: &mut Option<Told>,
-) -> Cells {
-    let now = under(book);
-    let cells = now.iter().map(|(n, cell)| (*n, cell.clone())).collect();
-    *told = Some(Told { stamp, cells: now });
+pub(super) fn whole(id: ObjectId, now: &Book, told: &mut Option<Told>) -> Cells {
+    let cells = under(now.book);
+    let sent = cells.iter().map(|(n, cell)| (*n, cell.clone())).collect();
+    *told = Some(Told {
+        stamp: now.stamp,
+        cells,
+        kernel: now.kernel.clone(),
+    });
     Cells {
         id,
         whole: true,
-        cells,
+        cells: sent,
+        kernel: Some(now.kernel.clone()),
     }
 }
 
-/// What changed under its cells since `told`, or all of it where nothing was. A cell with
-/// nothing under it now is an empty one.
-pub(super) fn changed(
-    id: ObjectId,
-    (book, stamp): (&Notebook, u64),
-    told: &mut Option<Told>,
-) -> Option<Cells> {
+/// What changed since `told`, or all of it where nothing was. A cell with nothing under it now
+/// is an empty one.
+pub(super) fn changed(id: ObjectId, now: &Book, told: &mut Option<Told>) -> Option<Cells> {
     let Some(held) = told else {
-        return Some(whole(id, (book, stamp), told));
+        return Some(whole(id, now, told));
     };
-    if held.stamp == stamp {
-        return None;
+    // A kernel starts and stops with nothing printed.
+    let kernel = (held.kernel != now.kernel).then(|| now.kernel.clone());
+    if let Some(kernel) = &kernel {
+        held.kernel = kernel.clone();
     }
-    held.stamp = stamp;
-    let held = &mut held.cells;
-    let now = under(book);
-    let mut cells: Vec<(u32, Cell)> = (now.iter())
-        .filter(|(n, cell)| held.get(n) != Some(cell))
-        .map(|(n, cell)| (*n, cell.clone()))
-        .collect();
-    let gone = held.keys().filter(|n| !now.contains_key(n));
-    cells.extend(gone.map(|n| (*n, Cell::default())));
-    *held = now;
-    (!cells.is_empty()).then_some(Cells {
+    let mut cells: Vec<(u32, Cell)> = Vec::new();
+    if held.stamp != now.stamp {
+        held.stamp = now.stamp;
+        let all = under(now.book);
+        cells.extend(
+            (all.iter())
+                .filter(|(n, cell)| held.cells.get(n) != Some(cell))
+                .map(|(n, cell)| (*n, cell.clone())),
+        );
+        let gone = held.cells.keys().filter(|n| !all.contains_key(n));
+        cells.extend(gone.map(|n| (*n, Cell::default())));
+        held.cells = all;
+    }
+    (kernel.is_some() || !cells.is_empty()).then_some(Cells {
         id,
         whole: false,
         cells,
+        kernel,
     })
 }
 

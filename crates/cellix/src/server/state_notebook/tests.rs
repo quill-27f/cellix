@@ -1,4 +1,5 @@
 use super::*;
+use crate::server::Core;
 use crate::server::state_harness::*;
 
 const BOOK: &str = r##"{
@@ -69,15 +70,21 @@ fn a_state_window_shows_a_notebook_and_what_it_printed_as_frames_do() {
 #[test]
 fn a_notebooks_cells_go_whole_once_and_then_as_they_change() {
     let mut told = None;
+    let kernel = Kernel::default();
+    let at = |book, stamp| Book {
+        book,
+        stamp,
+        kernel: kernel.clone(),
+    };
     let first = book(&[code("one", 1), code("two", 2)]);
-    let sent = changed(7, (&first, 1), &mut told).unwrap();
+    let sent = changed(7, &at(&first, 1), &mut told).unwrap();
     assert!(sent.whole && sent.cells.len() == 2);
-    assert_eq!(changed(7, (&first, 2), &mut told), None);
+    assert_eq!(changed(7, &at(&first, 2), &mut told), None);
     let mut cleared = code("", 0);
     cleared["outputs"] = serde_json::json!([]);
     cleared["execution_count"] = serde_json::Value::Null;
     let next = book(&[code("one", 1), cleared]);
-    let sent = changed(7, (&next, 3), &mut told).unwrap();
+    let sent = changed(7, &at(&next, 3), &mut told).unwrap();
     assert_eq!(
         (sent.whole, sent.cells),
         (false, vec![(1, Cell::default())])
@@ -137,4 +144,142 @@ fn a_cell_run_on_the_server_shows_its_result_in_a_state_window() {
     settle_until(&mut core, &mut [&mut a], |c| {
         c[0].grid.text().contains("python  [41]")
     });
+}
+
+/// Answers each job at once with the first line of its code.
+#[cfg(unix)]
+const ECHO: &str = "import json, sys\n\
+    def say(**said): print(json.dumps(said), flush=True)\n\
+    say(ready=True)\n\
+    for n, line in enumerate(sys.stdin):\n\
+    \x20   job = json.loads(line)\n\
+    \x20   words = 'ran ' + job['code'].splitlines()[0]\n\
+    \x20   say(id=job['id'], output={'output_type': 'stream', 'name': 'stdout', 'text': words})\n\
+    \x20   say(id=job['id'], done=True, count=41 + n)\n\
+    say(gone=True)\n";
+
+#[cfg(unix)]
+fn with_kernel() -> (tempfile::TempDir, Core, StateClient) {
+    let (dir, mut core) = core_with(&[("run.ipynb", BOOK)]);
+    let runner = dir.path().join("runner.py");
+    std::fs::write(&runner, ECHO).unwrap();
+    let command = ["python3", "-I", runner.to_str().unwrap()].map(String::from);
+    core.app_mut().run_cells_with(command.to_vec());
+    let mut a = StateClient::attach(&mut core, (130, 40));
+    shows(&mut core, &mut a, "epoch two loss");
+    (dir, core, a)
+}
+
+fn shows(core: &mut Core, a: &mut StateClient, words: &str) {
+    settle_until(core, &mut [a], |c| c[0].grid.text().contains(words));
+}
+
+#[cfg(unix)]
+fn enter(a: &mut StateClient, mods: cellix_wire::Mods) {
+    a.input(cellix_wire::Input::Key {
+        key: cellix_wire::Key::Enter,
+        mods,
+        repeat: false,
+    });
+}
+
+/// Shift+Enter runs the cell and goes to the next, Ctrl+Enter stays, and the bar runs them all,
+/// with the kernel's words as frames have them.
+#[cfg(unix)]
+#[test]
+fn a_state_window_runs_a_notebooks_cells_by_key_and_from_its_bar() {
+    use cellix_wire::Mods;
+    let (_dir, mut core, mut a) = with_kernel();
+    assert!(a.grid.row_text(1).contains("python3, not started"));
+    press_word(&mut a, "import torch");
+    let shift = Mods {
+        shift: true,
+        ..Mods::default()
+    };
+    enter(&mut a, shift);
+    shows(&mut core, &mut a, "ran import torch");
+    assert!(a.grid.text().contains("epoch two loss"), "the other stays");
+    // On to the next cell, which Ctrl+Enter runs in turn.
+    let ctrl = Mods {
+        ctrl: true,
+        ..Mods::default()
+    };
+    enter(&mut a, ctrl);
+    shows(&mut core, &mut a, "ran again()");
+    shows(&mut core, &mut a, "python3, idle");
+    let mut frame = FrameClient::attach(&mut core, (130, 40));
+    frame.settle(&mut core);
+    let area = a.state.window.layout().tabs;
+    let bar = |grid: &cellix_render::Grid| {
+        page(grid, cellix_render::Rect::new(area.x, 1, area.w, 1)).remove(0)
+    };
+    assert_eq!(bar(&a.grid), bar(frame.mirror.grid()));
+}
+
+/// A cell someone changed before the press came isn't run, and why is said. One that only
+/// moved is.
+#[cfg(unix)]
+#[test]
+fn a_cell_changed_before_the_press_came_isnt_run() {
+    use cellix_wire::notebook::{Press, digest};
+    use cellix_wire::state::Action;
+    let (_dir, mut core, mut a) = with_kernel();
+    let id = a.state.replica.shell.tabs[0].id;
+    let mut press = |core: &mut Core, press| {
+        let replica = &a.state.replica;
+        let out = a.state.window.act_on(replica, id, Action::Cells(press));
+        a.out(out);
+        settle(core, &mut [&mut a]);
+    };
+    let seen = digest(["something else()"]);
+    press(
+        &mut core,
+        Press::Run {
+            line: 9,
+            code: seen,
+        },
+    );
+    press(&mut core, Press::All { code: seen });
+    assert!(core.app().kernels_busy().is_empty(), "nothing ran");
+    // Named by a line it's no longer on.
+    let code = digest(["again()"]);
+    press(&mut core, Press::Run { line: 0, code });
+    shows(&mut core, &mut a, "ran again()");
+    assert!(a.grid.text().contains("epoch one loss"));
+}
+
+/// Add Code Cell shows at once, before the server answers, and its cell runs.
+#[cfg(unix)]
+#[test]
+fn a_cell_added_in_a_state_window_shows_at_once_and_runs() {
+    let (_dir, mut core, mut a) = with_kernel();
+    press_word(&mut a, "again()");
+    let area = a.state.window.layout().tabs;
+    let row = cellix_render::Rect::new(area.x, 1, area.w, 1);
+    let bar = cellix_components::toolbar::Bar::Notebook(0);
+    let placed = cellix_components::toolbar::layout(row, bar);
+    let add = (placed.iter()).find(|p| p.tool == cellix_components::toolbar::Tool::AddCode);
+    let x = f32::from(add.unwrap().x) + 1.0;
+    for kind in [cellix_wire::MouseKind::Left, cellix_wire::MouseKind::Up] {
+        a.input(cellix_wire::Input::Mouse {
+            kind,
+            x,
+            y: 1.5,
+            steps: 1,
+            mods: Default::default(),
+        });
+    }
+    a.input(cellix_wire::Input::Text("fresh()".into()));
+    assert!(a.grid.text().contains("fresh()"), "{}", a.grid.text());
+    let ctrl = cellix_wire::Mods {
+        ctrl: true,
+        ..Default::default()
+    };
+    enter(&mut a, ctrl);
+    shows(&mut core, &mut a, "ran fresh()");
+    let text = a.grid.text();
+    assert!(
+        text.contains("epoch one loss") && text.contains("epoch two loss"),
+        "{text}"
+    );
 }

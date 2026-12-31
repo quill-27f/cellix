@@ -2900,6 +2900,11 @@ impl Window {
     }
 
     fn key(&mut self, replica: &mut Replica, key: Key, mods: Mods) -> Vec<Out> {
+        // Jupyter's Ctrl+Enter, before any binding, as on frames.
+        if key == Key::Enter && mods.ctrl && self.in_notebook(replica) {
+            let run = cellix_input::Command::RunCell;
+            return (self.notebook_command(replica, run, false)).unwrap_or_default();
+        }
         // What a shortcut does is the view's bindings' say (1.38), as the frame App reads
         // its keys: the person's first, then cellix-input's defaults unless they replaced them.
         if mods.ctrl || mods.cmd || mods.alt || matches!(key, Key::F(_)) {
@@ -2974,6 +2979,9 @@ impl Window {
             return Some(out);
         }
         if let Some(out) = self.preview_command(replica, command) {
+            return Some(out);
+        }
+        if let Some(out) = self.notebook_command(replica, command, false) {
             return Some(out);
         }
         Some(match command {

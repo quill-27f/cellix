@@ -631,13 +631,31 @@ impl App {
             .map(|p| p.path.as_path())
     }
 
-    /// The notebook of document `id`, and a number that changes with what its page shows.
-    pub(crate) fn state_notebook(
-        &self,
-        id: ObjectId,
-    ) -> Option<(&cellix_doc::notebook::Notebook, u64)> {
+    /// The notebook of document `id`, a number that changes with what its page shows, and its
+    /// kernel.
+    pub(crate) fn state_notebook(&self, id: ObjectId) -> Option<crate::server::Book<'_>> {
         let editor = &self.editors[self.state_index(id)?];
-        Some((editor.notebook.as_ref()?, editor.page_stamp()))
+        Some(crate::server::Book {
+            book: editor.notebook.as_ref()?,
+            stamp: editor.page_stamp(),
+            kernel: self.kernel_of(editor)?,
+        })
+    }
+
+    /// A press on the notebook `target`, from a window that showed its page.
+    pub(crate) fn state_cells(
+        &mut self,
+        target: ObjectId,
+        press: cellix_wire::notebook::Press,
+    ) -> Result<(), String> {
+        let index = self.state_index(target).ok_or("That file was closed")?;
+        self.state_in_view(index)?;
+        if self.panes.is_empty() {
+            return Err("No pane to run it in".into());
+        }
+        self.in_front(Some(index), |app| {
+            app.as_let_through(|app| app.window_cells(press))
+        })
     }
 
     pub(crate) fn state_buffer(&self, id: ObjectId) -> Option<&Buffer> {

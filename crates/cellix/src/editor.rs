@@ -1553,10 +1553,7 @@ impl Editor {
             library: Some(&self.library),
             dark: self.dark.get(),
             built: self.built.as_deref(),
-            notebook: match &self.notebook {
-                Some(book) => Some(book),
-                None => self.told.as_deref(),
-            },
+            notebook: self.cells(),
             wide,
             zoom,
             ..Extras::default()
@@ -1859,6 +1856,14 @@ impl Editor {
     /// then.
     pub fn page_stamp(&self) -> u64 {
         self.forgotten.get()
+    }
+
+    /// What stands under a notebook's cells: its own, or what a window was told.
+    fn cells(&self) -> Option<&dyn cellix_doc::notebook::Cells> {
+        match &self.notebook {
+            Some(book) => Some(book),
+            None => self.told.as_deref(),
+        }
     }
 
     /// What stands under the cells of a notebook the server holds.
@@ -4575,7 +4580,7 @@ impl Editor {
     /// The cell a source line is in, as its marker's line, what it says of itself and its
     /// code. None for a line that isn't in a code cell.
     pub fn code_cell_at(&self, line: usize) -> Option<(usize, Marker, String)> {
-        self.notebook.as_ref()?;
+        self.cells()?;
         let last = self.buffer.rope().len_lines();
         let top = (0..=line.min(last.saturating_sub(1)))
             .rev()
@@ -4635,10 +4640,7 @@ impl Editor {
     /// Adds a cell after the one the caret is in, with the caret ready in it.
     pub fn insert_cell(&mut self, code: bool) {
         self.stand_whole();
-        let language = self
-            .notebook
-            .as_ref()
-            .map_or("python", |n| n.language.as_str());
+        let language = self.cells().map_or("python", |cells| cells.language());
         let cell = if code {
             cellix_doc::notebook::new_code_cell(language)
         } else {

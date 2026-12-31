@@ -3,7 +3,8 @@
 //! agent keeps the same tools.
 
 use cellix_input::Format;
-use cellix_render::{Bounds, Font, Grid, Icon, Paint, Rect, Rgb, Style, units};
+use cellix_render::{Bounds, Font, Grid, Icon, Measure, Paint, Rect, Rgb, Style, units};
+use cellix_wire::notebook::Doing;
 
 use crate::theme::Theme;
 
@@ -47,6 +48,11 @@ const WIDTH: u16 = 3;
 const GAP: u16 = 1;
 /// How wide the paragraph style's button is.
 const STYLES_WIDTH: u16 = 12;
+/// The size of the words about a notebook's kernel, on its bar.
+pub const KERNEL_WORDS_SIZE: u8 = 90;
+/// The most characters of a kernel's name they show, and of cells they count.
+const KERNEL_NAME: usize = 24;
+const KERNEL_CELLS: usize = 99;
 /// Icons are drawn at this share of a row.
 const ICON_SIZE: f32 = cellix_render::GLYPH;
 const MARK_SIZE: u8 = 100;
@@ -265,6 +271,69 @@ pub fn kernel_words_fit(row: Rect, bar: Bar) -> bool {
     ];
     let wanted: usize = parts.into_iter().chain(all).map(usize::from).sum();
     wanted <= usize::from(row.w)
+}
+
+/// A kernel's name, cut where it's long.
+pub fn kernel_name(name: &str) -> String {
+    let mut shown: String = name.chars().take(KERNEL_NAME).collect();
+    if name.chars().nth(KERNEL_NAME).is_some() {
+        shown.pop();
+        shown.push('…');
+    }
+    shown
+}
+
+/// What the kernel called `name` is doing with `runs` cells. A long name is cut, and more than
+/// `KERNEL_CELLS` cells are said to be so, since the bar keeps room for these words at their
+/// longest (`kernel_words_width`).
+pub fn kernel_words(name: &str, started: bool, runs: usize) -> String {
+    let shown = kernel_name(name);
+    match runs {
+        0 if started => format!("{shown}, idle"),
+        0 => format!("{shown}, not started"),
+        1 => format!("{shown}, running"),
+        many if many > KERNEL_CELLS => format!("{shown}, running {KERNEL_CELLS}+ cells"),
+        many => format!("{shown}, running {many} cells"),
+    }
+}
+
+/// The cells those words take at their longest, as letters in cells and as they're painted.
+pub fn kernel_words_width(name: &str, measure: &dyn Measure) -> u16 {
+    let font = Font {
+        size: KERNEL_WORDS_SIZE,
+        ..Font::default()
+    };
+    let widest = [(true, 0), (false, 0), (true, 1), (true, KERNEL_CELLS + 1)]
+        .map(|(started, runs)| kernel_words(name, started, runs))
+        .iter()
+        .map(|words| measure.width(words, font).max(words.chars().count() as f32))
+        .fold(0.0, f32::max);
+    widest.ceil() as u16
+}
+
+/// What a kernel is said to be doing, on the bar and in its menu.
+pub fn kernel_said(name: &str, doing: &Doing) -> String {
+    match doing {
+        Doing::NotStarted => kernel_words(name, false, 0),
+        Doing::Idle => kernel_words(name, true, 0),
+        Doing::Running(runs) => kernel_words(name, true, *runs as usize),
+        Doing::Stopping => format!("{}, stopping", kernel_name(name)),
+        Doing::MayRun => format!("{}, may still run", kernel_name(name)),
+        Doing::Unknown => kernel_name(name),
+    }
+}
+
+/// Those words, right-aligned on the bar in `row`, where there's room for them.
+pub fn draw_kernel_words(grid: &mut Grid, row: Rect, bar: Bar, words: &str, theme: &Theme) {
+    if !kernel_words_fit(row, bar) {
+        return;
+    }
+    let quiet = Style {
+        fg: theme.status.fg,
+        ..theme.breadcrumb
+    };
+    let right = row.right().saturating_sub(KERNEL_WORDS_END);
+    grid.label_right(right, row.y, words, quiet, KERNEL_WORDS_SIZE);
 }
 
 /// The buttons that fit in `row`, styles first and Export at the far end.

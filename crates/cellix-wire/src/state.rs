@@ -1387,6 +1387,8 @@ pub enum Action {
         start: u32,
         choice: crate::source::Choice,
     },
+    /// On a notebook's document (1.107).
+    Cells(crate::notebook::Press),
     #[serde(untagged)]
     Unknown(rmpv::Value),
 }

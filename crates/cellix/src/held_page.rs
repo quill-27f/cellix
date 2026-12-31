@@ -3,11 +3,10 @@
 //! diagrams are left as their source until the server sends them
 //! (docs/plans/client-drawing.md, section 10).
 
-use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use cellix_components::document::{Document, Documents, Edit, Insert};
+use cellix_components::document::{Document, Documents, Edit, Insert, Notebook};
 use cellix_components::margin::Edited;
 use cellix_components::panels::SYMBOLS;
 use cellix_components::theme::Theme;
@@ -18,7 +17,7 @@ use cellix_input::{Command, Format};
 use cellix_lang::Registry;
 use cellix_render::{Grid, Measure, Rect};
 use cellix_review::LineChange;
-use cellix_wire::notebook::{Cell, Kind};
+use cellix_wire::notebook::{Cell, Kind, digest};
 
 use crate::editor::{Editor, Marks};
 use crate::rendered::Dialect;
@@ -49,15 +48,19 @@ impl Documents for HeldPages {
 
 /// What the server said stands under a notebook's cells.
 #[derive(Debug)]
-struct Told(Rc<BTreeMap<u32, Cell>>);
+struct Told(Rc<Notebook>);
 
 impl Told {
     fn cell(&self, cell: usize) -> Option<&Cell> {
-        self.0.get(&u32::try_from(cell).ok()?)
+        self.0.cells.get(&u32::try_from(cell).ok()?)
     }
 }
 
 impl Cells for Told {
+    fn language(&self) -> &str {
+        &self.0.kernel.language
+    }
+
     fn count(&self, cell: usize) -> Option<u64> {
         self.cell(cell)?.count
     }
@@ -81,7 +84,7 @@ impl Cells for Told {
 
 struct HeldPage {
     name: PathBuf,
-    cells: Option<Rc<BTreeMap<u32, Cell>>>,
+    notebook: Option<Rc<Notebook>>,
     measure: Rc<dyn Measure>,
     editor: Editor,
 }
@@ -121,7 +124,7 @@ impl HeldPage {
         let editor = Self::editor(&name, &measure, "");
         Self {
             name,
-            cells: None,
+            notebook: None,
             measure,
             editor,
         }
@@ -139,7 +142,7 @@ impl HeldPage {
     }
 
     fn tell(&mut self) {
-        let told = self.cells.clone().map(|cells| Rc::new(Told(cells)) as _);
+        let told = self.notebook.clone().map(|book| Rc::new(Told(book)) as _);
         self.editor.tell_cells(told);
     }
 
@@ -192,15 +195,32 @@ impl Document for HeldPage {
         self.tell();
     }
 
-    fn cells(&mut self, cells: Option<&Rc<BTreeMap<u32, Cell>>>) {
-        let same = match (&self.cells, cells) {
+    fn set_notebook(&mut self, notebook: Option<&Rc<Notebook>>) {
+        let same = match (&self.notebook, notebook) {
             (Some(held), Some(new)) => Rc::ptr_eq(held, new),
             (held, new) => held.is_none() && new.is_none(),
         };
         if !same {
-            self.cells = cells.cloned();
+            self.notebook = notebook.cloned();
             self.tell();
         }
+    }
+
+    fn cell(&self) -> Option<(u32, u64)> {
+        let head = self.editor.selections.primary().head;
+        let line = self.editor.buffer.rope().char_to_line(head);
+        let (_, _, code) = self.editor.code_cell_at(line)?;
+        Some((u32::try_from(line).ok()?, digest([code.as_str()])))
+    }
+
+    fn all_cells(&self) -> Option<u64> {
+        let cells = self.editor.code_cells();
+        let codes = cells.iter().map(|(_, code)| code.as_str());
+        (!cells.is_empty()).then(|| digest(codes))
+    }
+
+    fn next_cell(&mut self, area: Rect) {
+        self.editor.go_to_next_cell(area);
     }
 
     fn set(&mut self, text: &str, anchor: u64, head: u64) {
@@ -289,6 +309,7 @@ impl Document for HeldPage {
                     }
                 }
                 Insert::Image(path) => editor.insert_image(&path),
+                Insert::Cell { code } => editor.insert_cell(code),
                 Insert::Diagram(index) => {
                     if let Some((_, language, source)) = TEMPLATES.get(index) {
                         editor.insert_diagram(language, source);

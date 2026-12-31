@@ -62,4 +62,62 @@ pub struct Cells {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub whole: bool,
     pub cells: Vec<(u32, Cell)>,
+    /// The notebook's kernel, where the window doesn't have it as it is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kernel: Option<Kernel>,
+}
+
+/// What a kernel is doing.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Doing {
+    #[default]
+    NotStarted,
+    Idle,
+    /// With this many cells sent and not done.
+    Running(u32),
+    Stopping,
+    /// It was told to stop, and nobody saw it end.
+    MayRun,
+    #[serde(other)]
+    Unknown,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Kernel {
+    pub name: String,
+    /// What a new cell is written in.
+    pub language: String,
+    pub doing: Doing,
+}
+
+/// What a person does to a notebook. Its code is what the window showed (`digest`): the server
+/// runs no other, as someone may have changed it on the way.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Press {
+    /// Runs the code cell line `line` is in.
+    Run {
+        line: u32,
+        code: u64,
+    },
+    All {
+        code: u64,
+    },
+    Interrupt,
+    Restart,
+    Clear,
+    #[serde(other)]
+    Unknown,
+}
+
+/// A number for the code of these cells in their order, the same in every version: FNV-1a over
+/// each one's bytes and its end.
+pub fn digest<'a>(cells: impl IntoIterator<Item = &'a str>) -> u64 {
+    let mut hash = 0xcbf2_9ce4_8422_2325_u64;
+    for code in cells {
+        // 0xff ends a cell: it's in no text.
+        for byte in code.bytes().chain([0xff]) {
+            hash = (hash ^ u64::from(byte)).wrapping_mul(0x100_0000_01b3);
+        }
+    }
+    hash
 }

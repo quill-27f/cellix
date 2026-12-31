@@ -2745,8 +2745,8 @@ fn golden_preview() -> Vec<Either> {
 }
 
 fn golden_notebook() -> Vec<Either> {
-    use cellix_wire::notebook::{Cell, Cells, Kind, Output};
-    use cellix_wire::state::{Change, Delta};
+    use cellix_wire::notebook::{Cell, Cells, Doing, Kernel, Kind, Output, Press};
+    use cellix_wire::state::{Act, Action, Change, Delta};
     let ran = Cell {
         count: Some(41),
         running: false,
@@ -2772,18 +2772,37 @@ fn golden_notebook() -> Vec<Either> {
             id: 33,
             whole,
             cells,
+            kernel: whole.then(|| Kernel {
+                name: "python3".into(),
+                language: "python".into(),
+                doing: Doing::Running(2),
+            }),
         })
     };
-    vec![Either::Server(ServerMsg::Delta(Delta {
-        epoch: 3,
-        base: 22,
-        seq: 23,
-        through: 9,
-        changes: vec![
-            told(true, vec![(1, ran), (2, waits)]),
-            told(false, vec![(2, Cell::default())]),
-        ],
-    }))]
+    let press = |serial, press| {
+        Either::Client(ClientMsg::Act(Act {
+            epoch: 3,
+            serial,
+            target: 33,
+            revision: 4,
+            action: Action::Cells(press),
+        }))
+    };
+    let run = Press::Run { line: 7, code: 99 };
+    vec![
+        press(30, run),
+        press(31, Press::Interrupt),
+        Either::Server(ServerMsg::Delta(Delta {
+            epoch: 3,
+            base: 22,
+            seq: 23,
+            through: 9,
+            changes: vec![
+                told(true, vec![(1, ran), (2, waits)]),
+                told(false, vec![(2, Cell::default())]),
+            ],
+        })),
+    ]
 }
 
 fn golden_vim() -> Vec<Either> {

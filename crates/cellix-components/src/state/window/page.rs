@@ -63,6 +63,14 @@ impl Window {
         self.page.documents = with;
     }
 
+    /// Asks what this client's pages are measured by.
+    pub(super) fn page_measure<T>(&self, ask: impl FnOnce(&dyn Measure) -> T) -> T {
+        match &self.page.measure {
+            Some(measure) => ask(&**measure),
+            None => ask(&cellix_render::CellMeasure),
+        }
+    }
+
     /// Whether `id` is shown as its page here: a file the server has as one, short enough, in
     /// a client that can. Its suggestions and Vim's keys are its source's for now.
     pub(super) fn as_page(&self, replica: &Replica, id: ObjectId) -> bool {
@@ -78,7 +86,7 @@ impl Window {
                 // Without its cells a notebook's hidden lines would show among its words.
                 let book = (replica.shell.tabs.iter())
                     .any(|t| t.id == id && t.path.to_ascii_lowercase().ends_with(".ipynb"));
-                d.known && d.head.bytes <= MOST && (!book || d.cells.is_some())
+                d.known && d.head.bytes <= MOST && (!book || d.notebook.is_some())
             })
     }
 
@@ -182,7 +190,7 @@ impl Window {
         open.page.set(&text, anchor, head);
         // In the batch of the text that numbered them, so they're under the right cells.
         open.page
-            .cells(replica.doc(id).and_then(|d| d.cells.as_ref()));
+            .set_notebook(replica.doc(id).and_then(|d| d.notebook.as_ref()));
         open.doc = doc.clone();
         open.at = at;
         // The caret moved in the same text, as Find and Go to Line move it. In text someone
@@ -211,6 +219,10 @@ impl Window {
         key: Key,
         extend: bool,
     ) -> Option<Vec<Out>> {
+        // Jupyter's: Shift+Enter runs the cell and moves on.
+        if key == Key::Enter && extend && self.in_notebook(replica) {
+            return self.notebook_command(replica, Command::RunCell, true);
+        }
         let go = |direction| Command::Move(direction, extend);
         let command = match key {
             Key::Char(c) => Command::Type(c),
@@ -230,6 +242,68 @@ impl Window {
             _ => return None,
         };
         self.page_command(replica, command)
+    }
+
+    /// Whether the page in use is a notebook's.
+    pub(super) fn in_notebook(&self, replica: &Replica) -> bool {
+        let doc = self.page_in_use(replica).and_then(|id| replica.doc(id));
+        doc.is_some_and(|doc| doc.notebook.is_some())
+    }
+
+    /// A notebook's command. The server has its kernel, so it runs the cells: only the code
+    /// shown here as this was pressed. None for any other command, and with no notebook in use.
+    pub(super) fn notebook_command(
+        &mut self,
+        replica: &Replica,
+        command: Command,
+        advance: bool,
+    ) -> Option<Vec<Out>> {
+        use cellix_wire::notebook::Press;
+        let plain = match command {
+            Command::RunCell | Command::RunAllCells => None,
+            Command::InterruptKernel => Some(Press::Interrupt),
+            Command::RestartKernel => Some(Press::Restart),
+            Command::ClearOutputs => Some(Press::Clear),
+            _ => return None,
+        };
+        let id = (self.over().is_none() && self.in_notebook(replica))
+            .then(|| self.page_in_use(replica))
+            .flatten();
+        let Some(id) = id else {
+            self.said = Some("Open a notebook to do that".into());
+            return Some(Vec::new());
+        };
+        let all = command == Command::RunAllCells;
+        let mut press = plain;
+        if plain.is_none() {
+            let mut out = self.page_edit(replica, false, |page, area| {
+                press = if all {
+                    page.all_cells().map(|code| Press::All { code })
+                } else {
+                    page.cell().map(|(line, code)| Press::Run { line, code })
+                };
+                if advance {
+                    page.next_cell(area);
+                }
+                None
+            })?;
+            if self.blocked {
+                return Some(out);
+            }
+            let Some(press) = press else {
+                self.said = Some(
+                    match all {
+                        true => "This notebook has no code cells",
+                        false => "Put the caret in a code cell to run it",
+                    }
+                    .into(),
+                );
+                return Some(out);
+            };
+            out.extend(self.act_on(replica, id, cellix_wire::state::Action::Cells(press)));
+            return Some(out);
+        }
+        press.map(|press| self.act_on(replica, id, cellix_wire::state::Action::Cells(press)))
     }
 
     /// Runs `command` on the page in use, shows what it did and sends it.

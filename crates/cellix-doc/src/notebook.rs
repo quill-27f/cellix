@@ -28,6 +28,8 @@ pub const MOST_LINES: usize = 40;
 /// What stands under a notebook's cells, for the page that shows them: the notebook itself, or
 /// what a window was sent of one.
 pub trait Cells: std::fmt::Debug {
+    /// What a new cell is written in.
+    fn language(&self) -> &str;
     /// The number a cell last ran as.
     fn count(&self, cell: usize) -> Option<u64>;
     fn is_running(&self, cell: usize) -> bool;
@@ -36,6 +38,10 @@ pub trait Cells: std::fmt::Debug {
 }
 
 impl Cells for Notebook {
+    fn language(&self) -> &str {
+        &self.language
+    }
+
     fn count(&self, cell: usize) -> Option<u64> {
         self.count(cell)
     }

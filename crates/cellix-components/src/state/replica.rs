@@ -13,6 +13,8 @@ use cellix_wire::state::{
     without_break,
 };
 
+use crate::document::Notebook;
+
 mod folders;
 mod pages;
 mod previews;
@@ -119,8 +121,8 @@ pub struct Doc {
     edited: BTreeMap<u32, Edited>,
     /// Where Find found its words, as the server last said (1.33).
     pub searched: Option<Searched>,
-    /// What a notebook's cells printed, by their numbers (1.107). None for any other file.
-    pub cells: Option<Rc<BTreeMap<u32, Cell>>>,
+    /// A notebook's kernel, and what its cells printed (1.107). None for any other file.
+    pub notebook: Option<Rc<Notebook>>,
 }
 
 /// What Find found in a document at a revision, or why a regular expression found nothing.
@@ -144,26 +146,29 @@ impl Doc {
             diagnostics: Vec::new(),
             edited: BTreeMap::new(),
             searched: None,
-            cells: None,
+            notebook: None,
         }
     }
 
     /// Takes what the server said of a notebook's cells. None where it names only what
     /// changed and nothing is held for it to change.
     fn take_cells(&mut self, told: Cells) -> Option<()> {
-        let mut held = match (told.whole, &self.cells) {
-            (true, _) => BTreeMap::new(),
+        let mut held = match (told.whole, &self.notebook) {
+            (true, _) => Notebook::default(),
             (false, Some(held)) => (**held).clone(),
             (false, None) => return None,
         };
         for (number, cell) in told.cells {
             if cell == Cell::default() {
-                held.remove(&number);
+                held.cells.remove(&number);
             } else {
-                held.insert(number, cell);
+                held.cells.insert(number, cell);
             }
         }
-        self.cells = Some(Rc::new(held));
+        if let Some(kernel) = told.kernel {
+            held.kernel = kernel;
+        }
+        self.notebook = Some(Rc::new(held));
         Some(())
     }
 

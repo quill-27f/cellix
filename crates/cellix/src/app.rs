@@ -173,11 +173,6 @@ const MARK_INK: f32 = tabs::MARK_INK;
 /// How far down the row the count of changed files starts, at its icon's top right corner.
 const VIEW_BADGE: f32 = 0.02;
 const ACTIVITY_WIDTH_CELLS: u16 = 4;
-/// The size of the words about a notebook's kernel, on its bar.
-const KERNEL_WORDS_SIZE: u8 = 90;
-/// The most characters of a kernel's name they show, and of cells they count.
-const KERNEL_NAME: usize = 24;
-const KERNEL_CELLS: usize = 99;
 /// The buttons that stand by a selection, and the one on a picture.
 const COMMENT_WIDTH: u16 = 10;
 const RUN_WIDTH: u16 = 6;
@@ -1153,44 +1148,6 @@ fn dropped_words(name: &str, codes: &[String]) -> String {
         _ => ("were", "them"),
     };
     format!("{words} {cells} {were} dropped, as {name} changed there: run {them} again")
-}
-
-/// A kernel's name, cut where it's long.
-fn kernel_name(name: &str) -> String {
-    let mut shown: String = name.chars().take(KERNEL_NAME).collect();
-    if name.chars().nth(KERNEL_NAME).is_some() {
-        shown.pop();
-        shown.push('…');
-    }
-    shown
-}
-
-/// What the kernel called `name` is doing with `runs` cells. A long name is cut, and more than
-/// `KERNEL_CELLS` cells are said to be so, since the bar keeps room for these words at their
-/// longest (`kernel_words_width`).
-fn kernel_words(name: &str, started: bool, runs: usize) -> String {
-    let shown = kernel_name(name);
-    match runs {
-        0 if started => format!("{shown}, idle"),
-        0 => format!("{shown}, not started"),
-        1 => format!("{shown}, running"),
-        many if many > KERNEL_CELLS => format!("{shown}, running {KERNEL_CELLS}+ cells"),
-        many => format!("{shown}, running {many} cells"),
-    }
-}
-
-/// The cells those words take at their longest, as letters in cells and as they're painted.
-fn kernel_words_width(name: &str, measure: &dyn Measure) -> u16 {
-    let font = Font {
-        size: KERNEL_WORDS_SIZE,
-        ..Font::default()
-    };
-    let widest = [(true, 0), (false, 0), (true, 1), (true, KERNEL_CELLS + 1)]
-        .map(|(started, runs)| kernel_words(name, started, runs))
-        .iter()
-        .map(|words| measure.width(words, font).max(words.chars().count() as f32))
-        .fold(0.0, f32::max);
-    widest.ceil() as u16
 }
 
 /// Asked before a change is turned down: Enter turns it down, Esc keeps it.
@@ -4837,6 +4794,57 @@ impl App {
             Some((_, mark, code)) => self.send_cells(vec![(mark, code)]),
             None => self.say("Put the caret in a code cell to run it"),
         }
+    }
+
+    /// A press on a notebook in a state window, on the file in front. It runs only code that
+    /// window showed: a cell someone changed meanwhile is refused.
+    pub(super) fn window_cells(
+        &mut self,
+        press: cellix_wire::notebook::Press,
+    ) -> Result<(), String> {
+        use cellix_wire::notebook::{Press, digest};
+        let editor = self.editors.get(self.active());
+        let Some(editor) = editor.filter(|e| e.notebook.is_some()) else {
+            return Err("This isn't a notebook".into());
+        };
+        let cells = editor.code_cells();
+        let shown =
+            |seen| digest(cells.iter().map(|(_, code)| code.as_str())) == seen && !cells.is_empty();
+        match press {
+            Press::Run { line, code } => {
+                let own = |line| {
+                    let (top, _, words) = editor.code_cell_at(line)?;
+                    (digest([words.as_str()]) == code).then_some(top)
+                };
+                // Where it was, or the one place it went to as others typed above it.
+                let mut same = (cells.iter().enumerate())
+                    .filter(|(_, (_, words))| digest([words.as_str()]) == code);
+                let nth = match own(line as usize) {
+                    Some(top) => (0..top)
+                        .filter(|n| editor.code_cell_at(*n).is_some_and(|(at, ..)| at == *n))
+                        .count(),
+                    None => match (same.next(), same.next()) {
+                        (Some((nth, _)), None) => nth,
+                        _ => return Err("That cell changed first, so it wasn't run".into()),
+                    },
+                };
+                if self.number_cells()
+                    && let Some(cell) = (self.editors.get(self.active()))
+                        .and_then(|e| e.code_cells().into_iter().nth(nth))
+                {
+                    self.send_cells(vec![cell]);
+                }
+            }
+            Press::All { code } if shown(code) => self.run_all_cells(),
+            Press::All { .. } => {
+                return Err("The notebook changed first, so nothing was run".into());
+            }
+            Press::Interrupt => self.run(Command::InterruptKernel),
+            Press::Restart => self.run(Command::RestartKernel),
+            Press::Clear => self.run(Command::ClearOutputs),
+            Press::Unknown => return Err("Not something this server does".into()),
+        }
+        Ok(())
     }
 
     fn run_all_cells(&mut self) {
@@ -12073,6 +12081,12 @@ impl App {
             "Didn't quit: what this window leaves couldn't be kept on disk ({why}). Nothing \
              was stopped; quit again once it can be"
         ));
+    }
+
+    /// Notebooks' cells run with `command` for their kernel's runner.
+    #[cfg(all(test, unix))]
+    pub(crate) fn run_cells_with(&mut self, command: Vec<String>) {
+        self.kernel_command = Some(command);
     }
 
     /// Runs the cells of the notebook in front with `command` for their kernel's runner.
@@ -34776,15 +34790,7 @@ impl App {
                 self.view.hover,
                 &self.view.theme,
             );
-            if toolbar::kernel_words_fit(row, bar) {
-                let status = self.kernel_status();
-                let right = row.right().saturating_sub(toolbar::KERNEL_WORDS_END);
-                let quiet = Style {
-                    fg: self.view.theme.status.fg,
-                    ..self.view.theme.breadcrumb
-                };
-                grid.label_right(right, row.y, &status, quiet, KERNEL_WORDS_SIZE);
-            }
+            toolbar::draw_kernel_words(grid, row, bar, &self.kernel_status(), &self.view.theme);
             return;
         }
         grid.label_at(
@@ -34897,7 +34903,10 @@ impl App {
         let editor = self.editors.get(self.active());
         match editor.and_then(|e| e.notebook.as_ref()) {
             // As wide as its kernel's words get, so the bar stays as it is while cells run.
-            Some(book) => Bar::Notebook(kernel_words_width(&book.kernel(), &*self.measure())),
+            Some(book) => Bar::Notebook(toolbar::kernel_words_width(
+                &book.kernel(),
+                &*self.measure(),
+            )),
             None if self.page_dialect() == Dialect::Latex => Bar::Latex,
             None => Bar::Page,
         }
@@ -34905,21 +34914,34 @@ impl App {
 
     /// What the kernel is doing, for the notebook's bar.
     fn kernel_status(&self) -> String {
-        let Some(editor) = self.editors.get(self.active()) else {
-            return String::new();
+        let editor = self.editors.get(self.active());
+        let kernel = editor.and_then(|editor| self.kernel_of(editor));
+        kernel.map_or_else(String::new, |k| toolbar::kernel_said(&k.name, &k.doing))
+    }
+
+    /// The kernel of a notebook, as every window's bar says it.
+    pub(crate) fn kernel_of(&self, editor: &Editor) -> Option<cellix_wire::notebook::Kernel> {
+        use cellix_wire::notebook::Doing;
+        let book = editor.notebook.as_ref()?;
+        let file = editor.buffer.path();
+        let runs = u32::try_from(book.runs()).unwrap_or(u32::MAX);
+        let started = file.is_some_and(|f| self.kernels.contains_key(f));
+        let doing = if (self.stopping.iter()).any(|kernel| Some(kernel.file.as_path()) == file) {
+            Doing::Stopping
+        } else if !started && file.is_some_and(|f| self.unconfirmed_here(f).is_some()) {
+            Doing::MayRun
+        } else if runs > 0 {
+            Doing::Running(runs)
+        } else if started {
+            Doing::Idle
+        } else {
+            Doing::NotStarted
         };
-        let Some(book) = editor.notebook.as_ref() else {
-            return String::new();
-        };
-        let file = self.active_file();
-        if (self.stopping.iter()).any(|kernel| Some(&kernel.file) == file.as_ref()) {
-            return format!("{}, stopping", kernel_name(&book.kernel()));
-        }
-        let started = (file.as_ref()).is_some_and(|f| self.kernels.contains_key(f));
-        if !started && file.is_some_and(|f| self.unconfirmed_here(&f).is_some()) {
-            return format!("{}, may still run", kernel_name(&book.kernel()));
-        }
-        kernel_words(&book.kernel(), started, book.runs())
+        Some(cellix_wire::notebook::Kernel {
+            name: book.kernel(),
+            language: book.language.clone(),
+            doing,
+        })
     }
 
     fn page_dialect(&self) -> Dialect {
@@ -63577,6 +63599,7 @@ def held():
     /// buttons, five stood on one, and such a name ended Cellix as it was drawn (#332).
     #[test]
     fn a_notebooks_kernel_words_keep_to_the_room_kept_for_them() {
+        use cellix_components::toolbar::{KERNEL_WORDS_SIZE, kernel_words, kernel_words_width};
         assert_eq!(
             kernel_words("python3", true, 99),
             "python3, running 99 cells"

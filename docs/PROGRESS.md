@@ -11827,3 +11827,11 @@ this PDF-only series.
 - The page is laid out from `notebook::Cells`, which the notebook itself and what a window was told both answer, so both routes draw it with the same code.
 - 48 page and notebook tests pass, among them one that compares the page with frames cell by cell at two widths and one that runs a cell on the server.
 - Unverified: pictures of it on the pixel tier, and over a real SSH link. A drawn output shows the kernel's words or [Image]. Next: running cells from the window, its toolbar and menu.
+
+## 2026-12-31 · Notebook cells run from a state window (#486)
+
+- Shift+Enter runs the cell and goes on, Ctrl+Enter stays, and a notebook has its own bar: run, run all, interrupt, restart, add a cell of code or words, and the kernel's words, from one place for both routes. Clear All Outputs is in the palette.
+- A press carries a digest of the code the window showed. The server runs that code, in the line named or the one other place it's in, and refuses a cell that changed first. An added cell shows before the server answers, and gets its number as it first runs.
+- 226 tests pass over notebooks, kernels, pages and the bar. Four are new.
+- Missing: pictures a cell drew, and a page's own right-click menu, which no page has in a state window. Unverified: over a real SSH link.
+- The whole App suite on the state route, with PDF tabs and without notebooks: 2,660 passed, 1,274 failed (2,254 and 1,505 at 0.41.9). 244 pass that didn't, and 13 fail that passed (#501).

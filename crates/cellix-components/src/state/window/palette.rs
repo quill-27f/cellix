@@ -75,6 +75,11 @@ fn offered(command: Command, settings: bool, review: bool, setup: bool) -> bool 
                 | DuplicateLine
                 | ToggleWordWrap
                 | MarkdownPreview
+                | RunCell
+                | RunAllCells
+                | ClearOutputs
+                | InterruptKernel
+                | RestartKernel
                 | MoveLineUp
                 | FormatDocument
                 | AcceptChange
@@ -972,6 +977,9 @@ impl Window {
             && self.over().is_none()
             && let Some(out) = self.page_format(replica, format)
         {
+            return Some(out);
+        }
+        if let Some(out) = self.notebook_command(replica, command, false) {
             return Some(out);
         }
         if on_panes(command) {

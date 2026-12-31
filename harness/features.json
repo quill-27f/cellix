@@ -30086,5 +30086,26 @@
     "title": "A notebook that printed too much says what is left out (#486)",
     "test": "a_notebook_that_printed_too_much_says_what_is_left_out",
     "passes": true
+  },
+  {
+    "id": "state-notebook-run",
+    "milestone": 17,
+    "title": "A state window runs a notebook's cells by key and from its bar (#486)",
+    "test": "a_state_window_runs_a_notebooks_cells_by_key_and_from_its_bar",
+    "passes": true
+  },
+  {
+    "id": "state-notebook-run-seen",
+    "milestone": 17,
+    "title": "A cell changed before the press to run it came isn't run (#486)",
+    "test": "a_cell_changed_before_the_press_came_isnt_run",
+    "passes": true
+  },
+  {
+    "id": "state-notebook-add",
+    "milestone": 17,
+    "title": "A cell added in a state window shows at once and runs (#486)",
+    "test": "a_cell_added_in_a_state_window_shows_at_once_and_runs",
+    "passes": true
   }
 ]
