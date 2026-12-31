@@ -19087,7 +19087,9 @@ impl App {
                 self.dock.sessions.insert(at, started);
                 self.dock.active = Some(at);
                 self.dock.splits = previous;
-                self.dock.splits.replace(key, &self.dock.sessions[at]);
+                self.dock
+                    .splits
+                    .replace(&key, layouts::key(&self.dock.sessions[at]));
                 self.fit_dock();
             }
             return true;
@@ -19126,7 +19128,9 @@ impl App {
             self.dock.sessions.insert(at, started);
             self.dock.active = Some(at);
             self.dock.splits = previous;
-            self.dock.splits.replace(key, &self.dock.sessions[at]);
+            self.dock
+                .splits
+                .replace(&key, layouts::key(&self.dock.sessions[at]));
             self.fit_dock();
         }
         true
@@ -19482,7 +19486,7 @@ impl App {
             let agents = self.agents_layout();
             let inside: Vec<Rect> = groups.iter().map(|(_, r)| self.program_rect(*r)).collect();
             for session in self.dock.sessions.iter_mut().filter(|s| s.tabbed) {
-                let g = self.dock.splits.group(session);
+                let g = self.dock.splits.group(&layouts::key(session));
                 let actual = groups
                     .iter()
                     .position(|(id, _)| *id == g)
@@ -48059,7 +48063,7 @@ chmod +x terminal-browser"#,
         a.run(Command::Layout(3));
         assert_eq!(a.dock.sessions.len(), 2);
         assert_eq!(a.dock.sessions[0].local_id, id);
-        assert_eq!(a.dock.splits.group(&a.dock.sessions[1]), 1);
+        assert_eq!(a.dock.splits.group(&layouts::key(&a.dock.sessions[1])), 1);
         a.run(Command::Layout(3));
         assert_eq!(a.dock.sessions.len(), 2);
         a.save_layout("Empty", false, false);

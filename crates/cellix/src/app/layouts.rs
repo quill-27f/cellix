@@ -1,165 +1,26 @@
 //! Side pane partitions. Each cut divides an existing rectangle and appends its new half.
 use super::*;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-struct Cut {
-    parent: usize,
-    right: bool,
-    percent: u16,
-}
+pub(crate) use cellix_components::splits::{
+    BUILTINS, Cut, Splits, builtin_cuts, drop_label, miniature,
+};
 
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub(crate) struct Splits {
-    pub(super) layout: usize,
-    #[serde(skip)]
-    pub(super) initial: Option<usize>,
-    pub(super) agents_view: bool,
-    cuts: Vec<Cut>,
-    tabs: BTreeMap<String, usize>,
-    front: BTreeMap<usize, String>,
-    zoom: bool,
-    #[serde(skip)]
-    target: Option<usize>,
-}
-pub(super) fn key(s: &Session) -> String {
+/// What a session's tab is called in the splits, over a restart too where it's kept.
+pub(crate) fn key(s: &Session) -> String {
     s.kept_as()
         .unwrap_or_else(|| format!("local-{}", s.local_id))
 }
-pub(super) fn drop_label(side: Option<bool>) -> &'static str {
-    match side {
-        Some(true) => "Split Right",
-        Some(false) => "Split Down",
-        None => "Move to Split",
-    }
-}
-impl Splits {
-    pub(crate) fn group(&self, s: &Session) -> usize {
-        self.tabs.get(&key(s)).copied().unwrap_or(0)
-    }
-    pub(super) fn replace(&mut self, old: String, s: &Session) {
-        if let Some(g) = self.tabs.remove(&old) {
-            self.tabs.insert(key(s), g);
-            if self.front.get(&g) == Some(&old) {
-                self.front.insert(g, key(s));
-            }
-        }
-    }
-    /// A chosen layout owns its empty slots. A split made by dragging a tab
-    /// in the single-strip view lasts only as long as that tab group does.
-    pub(crate) fn keeps_slots(&self) -> bool {
-        self.layout != 0 && !self.cuts.is_empty()
-    }
-    pub(crate) fn remove(&mut self, s: &Session) {
-        let k = key(s);
-        if let Some(g) = self.tabs.remove(&k) {
-            if self.front.get(&g) == Some(&k) {
-                self.front.remove(&g);
-            }
-            if !self.keeps_slots() {
-                self.collapse(g);
-            } else if !self.tabs.values().any(|v| *v == g) {
-                self.zoom = false;
-            }
-        }
-    }
-    fn collapse(&mut self, g: usize) {
-        if self.cuts.is_empty() || self.tabs.values().any(|v| *v == g) {
-            return;
-        }
-        // Promote the sibling, retaining any cuts made within it.
-        let child = self
-            .cuts
-            .iter()
-            .rposition(|c| c.parent == g)
-            .map_or(g, |i| i + 1);
-        if child == 0 || child > self.cuts.len() {
-            return;
-        }
-        let parent = self.cuts.remove(child - 1).parent;
-        let map = |i: usize| {
-            if i == child {
-                parent
-            } else {
-                i - usize::from(i > child)
-            }
-        };
-        for cut in &mut self.cuts {
-            cut.parent = map(cut.parent)
-        }
-        for v in self.tabs.values_mut() {
-            *v = map(*v)
-        }
-        self.front.remove(&g);
-        self.front = std::mem::take(&mut self.front)
-            .into_iter()
-            .map(|(i, k)| (map(i), k))
-            .collect();
-        self.target = None;
-        self.zoom = false;
-    }
-    /// `stacked` lays every cut down, in halves, for a width too narrow for panes side by
-    /// side: the groups keep their numbers, and stand one above another.
-    fn rectangles(&self, area: Rect, stacked: bool) -> (Vec<Rect>, Vec<Rect>) {
-        let mut cells = vec![area];
-        let mut lines = vec![];
-        for c in self.cuts.iter().take(3) {
-            let Some(a) = cells.get_mut(c.parent) else {
-                break;
-            };
-            let whole = *a;
-            let right = c.right && !stacked;
-            let span = if right { a.w } else { a.h };
-            let min = if right { 12 } else { 4 };
-            if span < 2 * min + 1 {
-                return (vec![area], vec![]);
-            }
-            let percent = if stacked { 50 } else { c.percent };
-            let n = ((span as u32 * percent as u32 / 100) as u16).clamp(min, span - min - 1);
-            let mut b = whole;
-            if right {
-                a.w = n;
-                b.x += n + 1;
-                b.w -= n + 1;
-            } else {
-                a.h = n;
-                b.y += n + 1;
-                b.h -= n + 1;
-            }
-            lines.push(whole);
-            cells.push(b);
-        }
-        (cells, lines)
-    }
-}
 impl App {
     pub(super) fn current_splits(&self) -> Splits {
-        let mut s = self.dock.splits.clone();
-        if s.cuts.is_empty() {
-            s.tabs.clear();
-            s.front.clear();
-            return s;
-        }
-        let live: std::collections::BTreeSet<_> = self
-            .dock
-            .sessions
-            .iter()
-            .filter(|s| s.tabbed)
-            .map(key)
-            .collect();
-        s.tabs.retain(|k, _| live.contains(k));
-        s.front.retain(|_, k| live.contains(k));
-        {
-            for session in self.dock.sessions.iter().filter(|s| s.tabbed) {
-                s.tabs.entry(key(session)).or_default();
-            }
-            if let Some(active) = self.dock.session() {
-                s.front.insert(s.group(active), key(active));
-            }
-        }
-        s
+        let tabs: Vec<_> = self.tabbed_keys();
+        let active = self.dock.session().map(key);
+        self.dock.splits.now(&tabs, active.as_deref())
+    }
+    /// The tabs a split can hold, in their order.
+    fn tabbed_keys(&self) -> Vec<String> {
+        let tabbed = self.dock.sessions.iter().filter(|s| s.tabbed);
+        tabbed.map(key).collect()
     }
     pub(super) fn assign_started(&mut self, index: usize) {
         let g = self
@@ -175,7 +36,9 @@ impl App {
         }
     }
     fn focus_group(&self) -> usize {
-        self.dock.session().map_or(0, |s| self.dock.splits.group(s))
+        self.dock
+            .session()
+            .map_or(0, |s| self.dock.splits.group(&key(s)))
     }
     pub(super) fn group_rects(&self) -> Vec<(usize, Rect)> {
         let Some(a) = self.dock_area() else {
@@ -396,36 +259,12 @@ impl App {
     }
     pub(super) fn place_session(&mut self, i: usize, g: usize, side: Option<bool>) {
         let mut s = self.current_splits();
-        if g > s.cuts.len() || i >= self.dock.sessions.len() {
+        if i >= self.dock.sessions.len() {
             return;
         }
-        let k = key(&self.dock.sessions[i]);
-        let old = s.group(&self.dock.sessions[i]);
-        for tab in self.dock.sessions.iter().filter(|v| v.tabbed) {
-            s.tabs.entry(key(tab)).or_default();
+        if !s.place(&key(&self.dock.sessions[i]), g, side, &self.tabbed_keys()) {
+            return;
         }
-        let dest = if let Some(right) = side {
-            if s.cuts.len() >= 3 {
-                return;
-            }
-            s.cuts.push(Cut {
-                parent: g,
-                right,
-                percent: 50,
-            });
-            s.cuts.len()
-        } else {
-            g
-        };
-        if old == g && side.is_some() && s.tabs.values().filter(|v| **v == old).count() == 1 {
-            // Keep a sole session running in place and offer the empty half for a new tab.
-            s.target = Some(dest);
-        } else {
-            s.tabs.insert(k.clone(), dest);
-            s.front.insert(dest, k);
-            s.collapse(old);
-        }
-        s.zoom = false;
         self.dock.splits = s;
         self.dock.active = Some(i);
         self.dock.front = Front::Session;
@@ -439,7 +278,7 @@ impl App {
         }
     }
     pub(super) fn session_menu(&mut self, i: usize, x: u16, y: u16) {
-        let g = self.dock.splits.group(&self.dock.sessions[i]);
+        let g = self.dock.splits.group(&key(&self.dock.sessions[i]));
         let tab = SessionOf(self.dock.sessions[i].local_id);
         let mut items = vec![
             MenuItem::new("Open Transcript", MenuAction::Transcript(tab))
@@ -499,7 +338,7 @@ impl App {
             .sessions
             .iter()
             .enumerate()
-            .filter(|(_, s)| s.tabbed && self.dock.splits.group(s) == g)
+            .filter(|(_, s)| s.tabbed && self.dock.splits.group(&key(s)) == g)
             .map(|(i, _)| i)
             .collect()
     }
@@ -1044,7 +883,7 @@ impl App {
         if self.docked() || self.view.in_pane {
             return None;
         }
-        let other = g != self.dock.splits.group(self.dock.sessions.get(i)?);
+        let other = g != self.dock.splits.group(&key(self.dock.sessions.get(i)?));
         if y > r.y && self.dock.splits.cuts.len() < 3 {
             if y >= r.bottom() - r.h / 4 {
                 return Some(Landing::Group(g, Some(false)));
@@ -1103,39 +942,8 @@ impl App {
     }
 }
 
-pub(crate) use cellix_components::settings_page::Miniature;
+use cellix_components::settings_page::Miniature;
 
-/// The miniature of a layout cut as `cuts`, beside the file unless it's the agents' own.
-fn miniature(cuts: Vec<Cut>, agents: bool) -> Miniature {
-    let pane = if agents {
-        Rect::new(0, 0, 100, 100)
-    } else {
-        Rect::new(65, 0, 35, 100)
-    };
-    let (panes, _) = Splits {
-        cuts,
-        ..Default::default()
-    }
-    .rectangles(pane, false);
-    Miniature {
-        panes,
-        file: (!agents).then_some(Rect::new(0, 0, 64, 100)),
-    }
-}
-
-fn builtin_cuts(i: usize) -> Vec<Cut> {
-    let cut = |parent, right| Cut {
-        parent,
-        right,
-        percent: 50,
-    };
-    match i {
-        1 => vec![cut(0, false)],
-        2 => vec![cut(0, false), cut(0, true), cut(1, true)],
-        _ => vec![],
-    }
-}
-const BUILTINS: [&str; 3] = ["Code and agent", "Code and agents", "Agents"];
 impl App {
     pub(super) fn layout_names(&self) -> Vec<String> {
         BUILTINS
@@ -1223,15 +1031,7 @@ impl App {
                 saved.cuts
             }
         };
-        for (n, session) in self.dock.sessions.iter().filter(|s| s.tabbed).enumerate() {
-            let g = if s.agents_view && s.cuts.len() == 3 {
-                [0, 2, 1, 3][n.min(3)]
-            } else {
-                n.min(s.cuts.len())
-            };
-            s.tabs.insert(key(session), g);
-            s.front.entry(g).or_insert_with(|| key(session));
-        }
+        s.deal(&self.tabbed_keys());
         self.dock.splits = s;
         self.close_suggestions();
         self.settings_page = None;
@@ -1605,7 +1405,7 @@ impl App {
                         .find(|o| o.name == v.name)?
                         .program
                 };
-                Some((s.group(v), program.to_string()))
+                Some((s.group(&key(v)), program.to_string()))
             })
             .collect();
         lib.saved.push(Saved {

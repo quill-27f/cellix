@@ -3903,7 +3903,7 @@ impl Dock {
         }
         #[cfg(not(unix))]
         let _ = on_purpose;
-        self.splits.remove(&session);
+        self.splits.remove(&crate::app::layouts::key(&session));
         // One running as it's closed is watched until its end is seen: only then are its
         // children ended with it, by the person's say (`ended_after_close`).
         let running = !session.exited && session.member.is_some();
