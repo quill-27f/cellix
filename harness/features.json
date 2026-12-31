@@ -30198,5 +30198,12 @@
     "title": "A state window's groups give each program the size frames do, zoomed and split by hand too, on cells and in pixels (#134)",
     "test": "a_state_windows_groups_give_each_program_the_size_frames_do",
     "passes": true
+  },
+  {
+    "id": "browser-socket-lock",
+    "milestone": 17,
+    "title": "A window closing while a program starts takes its browser socket away (#501)",
+    "test": "the_sockets_folder_is_free_once_let_go_of_whoever_else_has_it_open",
+    "passes": true
   }
 ]

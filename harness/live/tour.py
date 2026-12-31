@@ -7062,6 +7062,14 @@ with scene_home.tour_root(binary) as made:
     ]:
         shoot(name, [*steps, ["wait", 0.4]], file, env={"CELLIX_STATE": "on"},
               expect=expect, **extra)
+    # The button that brings the page back, over its source: frames' and a state window's.
+    source = [*command("Toggle Markdown Source"), ["until", "Show Page"], ["wait", 1.0]]
+    for name, extra in [
+        ("74-page-source", light),
+        ("74-state-page-source", {**light, "env": {"CELLIX_STATE": "on"}}),
+        ("74-state-page-source-dark", {"env": {"CELLIX_STATE": "on"}}),
+    ]:
+        shoot(name, source, WRITING, expect="Show Page", **extra)
     shoot("75-data", [], os.path.join(samples, "data.csv"), **light)
     shoot("76-notebook", [], os.path.join(samples, "notebook.ipynb"), **light)
     narrow = {**light, "size": "80x40"}
