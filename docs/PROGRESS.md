@@ -11900,3 +11900,49 @@ the page work. No baseline changes. Full verify belongs to the merge.
 - Five tests of a program's size told its host to stop and didn't wait, and a full run on a busy Mac left one running. They wait now, by `EndHeld`.
 - `settle_until` says what each window showed when it gives up, and where it was called.
 - Next: the layout menu and its button, saved layouts, and the Agents layout with its header and list. Groups aren't kept when a window closes yet.
+## 2026-12-31 · Read one page figure at a time (#486)
+
+A notebook can now give the kernel's words with the raw output number
+of each PNG or JPEG, even after an unreadable output. A caller can
+take that one result with a byte limit. Project SVGs get a bounded
+sheet and cannot open another file by name. All 134 cellix-doc tests
+passed. The state watch and the window follow.
+
+## 2026-12-31 · Project pictures and printed plots in state pages (#486)
+
+Unshipped 1.107 adds WatchFigures and Change::Figures. The same layout
+that draws a page identifies the rows it presented and their widths.
+The server rechecks the document revision and image line or stamped
+notebook output. It resolves paths within the workspace and decodes on
+a worker. Project figures include SVG and PDF. Printed outputs take
+PNG and JPEG. Cells keep the alternative text. Older links see no
+figure messages. Only clients with a page renderer request pictures.
+
+A window watches up to 32 slots. Project files are limited to 64 MiB
+each and printed base64 to 32 MiB per watch. Figures share the existing
+bitmap quarter with Compass and previews. When a file preview also
+needs pixels, figures take half the remaining preview allowance.
+Reducing resolution leaves the layout size unchanged. Ordinary math
+keeps its existing local renderer. Diagrams and formulas needing a
+separate build are outside this watch.
+
+The two-window notebook test timed out. Alone, it showed the output
+stamp advancing from 72 to 108 just by switching measures. A layout
+reset now leaves that stamp alone. The regression checks it directly.
+The existing a_notebook_that_printed_too_much_says_what_is_left_out
+passes a stamp to the updated helper. Its assertions are unchanged.
+
+160 focused tests passed, with one timing measurement ignored. Both
+shared App tests passed again on state. Full suites passed for
+cellix-components (479), cellix-doc (134) and cellix-wire (88),
+including the regenerated 1.107 golden. Five-crate Clippy passed.
+
+Six frame and seven state pixel scenes were reviewed. All six paired
+plot crops match exactly. Air flags 13 marks on frames in 90–92, the
+same 13 on state, and five more by scene name in 76 on state. Four
+are inside the printed chart where the curve starts, 3 px from its
+axis. The dark chart's corner matches the light one 276 px farther
+right. The fifth is the narrow menu edge at (1524,352)–(1529,362),
+0 px, identical to the accepted frame crop. The three earlier marks
+on “Loss by step” are gone. All four frame and five state cell scenes passed
+air with no new marks. No baseline changes. Full verify is for the merge.

@@ -1097,6 +1097,7 @@ pub enum Change {
     PreviewHead(Box<crate::preview::Head>),
     PreviewRows(crate::preview::Fill),
     PreviewBitmap(crate::preview::Bitmap),
+    Figures(crate::figures::Shown),
     #[serde(untagged)]
     Unknown(rmpv::Value),
 }

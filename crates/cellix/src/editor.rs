@@ -130,6 +130,7 @@ pub const DESCENT: f32 = 0.55;
 /// A page's rows, its figures, and where its formulas and images are.
 type LaidOut = (
     Rc<Vec<Row>>,
+    Vec<(usize, cellix_wire::figures::Slot)>,
     Vec<Figure>,
     Vec<(usize, usize)>,
     Option<usize>,
@@ -147,6 +148,7 @@ struct PageCache {
     open: Option<(usize, usize)>,
     rows: Rc<Vec<Row>>,
     figures: Rc<Vec<Figure>>,
+    slots: Vec<(usize, cellix_wire::figures::Slot)>,
     /// Every formula and image, which the caret opens by moving into.
     spans: Rc<Vec<(usize, usize)>>,
     /// The picture of a formula being edited in a line.
@@ -344,8 +346,8 @@ pub struct Editor {
     pub notebook: Option<Notebook>,
     /// What a window was told stands under the cells, where the notebook is the server's.
     told: Option<Rc<dyn cellix_doc::notebook::Cells>>,
-    /// How many times the page was let go of, to be laid out again.
-    forgotten: Cell<u64>,
+    /// Changes to what the page shows, independent of each window's measure.
+    page_stamp: u64,
     /// Whether results here couldn't be saved when that was last tried.
     pub results_failed: bool,
     /// Spelling and grammar, for the revision they were checked at.
@@ -758,7 +760,7 @@ impl Editor {
             paper_root: RefCell::new(None),
             notebook: None,
             told: None,
-            forgotten: Cell::new(0),
+            page_stamp: 0,
             results_failed: false,
             issues: (0, Vec::new()),
             checked: 0,
@@ -1572,6 +1574,7 @@ impl Editor {
         }
         (
             Rc::new(rows),
+            extras.slots.into_inner(),
             figures,
             extras.spans.into_inner(),
             extras.preview.into_inner(),
@@ -1580,7 +1583,6 @@ impl Editor {
 
     /// Lets go of the laid-out pages, both widths', for them to be laid out again.
     fn forget_page(&self) {
-        self.forgotten.set(self.forgotten.get() + 1);
         *self.page.borrow_mut() = None;
         *self.page_other.borrow_mut() = None;
     }
@@ -1604,7 +1606,7 @@ impl Editor {
         } else if stale {
             *other = cache.take().filter(|c| c.revision == revision);
             let text = self.buffer.text();
-            let (rows, figures, spans, _) = self.lay_out(&text, (width, wide), None);
+            let (rows, slots, figures, spans, _) = self.lay_out(&text, (width, wide), None);
             *cache = Some(PageCache {
                 revision,
                 width,
@@ -1613,6 +1615,7 @@ impl Editor {
                 open: None,
                 blocks: Rc::new(blocks_of(&rows)),
                 rows,
+                slots,
                 figures: Rc::new(figures),
                 spans: Rc::new(spans),
                 preview: None,
@@ -1626,14 +1629,56 @@ impl Editor {
             .find(|s| s.0 < head && head < s.1);
         if open != page.open {
             let text = self.buffer.text();
-            let (rows, figures, _, preview) = self.lay_out(&text, (width, wide), open);
+            let (rows, slots, figures, _, preview) = self.lay_out(&text, (width, wide), open);
             page.open = open;
             page.blocks = Rc::new(blocks_of(&rows));
             page.rows = rows;
+            page.slots = slots;
             page.figures = Rc::new(figures);
             page.preview = preview;
         }
         page.rows.clone()
+    }
+
+    pub(crate) fn held_slots(&self, area: Rect) -> Vec<cellix_wire::figures::Slot> {
+        let cache = self.page.borrow();
+        let Some(page) = cache.as_ref() else {
+            return vec![];
+        };
+        let end = self.top + usize::from(area.h);
+        page.slots
+            .iter()
+            .take_while(|(row, _)| *row < end)
+            .filter_map(|&(row, slot)| {
+                let r = page.rows.get(row)?;
+                let bottom = match r.figure {
+                    Some((i, _)) => row as f32 + r.drop + 0.2 + page.figures[i].height,
+                    None => (row + 1) as f32,
+                };
+                (bottom > self.top as f32).then_some(slot)
+            })
+            .take(cellix_wire::figures::MOST)
+            .collect()
+    }
+
+    pub(crate) fn held_picture(
+        &self,
+        slot: cellix_wire::figures::Slot,
+        picture: Option<cellix_wire::figures::Picture>,
+    ) {
+        let mut library = self.library.borrow_mut();
+        if library.held.get(&slot) == picture.as_ref() {
+            return;
+        }
+        if let Some(picture) = picture {
+            if library.held.len() >= 512 {
+                library.held.clear();
+            }
+            library.held.insert(slot, picture);
+        } else {
+            library.held.remove(&slot);
+        }
+        self.forget_page();
     }
 
     fn figures(&self) -> Rc<Vec<Figure>> {
@@ -1851,11 +1896,10 @@ impl Editor {
         self.wanted.take()
     }
 
-    /// Sets the page again, now something it was waiting for has come.
-    /// Changes whenever what stands under a notebook's cells does, as its page is let go of
-    /// then.
+    /// Changes with a notebook's results. Changing the measure on entering
+    /// another window only invalidates layout, never an in-flight picture.
     pub fn page_stamp(&self) -> u64 {
-        self.forgotten.get()
+        self.page_stamp
     }
 
     /// What stands under a notebook's cells: its own, or what a window was told.
@@ -1873,6 +1917,7 @@ impl Editor {
     }
 
     pub fn refresh_page(&mut self) {
+        self.page_stamp += 1;
         self.forget_page();
     }
 
@@ -4569,7 +4614,7 @@ impl Editor {
         let unsaved = notebook.unsaved() && notebook.runs() == 0;
         self.notebook = Some(notebook);
         self.results_failed = false;
-        self.forget_page();
+        self.refresh_page();
         self.buffer.reload_as(&mut self.selections, page, disk)?;
         if unsaved {
             self.buffer.unsave();
@@ -5843,7 +5888,10 @@ impl Editor {
         let dark = !theme.is_light();
         if self.dark.replace(dark) != dark {
             self.forget_page();
-            *self.library.borrow_mut() = Library::default();
+            let mut library = self.library.borrow_mut();
+            let held = std::mem::take(&mut library.held);
+            *library = Library::default();
+            library.held = held;
         }
         if self.rendered {
             self.draw_page(grid, area, theme, focused, marks);

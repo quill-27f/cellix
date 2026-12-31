@@ -767,6 +767,7 @@ impl Window {
     pub fn resize(&mut self, replica: &mut Replica, size: (u16, u16)) -> Vec<Out> {
         self.lay_out();
         if self.size != size {
+            self.page.drawn.clear();
             self.readers.unseen();
             self.source.unseen();
             self.cancel_file_drag();
@@ -804,6 +805,7 @@ impl Window {
     }
 
     fn take_applied(&mut self, replica: &mut Replica, applied: &Applied) -> Vec<Out> {
+        self.take_figures(applied);
         if applied.snapshot {
             self.readers.reset();
         }
@@ -1326,6 +1328,7 @@ impl Window {
         measure: &dyn Measure,
         now: std::time::Instant,
     ) {
+        self.page.drawn.clear();
         if self.drawn_cell != measure.cell_pixels() {
             self.drawn_cell = measure.cell_pixels();
             self.cancel_file_drag();

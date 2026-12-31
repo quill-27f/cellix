@@ -62,6 +62,19 @@ pub trait Document: Debug {
     /// What stands under a notebook's cells. None for any other file, and one the server can't
     /// read as a notebook.
     fn set_notebook(&mut self, notebook: Option<&Rc<Notebook>>);
+
+    /// The pictures occupying this view of the laid-out page, including any
+    /// that still stand as their alternative text.
+    fn figures(&self, _area: Rect) -> Vec<cellix_wire::figures::Slot> {
+        Vec::new()
+    }
+
+    fn set_figure(
+        &mut self,
+        _slot: cellix_wire::figures::Slot,
+        _picture: Option<cellix_wire::figures::Picture>,
+    ) {
+    }
     /// The line of the code cell the caret is in, and its code (`cellix_wire::notebook::digest`).
     fn cell(&self) -> Option<(u32, u64)>;
     /// The code of every cell, where there's any.

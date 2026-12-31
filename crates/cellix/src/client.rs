@@ -164,6 +164,9 @@ impl Space {
                 remote.shown.unseen();
                 if let Some(state) = remote.state.get_mut() {
                     state.unseen();
+                    if let Some(msg) = state.window.watch_figures() {
+                        let _ = remote.conn.send(&msg);
+                    }
                 }
             }
             Self::Local(app) => app.window_unseen(),
@@ -1953,6 +1956,9 @@ impl Remote {
         self.shown.presented(self.frame_dialog);
         if let Some(state) = self.state.get_mut() {
             state.presented();
+            if let Some(msg) = state.window.watch_figures() {
+                let _ = self.conn.send(&msg);
+            }
         }
     }
 

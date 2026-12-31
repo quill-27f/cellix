@@ -215,17 +215,34 @@ fn fonts() -> Arc<usvg::fontdb::Database> {
 
 /// Turns SVG into pixels at `scale`, or smaller if that would pass `max_width`.
 pub fn rasterize(svg: &str, scale: f32, max_width: u32) -> Result<Raster, String> {
+    draw_svg(svg, scale, max_width, false)
+}
+
+/// A figure from a project on a host. Never let a nested image open another file.
+pub fn project_svg(svg: &str, scale: f32, max_width: u32) -> Result<Raster, String> {
+    draw_svg(svg, scale, max_width, true)
+}
+
+fn draw_svg(svg: &str, scale: f32, max_width: u32, project: bool) -> Result<Raster, String> {
     guarded(|| {
-        let options = usvg::Options {
+        let mut options = usvg::Options {
             fontdb: fonts(),
             ..usvg::Options::default()
         };
+        if project {
+            options.image_href_resolver.resolve_string = Box::new(|_, _| None);
+        }
         let tree = usvg::Tree::from_str(svg, &options).map_err(|e| first_line(&e.to_string()))?;
         let size = tree.size();
         let fit = max_width as f32 / size.width().max(1.0);
         let scale = scale.min(fit).max(0.01);
         let width = (size.width() * scale).ceil().max(1.0) as u32;
         let height = (size.height() * scale).ceil().max(1.0) as u32;
+        if project
+            && (width > 8192 || height > 32768 || u64::from(width) * u64::from(height) > 16_000_000)
+        {
+            return Err("This picture is too big".into());
+        }
         let mut pixmap = resvg::tiny_skia::Pixmap::new(width, height)
             .ok_or_else(|| "This picture is too big".to_string())?;
         let transform = resvg::tiny_skia::Transform::from_scale(scale, scale);
@@ -446,6 +463,22 @@ mod tests {
         let svg = svg(Kind::Mermaid, FLOW, false).unwrap();
         let picture = rasterize(&svg, 4.0, 200).unwrap();
         assert!(picture.width <= 200, "{}", picture.width);
+    }
+
+    #[test]
+    fn a_project_svg_cannot_read_a_second_file_or_allocate_an_unbounded_sheet() {
+        let dir = tempfile::tempdir().unwrap();
+        let other = dir.path().join("elsewhere.svg");
+        std::fs::write(&other, "<svg xmlns='http://www.w3.org/2000/svg' width='10' height='10'><rect width='10' height='10' fill='red'/></svg>").unwrap();
+        let text = format!(
+            "<svg xmlns='http://www.w3.org/2000/svg' xmlns:xlink='http://www.w3.org/1999/xlink' width='10' height='10'><image xlink:href='{}' width='10' height='10'/><rect width='2' height='2' fill='blue'/></svg>",
+            other.display()
+        );
+        let picture = project_svg(&text, 1., 10).unwrap();
+        assert_eq!(&picture.rgba[..4], &[0, 0, 255, 255]);
+        assert_eq!(picture.rgba.last(), Some(&0));
+        let tall = "<svg xmlns='http://www.w3.org/2000/svg' width='10' height='1000000'/>";
+        assert!(project_svg(tall, 1., 10).is_err());
     }
 
     #[test]

@@ -1070,6 +1070,12 @@ impl Link {
         }
     }
 
+    pub fn watch_figures(&mut self, watch: cellix_wire::figures::Watch) {
+        if let Some(view) = &mut self.preview {
+            view.figures.watch(watch);
+        }
+    }
+
     pub fn watch(&mut self, watch: Watch) {
         if let (Some(preview), Some(shell)) = (&mut self.preview, &self.shell)
             && preview.watch(shell, &watch)
@@ -1640,17 +1646,39 @@ impl Link {
         }
         let room = self.compass.preview_room();
         if let (Some(preview), Some(shell)) = (&mut self.preview, &self.shell) {
+            // The same quarter of the ledger as Compass and file previews.
+            // Under contention give page figures half of the preview room.
+            // Wait for old offers to shrink before borrowing their space.
+            let watching = preview.figures.watching();
+            let share = if !watching {
+                0
+            } else if preview.watching_pixels() {
+                room / 2
+            } else {
+                room
+            };
+            let reserved = share.max(preview.figures.used());
             preview.changes(
                 app,
                 shell,
-                room,
+                room.saturating_sub(reserved),
                 self.seq == self.acked,
                 &mut budget,
                 &mut changes,
             );
+            let held = preview.file_bytes();
+            preview.figures.changes(
+                app,
+                share.min(room.saturating_sub(held)),
+                |id| self.watched.contains_key(&id),
+                &mut budget,
+                &mut changes,
+            );
+            preview.owed |= preview.figures.owed
+                || (preview.watching_pixels() && reserved != share.max(preview.figures.used()));
             self.compass.reserve(
                 preview.visible().map(|b| b.pixels.len()).sum(),
-                preview.watching_pixels(),
+                preview.watching_pixels() || watching,
             );
         }
         changes.extend(
@@ -1659,7 +1687,7 @@ impl Link {
         );
         // An offer may have released some of the previous chart's room.
         if let Some(view) = &mut self.preview
-            && view.watching_pixels()
+            && (view.watching_pixels() || view.figures.watching())
             && room != self.compass.preview_room()
         {
             view.owed = true;

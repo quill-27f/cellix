@@ -35,6 +35,10 @@ pub trait Cells: std::fmt::Debug {
     fn is_running(&self, cell: usize) -> bool;
     /// What it printed, with the kernel's words for a picture where `pictures` can't be shown.
     fn shown(&self, cell: usize, pictures: bool) -> Vec<Shown>;
+    /// For a held page, the host's raw output number and stamp for a pictured result.
+    fn picture(&self, _cell: usize, _shown: usize) -> Option<(u32, u64)> {
+        None
+    }
 }
 
 impl Cells for Notebook {
@@ -51,26 +55,29 @@ impl Cells for Notebook {
     }
 
     fn shown(&self, cell: usize, pictures: bool) -> Vec<Shown> {
-        let cut = |output| {
-            let (Output::Text(text) | Output::Error(text)) = &output else {
-                return Shown { output, more: 0 };
-            };
-            let all = text.lines().count();
-            if all <= MOST_LINES {
-                return Shown { output, more: 0 };
-            }
-            let kept: Vec<&str> = text.lines().take(MOST_LINES).collect();
-            let kept = kept.join("\n");
-            Shown {
-                output: match output {
-                    Output::Error(_) => Output::Error(kept),
-                    _ => Output::Text(kept),
-                },
-                more: all - MOST_LINES,
-            }
-        };
-        let outputs = self.outputs_for(cell, pictures);
-        outputs.into_iter().map(cut).collect()
+        self.outputs_for(cell, pictures)
+            .into_iter()
+            .map(cut)
+            .collect()
+    }
+}
+
+fn cut(output: Output) -> Shown {
+    let (Output::Text(text) | Output::Error(text)) = &output else {
+        return Shown { output, more: 0 };
+    };
+    let all = text.lines().count();
+    if all <= MOST_LINES {
+        return Shown { output, more: 0 };
+    }
+    let kept: Vec<&str> = text.lines().take(MOST_LINES).collect();
+    let kept = kept.join("\n");
+    Shown {
+        output: match output {
+            Output::Error(_) => Output::Error(kept),
+            _ => Output::Text(kept),
+        },
+        more: all - MOST_LINES,
     }
 }
 
@@ -277,6 +284,11 @@ fn no_colours(text: &str) -> String {
     out
 }
 
+fn image(output: &Value) -> Option<&Value> {
+    let data = output.get("data")?;
+    data.get("image/png").or_else(|| data.get("image/jpeg"))
+}
+
 fn output_of(value: &Value, pictures: bool) -> Option<Output> {
     match value.get("output_type")?.as_str()? {
         "stream" => Some(Output::Text(joined(value.get("text")))),
@@ -289,10 +301,7 @@ fn output_of(value: &Value, pictures: bool) -> Option<Output> {
         }
         _ => {
             let data = value.get("data")?;
-            let picture = ["image/png", "image/jpeg"]
-                .iter()
-                .find_map(|kind| data.get(*kind));
-            if let Some(picture) = picture {
+            if let Some(picture) = image(value) {
                 if !pictures {
                     let text = joined(data.get("text/plain"));
                     return Some(Output::Text(if text.trim().is_empty() {
@@ -785,15 +794,45 @@ impl Notebook {
     /// Use the kernel's text alternative on consoles. Avoid decoding
     /// the picture entirely when this client cannot display it.
     pub fn outputs_for(&self, cell: usize, pictures: bool) -> Vec<Output> {
-        let cell = self.cells().get(cell);
-        let outputs = cell
-            .and_then(|c| c.get("outputs"))
-            .and_then(Value::as_array);
-        outputs
-            .into_iter()
-            .flatten()
+        self.raw(cell)
+            .iter()
             .filter_map(|value| output_of(value, pictures))
             .collect()
+    }
+
+    fn raw(&self, cell: usize) -> &[Value] {
+        self.cells()
+            .get(cell)
+            .and_then(|c| c.get("outputs"))
+            .and_then(Value::as_array)
+            .map_or(&[], Vec::as_slice)
+    }
+
+    /// Keep a picture's raw position even when an output before it wasn't readable.
+    /// No base64 or pixels have to be read to send the notebook's words.
+    pub fn alternatives(&self, cell: usize) -> impl Iterator<Item = (Shown, Option<u32>)> + '_ {
+        self.raw(cell).iter().enumerate().filter_map(|(i, value)| {
+            let shown = cut(output_of(value, false)?);
+            let picture = match value["output_type"].as_str()? {
+                "stream" | "error" => None,
+                _ => image(value).and_then(|_| u32::try_from(i).ok()),
+            };
+            Some((shown, picture))
+        })
+    }
+
+    /// Only the worker decodes this one visible output. Bound the encoded bytes
+    /// before making a copy, including the case of a list of base64 lines.
+    pub fn encoded_picture(&self, cell: usize, output: usize, limit: usize) -> Option<String> {
+        let data = image(self.raw(cell).get(output)?)?;
+        let size = match data {
+            Value::String(s) => s.len(),
+            Value::Array(lines) => lines
+                .iter()
+                .try_fold(0usize, |n, line| n.checked_add(line.as_str()?.len()))?,
+            _ => return None,
+        };
+        (size <= limit).then(|| joined(Some(data)))
     }
 
     /// How many cells it has.
@@ -917,6 +956,16 @@ mod tests {
         assert_eq!(marker("<!-- cell 1 code -->").unwrap().cell, Some(1));
         assert!(marker("<!-- cell 1 code -->").unwrap().code);
         assert!(!marker("<!-- cell 0 text -->").unwrap().code);
+    }
+
+    #[test]
+    fn picture_numbers_skip_unreadable_outputs_without_decoding_or_losing_their_words() {
+        let n = Notebook::read(r#"{"cells":[{"outputs":[{}, {"output_type":"display_data","data":{"image/jpeg":["ab","cd"],"text/plain":"plot"}}]}]}"#).unwrap();
+        let (shown, index) = n.alternatives(0).next().unwrap();
+        assert_eq!(index, Some(1));
+        assert_eq!(shown.output, Output::Text("plot".into()));
+        assert_eq!(n.encoded_picture(0, 1, 3), None);
+        assert_eq!(n.encoded_picture(0, 1, 4).as_deref(), Some("abcd"));
     }
 
     #[test]

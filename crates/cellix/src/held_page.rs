@@ -1,6 +1,6 @@
 //! A document's page in a window drawn from data: the editor frames use, over the text the
 //! window holds. The file may be on another machine, so nothing here opens a path. Pictures and
-//! diagrams are left as their source until the server sends them
+//! notebook results use references to the host's bitmaps
 //! (docs/plans/client-drawing.md, section 10).
 
 use std::path::{Path, PathBuf};
@@ -67,6 +67,10 @@ impl Cells for Told {
 
     fn is_running(&self, cell: usize) -> bool {
         self.cell(cell).is_some_and(|c| c.running)
+    }
+
+    fn picture(&self, cell: usize, shown: usize) -> Option<(u32, u64)> {
+        self.cell(cell)?.outputs.get(shown)?.picture
     }
 
     fn shown(&self, cell: usize, _: bool) -> Vec<Shown> {
@@ -275,6 +279,18 @@ impl Document for HeldPage {
         });
         let lines = lines.collect();
         self.editor.hold_line_changes(lines);
+    }
+
+    fn figures(&self, area: Rect) -> Vec<cellix_wire::figures::Slot> {
+        self.editor.held_slots(area)
+    }
+
+    fn set_figure(
+        &mut self,
+        slot: cellix_wire::figures::Slot,
+        picture: Option<cellix_wire::figures::Picture>,
+    ) {
+        self.editor.held_picture(slot, picture);
     }
 
     fn draw(&mut self, grid: &mut Grid, area: Rect, theme: &Theme, focused: bool) {

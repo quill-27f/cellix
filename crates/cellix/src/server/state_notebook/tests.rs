@@ -95,11 +95,11 @@ fn a_notebooks_cells_go_whole_once_and_then_as_they_change() {
 #[test]
 fn a_notebook_that_printed_too_much_says_what_is_left_out() {
     let lines = "é".repeat(MOST_LINE) + "\n" + &"x\n".repeat(99);
-    let cell = &under(&book(&[code(&lines, 1)]))[&0].outputs[0];
+    let cell = &under(&book(&[code(&lines, 1)]), 1)[&0].outputs[0];
     assert!(cell.text.lines().all(|l| l.len() <= MOST_LINE));
     assert_eq!((cell.text.lines().count(), cell.more), (40, 60));
     let wide = format!("{}\n", "x".repeat(MOST_LINE)).repeat(40);
-    let all = under(&book(&vec![code(&wide, 1); 9]));
+    let all = under(&book(&vec![code(&wide, 1); 9]), 1);
     assert!(all[&0].outputs[0].text.starts_with('x'));
     assert_eq!(all[&8].outputs[0].text, LEFT_OUT);
     let cost: usize = all.values().map(Cell::cost).sum();
