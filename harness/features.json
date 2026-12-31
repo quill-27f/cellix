@@ -30153,8 +30153,8 @@
   {
     "id": "state-side-narrow",
     "milestone": 17,
-    "title": "A state window keeps its narrow side pane at 70 to 83 columns (#134)",
-    "test": "the_side_pane_keeps_its_narrow_split_until_windows_can_stack_it",
+    "title": "A state window of 70 to 83 columns has its side pane under the file, whole (#134, #502)",
+    "test": "the_side_pane_stands_under_the_file_in_a_narrow_window",
     "passes": true
   },
   {
