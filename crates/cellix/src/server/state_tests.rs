@@ -2157,6 +2157,17 @@ fn f12_uses_the_servers_columns_and_only_jumps_in_the_window_still_waiting() {
         a.typed("HERE ");
         settle(&mut core, &mut [&mut a, &mut b]);
         assert!(buffer_text(&core, "target.rs").contains("🦀HERE definition"));
+        // Go Back returns to where the definition was asked from (#532).
+        let state = &mut a.state;
+        let out = (state.window).command(
+            &mut state.replica,
+            cellix_input::Command::GoBack,
+            &cellix_render::CellMeasure,
+        );
+        a.out(out.expect("a way back"));
+        settle(&mut core, &mut [&mut a, &mut b]);
+        assert_eq!(a.state.window.active(), source);
+        assert_eq!(a.state.window.panes[0].view().caret, (0, 1));
     }
 }
 

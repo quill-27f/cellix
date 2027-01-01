@@ -103,6 +103,9 @@ impl Window {
         };
         let doc = replica.doc(id).filter(|d| d.known);
         let line = doc.map_or(to.line, |d| to.line.min(d.head.lines.saturating_sub(1)));
+        if jump.waiting_for_line.is_none() {
+            self.mark_jump(replica);
+        }
         self.pick(Some(id));
         let pane = &mut self.panes[self.focus];
         let column = doc.and_then(|d| d.line(line)).map(|text| {

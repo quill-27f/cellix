@@ -9,7 +9,7 @@ use cellix_wire::comments;
 
 /// A comment on a file no editor holds, so the server's own following of the file in front
 /// never moves it: these tests move it as an edit would.
-fn thread(id: u32, line: usize, quote: &str, text: &str) -> Thread {
+pub(super) fn thread(id: u32, line: usize, quote: &str, text: &str) -> Thread {
     Thread {
         id,
         file: "closed.md".into(),

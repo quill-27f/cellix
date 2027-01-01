@@ -2242,6 +2242,25 @@ impl Link {
                 }
                 done.map_err(|why| (Outcome::Rejected, why))
             }
+            Action::Name(press) if self.agents && app.state_question().is_none() => {
+                use crate::app::report::Named;
+                let before = app.take_said();
+                let done = app.state_name(id, press).map(|named| match named {
+                    Named::Nothing => {}
+                    Named::Offer(name) => {
+                        let serial = act.serial;
+                        self.programs
+                            .pending
+                            .push(Change::ReviewName { serial, name });
+                    }
+                });
+                let said = app.take_said();
+                app.say(before);
+                if !said.is_empty() {
+                    self.tell(said);
+                }
+                done.map_err(|why| (Outcome::Rejected, why))
+            }
             Action::Git(press)
                 if self.agents
                     && app.state_question().is_none()
@@ -3320,6 +3339,7 @@ impl Link {
             | Action::Folders(_)
             | Action::Branches(_)
             | Action::Git(_)
+            | Action::Name(_)
             | Action::Problems(_)
             | Action::Task(_)
             | Action::Port { .. }

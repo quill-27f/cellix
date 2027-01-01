@@ -217,6 +217,7 @@ impl Window {
                         Some(Hit::Match(found)) => {
                             panel.focus = None;
                             self.side.focused = false;
+                            self.mark_jump(replica);
                             let out = self.open(replica, found.path.to_string_lossy().into_owned());
                             self.project.target = Some(found);
                             self.select_project_match(replica);

@@ -1088,6 +1088,13 @@ fn golden_program() -> Vec<Either> {
         Either::Client(ClientMsg::Act(Act {
             epoch: 9,
             serial: 27,
+            target: 31,
+            revision: 0,
+            action: Action::Name(cellix_wire::names::Press::Tab("Refunds".into())),
+        })),
+        Either::Client(ClientMsg::Act(Act {
+            epoch: 9,
+            serial: 27,
             target: 4,
             revision: 2,
             action: Action::Git(cellix_wire::git::Press::Stashes(
@@ -4077,6 +4084,14 @@ fn golden_quick() -> Vec<Either> {
                 serial: 5,
                 rows: vec![("main".into(), "current".into())],
             }),
+        ),
+        say(
+            21,
+            8,
+            Change::ReviewName {
+                serial: 7,
+                name: "review.md".into(),
+            },
         ),
         say(
             21,

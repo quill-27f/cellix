@@ -12358,3 +12358,15 @@ Reviewed 68 pictures in target/tour-askb-{frame,state}-{cells,pixels}. Both rout
   on it now.
 - `a_command_a_state_window_lacks_fails_an_app_test_on_the_state_route` runs Toggle Spelling now, since File History works.
 - Unverified: real use over SSH.
+
+## 2027-01-01: Go Forward, Rename Tab, Save Review and the review pass in a state window (#532)
+
+- Go Forward takes back a Go Back, and both say when there's nowhere to go, as the editor does. Go Back did nothing at
+  the end of its list.
+- Rename Tab names the program in front, for every window, and nothing typed gives it back its program's own name.
+  Save Review offers a name that isn't taken and asks before it replaces a file (`Action::Name`, 1.107).
+- The review pass runs from the palette, and what it says goes to the window that asked.
+- Go to Definition, Go to Line, and a reference or search result pressed in the sidebar are now remembered to go back
+  to. Only a file opened from Ctrl+P was.
+- With no agent installed, the review pass has no list to show in a state window, and says nothing.
+- Unverified: a review pass with a real agent, and real use over SSH.

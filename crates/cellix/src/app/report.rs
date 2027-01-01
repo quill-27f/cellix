@@ -221,6 +221,12 @@ pub(super) fn markdown(threads: &[Thread]) -> Option<String> {
     Some(out)
 }
 
+/// What a name from a window came to.
+pub(crate) enum Named {
+    Nothing,
+    Offer(String),
+}
+
 impl App {
     /// Copy Review as Markdown: the review on the clipboard.
     pub(super) fn copy_review(&mut self) {
@@ -235,9 +241,19 @@ impl App {
 
     /// Save Review as Markdown…: asks for a name in the project, offering one not taken.
     pub(super) fn ask_where_to_save_review(&mut self) {
+        match self.review_name() {
+            Ok(free) => {
+                let action = PromptAction::SaveReview;
+                self.view.overlay = Overlay::Prompt(Prompt::new("Save review as", free, action));
+            }
+            Err(why) => self.say(why),
+        }
+    }
+
+    /// The name offered: one that isn't taken.
+    fn review_name(&self) -> Result<String, &'static str> {
         if !self.threads.iter().any(kept) {
-            self.say("No comments to save");
-            return;
+            return Err("No comments to save");
         }
         let root = self.workspace.root();
         let free = (1..)
@@ -247,8 +263,34 @@ impl App {
             })
             .find(|name| !root.join(name).exists())
             .unwrap_or_default();
-        let action = PromptAction::SaveReview;
-        self.view.overlay = Overlay::Prompt(Prompt::new("Save review as", free, action));
+        Ok(free)
+    }
+
+    /// What a window drawn from data named: a program's tab, or the file a review goes in,
+    /// which it's given to open. Some name to offer first, where it asked for one.
+    pub(crate) fn state_name(
+        &mut self,
+        id: u64,
+        press: cellix_wire::names::Press,
+    ) -> Result<Named, String> {
+        use cellix_wire::names::Press;
+        match press {
+            Press::Tab(name) => {
+                let session = (self.dock.sessions.iter_mut())
+                    .find(|s| s.object == id)
+                    .ok_or("That tab was closed")?;
+                let name: String = name.trim().chars().take(200).collect();
+                session.renamed = (!name.is_empty()).then_some(name);
+                Ok(Named::Nothing)
+            }
+            Press::Review => Ok(Named::Offer(self.review_name()?)),
+            Press::SaveReview(name) if name.trim().is_empty() => Ok(Named::Nothing),
+            Press::SaveReview(name) => {
+                self.save_review_as(name.trim());
+                Ok(Named::Nothing)
+            }
+            Press::Unknown => Err("Update the server to name that".into()),
+        }
     }
 
     /// The name typed: a Markdown file in the project, asked about first when it's there.

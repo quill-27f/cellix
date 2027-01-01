@@ -114,7 +114,7 @@ mod remote;
 pub(crate) use remote::RemoteRead;
 pub(crate) mod outline;
 pub(crate) mod quick;
-mod report;
+pub(crate) mod report;
 mod review_place;
 mod review_read;
 pub(crate) mod review_state;

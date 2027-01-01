@@ -34,6 +34,7 @@ pub mod layouts;
 pub mod ledger;
 pub mod machine;
 mod msg;
+pub mod names;
 pub mod notebook;
 pub mod page;
 pub mod paper;

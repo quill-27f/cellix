@@ -322,6 +322,8 @@ pub struct Window {
     prompt: Option<(go_to_line::Prompt, crate::field::TextBox)>,
     /// What it copied last, to compare a file with where the workspace can't read a clipboard.
     copied: Option<String>,
+    /// The act that asked what to offer as a saved review's name.
+    naming_review: Option<u64>,
     page_picker: Option<page_tools::Picker>,
     /// The page the list of the project's pictures was opened for, from its bar.
     picture_for: Option<ObjectId>,
@@ -495,6 +497,7 @@ impl Window {
             palette: Palette::default(),
             prompt: None,
             copied: None,
+            naming_review: None,
             page_picker: None,
             picture_for: None,
             remote: Default::default(),
@@ -3607,7 +3610,10 @@ impl Window {
             Command::QuickOpen | Command::GoToSymbol | Command::GoToWorkspaceSymbol => {
                 return self.open_quick(replica, command);
             }
-            Command::GoBack if self.quick_back(replica) => Vec::new(),
+            Command::GoBack | Command::GoForward => {
+                self.travel(replica, command == Command::GoBack);
+                Vec::new()
+            }
             Command::CommandPalette => {
                 self.open_commands(replica);
                 Vec::new()

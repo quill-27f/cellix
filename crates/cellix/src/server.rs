@@ -3737,6 +3737,8 @@ mod state_language_tests;
 #[cfg(test)]
 mod state_machine_tests;
 #[cfg(test)]
+mod state_names_tests;
+#[cfg(test)]
 mod state_outline_tests;
 #[cfg(test)]
 mod state_page_tests;
