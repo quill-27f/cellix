@@ -1087,6 +1087,16 @@ fn golden_program() -> Vec<Either> {
         })),
         Either::Client(ClientMsg::Act(Act {
             epoch: 9,
+            serial: 29,
+            target: cellix_wire::state::SHELL,
+            revision: 0,
+            action: Action::Context(cellix_wire::context::Press::Open {
+                serial: 2,
+                row: cellix_wire::context::Row::File(0),
+            }),
+        })),
+        Either::Client(ClientMsg::Act(Act {
+            epoch: 9,
             serial: 28,
             target: cellix_wire::state::TREE,
             revision: 0,
@@ -4095,6 +4105,51 @@ fn golden_quick() -> Vec<Either> {
                 serial: 5,
                 rows: vec![("main".into(), "current".into())],
             }),
+        ),
+        say(
+            23,
+            8,
+            Change::Context(Box::new(cellix_wire::context::Page {
+                serial: 2,
+                agent: "Claude Code".into(),
+                loaded: true,
+                sessions: true,
+                wrote: Some(1_790_000_000),
+                usage: Some(cellix_wire::context::Usage {
+                    window: 1_000_000,
+                    total: 118_000,
+                    before: 14_000,
+                    since: 104_000,
+                    parts: [9_000, 3_000, 2_000, 4_000, 100_000],
+                }),
+                checks: vec![cellix_wire::context::Check {
+                    message: "AGENTS.md is cut off".into(),
+                    warns: true,
+                }],
+                instructions: vec![cellix_wire::context::Instruction {
+                    name: "AGENTS.md".into(),
+                    number: Some(1),
+                    scope: "project".into(),
+                    lines: 40,
+                    exists: true,
+                    ..Default::default()
+                }],
+                items: vec![cellix_wire::context::Item {
+                    kind: cellix_wire::context::Kind::Hook,
+                    name: "Stop".into(),
+                    about: "check.sh".into(),
+                    scope: "user".into(),
+                }],
+                listed: vec![("plugin:review".into(), "Reads comments".into())],
+                files: vec![cellix_wire::context::File {
+                    name: "app.rs".into(),
+                    folder: "src".into(),
+                    reads: 2,
+                    edited: true,
+                    stale: false,
+                    tokens: 900,
+                }],
+            })),
         ),
         say(
             22,

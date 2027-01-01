@@ -12381,3 +12381,16 @@ Reviewed 68 pictures in target/tour-askb-{frame,state}-{cells,pixels}. Both rout
 - Save to Local and Receive Files aren't in the menu: they go through the terminal the editor runs in, which a state
   window's server doesn't have. A file dropped on Desktop still lands in the project's own folder, not the one chosen.
 - Unverified: the Desktop rows in the packaged app, and real use over SSH.
+
+## 2027-01-01: Agent Context in a state window (#534)
+
+- A state window shows Agent Context from the rail and the palette: the instructions in the order the agent reads them,
+  its skills, subagents, commands, hooks and MCP servers, what its last session read, how full its context got, and the
+  checks. A row opens its file at its line, in that window only (`Action::Context`, 1.107).
+- The server reads it for the agent running there, and keeps the files' paths: a window names a row of the list it
+  was sent, and one from an older list is refused. Folding, scrolling and the marked row are each window's own.
+- The drawing moved to `cellix_components::context`, which both renderers use. `crates/cellix/src/context.rs` keeps the
+  reading.
+- The rail's fifth place has the layers again, as the editor's has, in place of the robot that listed the agents. The
+  Agents tab in the side pane still says which of them need you.
+- Unverified: real use over SSH, and a session that writes while it's shown (it's read on Show, as in the editor).

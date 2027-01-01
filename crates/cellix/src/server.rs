@@ -3723,6 +3723,8 @@ mod state_compass_tests;
 #[cfg(test)]
 mod state_consent_tests;
 #[cfg(test)]
+mod state_context_tests;
+#[cfg(test)]
 mod state_explorer_menu_tests;
 #[cfg(test)]
 mod state_explorer_tests;

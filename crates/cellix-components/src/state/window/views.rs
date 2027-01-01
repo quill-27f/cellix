@@ -16,8 +16,7 @@ const VIEWS: [(Icon, Command); 7] = [
     (Icon::Search, Command::FindInProject),
     (Icon::Outline, Command::ShowOutline),
     (Icon::Git, Command::ShowSourceControl),
-    // The robot, as frames mark agents: the layers there open Agent Context, not here yet.
-    (Icon::Agents, Command::ListAgents),
+    (Icon::Layers, Command::ShowAgentContext),
     (Icon::ListTodo, Command::ShowTodos),
     (Icon::Compass, Command::ShowCompass),
 ];
@@ -39,6 +38,7 @@ fn available(replica: &Replica, command: Command) -> bool {
         Command::ShowOutline => replica.minor >= OUTLINE_SINCE,
         Command::ShowSourceControl => replica.minor >= REVIEW_SINCE,
         Command::ShowTodos => replica.minor >= TODOS_SINCE,
+        Command::ShowAgentContext => replica.minor >= cellix_wire::context::SINCE,
         Command::ShowCompass => replica.compass.is_some(),
         _ => true,
     }
@@ -157,6 +157,7 @@ impl Window {
             Command::ToggleSidebar => true,
             Command::ShowSourceControl => self.source.shown,
             Command::ShowOutline => self.outline.shown,
+            Command::ShowAgentContext => self.agent_context.shown,
             Command::ShowTodos => self.todos.shown,
             _ => return None,
         };
@@ -214,6 +215,8 @@ impl Window {
             Command::ShowTodos
         } else if self.outline.shown {
             Command::ShowOutline
+        } else if self.agent_context.shown {
+            Command::ShowAgentContext
         } else if self.project.shown {
             Command::FindInProject
         } else {
@@ -234,10 +237,7 @@ impl Window {
             }
             let hot = self.hover.is_some_and(|(x, y)| cell.contains(x, y));
             let on = body.w > 0 && current == command;
-            // The icon itself carries the alert, as on frames: no room is left for a dot.
-            let fg = if command == Command::ListAgents && needs_you(replica) {
-                theme.attention
-            } else if on || hot {
+            let fg = if on || hot {
                 theme.text.fg
             } else {
                 theme.activity.fg
@@ -352,6 +352,7 @@ impl Window {
             && (self.compass.sidebar
                 || self.source.shown
                 || self.outline.shown
+                || self.agent_context.shown
                 || self.todos.shown
                 || self.project.shown)
         {
@@ -367,6 +368,7 @@ impl Window {
         self.compass.sidebar = false;
         self.source.shown = false;
         self.outline.shown = false;
+        self.agent_context.shown = false;
         self.todos.shown = false;
         self.project.shown = false;
         self.project.panel.focus = None;

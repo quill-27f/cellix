@@ -13,6 +13,7 @@ pub mod compass;
 pub mod conflicts;
 pub mod consent;
 pub mod console;
+pub mod context;
 pub mod diagnostics;
 pub mod dialog;
 pub mod document;

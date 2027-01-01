@@ -7,6 +7,7 @@
 //! A surface of its own (a tree, a dialog, the palette) is another part beside these: it
 //! takes an area from `layout`, draws there, adds its hits, and says what it watches.
 
+mod agent_context;
 mod agents;
 mod ask;
 mod carets;
@@ -336,6 +337,7 @@ pub struct Window {
     project: project::Project,
     task: Option<Box<task::Part>>,
     outline: outline::Panel,
+    agent_context: agent_context::Panel,
     source: source::Panel,
     todos: todos::Panel,
     /// Compass's page, this window's own tab over the panes while it's open (1.32).
@@ -509,6 +511,7 @@ impl Window {
             project: project::Project::default(),
             task: None,
             outline: outline::Panel::default(),
+            agent_context: agent_context::Panel::default(),
             source: source::Panel::default(),
             todos: todos::Panel::default(),
             compass: CompassPart::default(),
@@ -796,10 +799,13 @@ impl Window {
         }
         let w = self.size.0;
         let rail = self.rail_width();
-        let drawer =
-            ((self.todos.shown || self.outline.shown || self.source.shown || self.compass.sidebar)
-                && !self.tree_hidden)
-                || self.project.focused();
+        let drawer = ((self.todos.shown
+            || self.outline.shown
+            || self.agent_context.shown
+            || self.source.shown
+            || self.compass.sidebar)
+            && !self.tree_hidden)
+            || self.project.focused();
         if drawer && self.over().is_none() {
             // As wide as the tree would be, but whole where it's a drawer over the file.
             let width = if self.compact() {
@@ -1064,6 +1070,7 @@ impl Window {
         self.take_starters(replica, applied);
         self.take_offer(replica, applied);
         self.outline.take(applied);
+        self.agent_context.take(applied);
         self.take_source(replica, applied);
         self.todos.take(applied);
         self.take_todo_dialog(applied);
@@ -1171,11 +1178,13 @@ impl Window {
         let mut out = Vec::new();
         out.extend(self.watch_source(replica));
         out.extend(self.watch_outline(replica));
+        out.extend(self.watch_agent_context(replica));
         out.extend(self.watch_todos(replica));
         if self.layout().tree.is_some()
             && !self.project.shown
             && !self.todos.shown
             && !self.outline.shown
+            && !self.agent_context.shown
             && !self.compass.sidebar
             && !self.source.shown
         {
@@ -1581,6 +1590,10 @@ impl Window {
             } else if self.outline.shown {
                 let line = self.panes.get(self.focus).map(|p| p.view().caret.0);
                 self.outline.draw(grid, area, line, hover, measure, &theme);
+            } else if self.agent_context.shown {
+                let panel = &mut self.agent_context;
+                panel.view.draw(grid, area, hover, measure, &theme);
+                panel.drawn = Some(panel.view.page.serial);
             } else if self.todos.shown {
                 self.todos.draw(grid, area, hover, measure, &theme);
             } else if self.project.shown {
@@ -2830,6 +2843,11 @@ impl Window {
             return out;
         }
         if let Some(mut out) = self.source_input(replica, input, measure) {
+            out.extend(self.watch(replica));
+            return out;
+        }
+        if let Some(mut out) = self.agent_context_input(replica, input, measure) {
+            self.lay_out();
             out.extend(self.watch(replica));
             return out;
         }

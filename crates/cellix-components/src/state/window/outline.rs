@@ -86,6 +86,7 @@ impl Window {
         self.project.panel.focus = None;
         self.project.target = None;
         self.todos.shown = false;
+        self.agent_context.shown = false;
         self.tree_hidden = self.outline.shown && !self.tree_hidden;
         self.outline.shown = true;
         self.lay_out();

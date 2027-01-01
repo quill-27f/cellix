@@ -270,6 +270,7 @@ pub struct Palette {
     compass: bool,
     compass_side: bool,
     outline: bool,
+    context: bool,
     machine: bool,
     source: bool,
     todos: bool,
@@ -374,6 +375,7 @@ impl Palette {
                 || (self.compass && command == Command::ShowCompass)
                 || (self.compass_side && super::compass::command(command))
                 || (self.outline && command == Command::ShowOutline)
+                || (self.context && command == Command::ShowAgentContext)
                 || (self.machine && command == Command::ShowMachine)
                 || (self.layer && layered(command))
                 || (self.branch_work
@@ -959,6 +961,7 @@ impl Window {
         self.palette.compass = replica.compass.is_some();
         self.palette.compass_side = self.terminal_compass(replica);
         self.palette.outline = replica.minor >= cellix_wire::state::OUTLINE_SINCE;
+        self.palette.context = replica.minor >= cellix_wire::context::SINCE;
         self.palette.machine =
             self.foot.framed && replica.minor >= cellix_wire::state::MACHINE_SINCE;
         self.palette.source = replica.minor >= cellix_wire::source::SINCE;
@@ -1494,6 +1497,9 @@ impl Window {
             } else {
                 self.press_compass_button(replica)
             });
+        }
+        if command == Command::ShowAgentContext && replica.minor >= cellix_wire::context::SINCE {
+            return Some(self.show_agent_context(replica));
         }
         if command == Command::ShowOutline && replica.minor >= cellix_wire::state::OUTLINE_SINCE {
             return Some(self.show_outline(replica));

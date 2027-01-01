@@ -30263,6 +30263,27 @@
     "passes": true
   },
   {
+    "id": "state-agent-context",
+    "milestone": 17,
+    "title": "A state window shows what an agent works from and opens it (#534)",
+    "test": "a_state_window_shows_what_the_agent_works_from_and_opens_it",
+    "passes": true
+  },
+  {
+    "id": "state-agent-context-rows",
+    "milestone": 17,
+    "title": "A row of Agent Context opens only from the list it was pressed in (#534)",
+    "test": "a_row_of_agent_context_opens_only_from_the_list_it_was_pressed_in",
+    "passes": true
+  },
+  {
+    "id": "state-agent-context-old",
+    "milestone": 17,
+    "title": "A window from before Agent Context is never sent it (#534)",
+    "test": "a_window_from_before_agent_context_is_never_sent_it",
+    "passes": true
+  },
+  {
     "id": "state-rename",
     "milestone": 17,
     "title": "Rename Symbol changes open and closed files from a state window (#529)",
