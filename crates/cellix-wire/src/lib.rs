@@ -23,6 +23,7 @@ pub mod comments;
 pub mod compass;
 mod conn;
 pub mod consent;
+pub mod explorer;
 pub mod figures;
 pub mod files;
 pub mod folders;

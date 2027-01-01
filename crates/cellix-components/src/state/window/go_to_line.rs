@@ -25,6 +25,10 @@ pub(super) enum Prompt {
     Branch,
     /// A new name for the task shown.
     Task,
+    /// The name of a new file in the Explorer's folder, of a folder there, or a new name.
+    NewFile,
+    NewFolder,
+    RenameFile,
     /// The name of a program's tab.
     Tab(cellix_wire::state::ObjectId),
     /// The file a review is saved as.
@@ -121,6 +125,9 @@ impl Window {
                         Prompt::Link => return self.page_link(replica, &typed),
                         Prompt::Document => return self.new_document(replica, typed),
                         Prompt::Task => return self.rename_task(replica, typed),
+                        Prompt::NewFile | Prompt::NewFolder | Prompt::RenameFile => {
+                            return self.name_entry(replica, action, typed);
+                        }
                         Prompt::Tab(id) => {
                             let press = cellix_wire::names::Press::Tab(typed);
                             let action = cellix_wire::state::Action::Name(press);
@@ -264,6 +271,9 @@ impl Window {
             Prompt::Branch => "New branch",
             Prompt::Task => "Name this task",
             Prompt::Symbol => "Rename to",
+            Prompt::NewFile => "New file",
+            Prompt::NewFolder => "New folder",
+            Prompt::RenameFile => "Rename",
             Prompt::Tab(_) => "Rename tab",
             Prompt::Review => "Save review as",
             Prompt::Document => "New document, such as notes.md",

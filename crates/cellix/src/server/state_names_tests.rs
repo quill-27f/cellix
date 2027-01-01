@@ -146,7 +146,6 @@ fn a_state_window_goes_back_and_forward_through_its_own_jumps() {
     run(&mut core, &mut a, Command::FindInProject);
     a.typed("other");
     settle_until(&mut core, &mut [&mut a], |c| {
-        c[0].draw();
         c[0].grid.text().contains("1 result")
     });
     press_word(&mut a, "zebra");

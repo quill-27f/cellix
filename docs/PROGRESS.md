@@ -12370,3 +12370,14 @@ Reviewed 68 pictures in target/tour-askb-{frame,state}-{cells,pixels}. Both rout
   to. Only a file opened from Ctrl+P was.
 - With no agent installed, the review pass has no list to show in a state window, and says nothing.
 - Unverified: a review pass with a real agent, and real use over SSH.
+
+## 2027-01-01: The Explorer's right-click menu in a state window (#533)
+
+- A state window's Explorer had no menu, so nothing there could be made, renamed, deleted or copied. It has New File, New
+  Folder, Rename, Delete, Copy, Cut, Paste, Copy Path and Copy Relative Path, and on Desktop Reveal in Finder, Open with
+  Default App, Open in Browser and Download, on the same conditions as the editor's (`Action::Explorer`, 1.107).
+- The server does the work with the editor's own code, and its questions before a delete and before a paste over a file.
+  It refuses any path or name that leaves the project.
+- Save to Local and Receive Files aren't in the menu: they go through the terminal the editor runs in, which a state
+  window's server doesn't have. A file dropped on Desktop still lands in the project's own folder, not the one chosen.
+- Unverified: the Desktop rows in the packaged app, and real use over SSH.

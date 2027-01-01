@@ -1144,6 +1144,8 @@ pub enum Change {
     Branches(crate::branches::List),
     /// A list of Git's this window asked for (1.107).
     Git(crate::git::List),
+    /// What the Explorer's menu offers this window, as it changes (1.107).
+    Explorer(crate::explorer::Facts),
     /// What to offer as the review's name, for the act with this serial (1.107).
     ReviewName {
         serial: u64,
@@ -1487,6 +1489,8 @@ pub enum Action {
     Branches(crate::branches::Press),
     /// Stashes, a file's history and comparing it, on that file or the workspace (1.107).
     Git(crate::git::Press),
+    /// A press in the Explorer's menu, to the tree (1.107).
+    Explorer(crate::explorer::Press),
     /// A name typed at the window's prompt (1.107).
     Name(crate::names::Press),
     Problems(crate::problems::Press),

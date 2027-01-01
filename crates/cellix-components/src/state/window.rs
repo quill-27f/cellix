@@ -61,6 +61,7 @@ mod suggesting;
 pub mod task;
 mod todos;
 mod tree;
+mod tree_menu;
 mod typing;
 mod views;
 mod vim;
@@ -1543,6 +1544,7 @@ impl Window {
         // The terminal's padding at the right is the frame's, as on the frame route.
         grid.edge = Some(theme.activity.bg);
         self.hits.clear();
+        self.tree.area = None;
         let sheet = measure
             .cell_pixels()
             .filter(|_| !measure.in_cells())
@@ -2984,7 +2986,8 @@ impl Window {
             y,
             ..
         } = input
-            && (self.page_menu(replica, (*x, *y), measure)
+            && (self.tree_menu(replica, (*x, *y), measure)
+                || self.page_menu(replica, (*x, *y), measure)
                 || self.code_menu(replica, (*x, *y), measure))
         {
             return self.watch(replica);

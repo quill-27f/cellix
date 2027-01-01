@@ -30242,6 +30242,27 @@
     "passes": true
   },
   {
+    "id": "state-explorer-menu",
+    "milestone": 17,
+    "title": "A state window's Explorer makes, renames and deletes files from its menu (#533)",
+    "test": "a_state_windows_explorer_makes_renames_and_deletes_files_from_its_menu",
+    "passes": true
+  },
+  {
+    "id": "state-explorer-copy",
+    "milestone": 17,
+    "title": "A state window's Explorer copies and moves the files chosen (#533)",
+    "test": "a_state_windows_explorer_copies_and_moves_the_files_chosen",
+    "passes": true
+  },
+  {
+    "id": "state-explorer-inside",
+    "milestone": 17,
+    "title": "Every press in a state window's Explorer menu stays inside the project (#533)",
+    "test": "a_state_windows_explorer_copies_paths_and_keeps_every_press_inside_the_project",
+    "passes": true
+  },
+  {
     "id": "state-rename",
     "milestone": 17,
     "title": "Rename Symbol changes open and closed files from a state window (#529)",
