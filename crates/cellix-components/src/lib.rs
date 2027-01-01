@@ -36,6 +36,7 @@ pub mod margin;
 pub mod markdown;
 pub mod measures;
 pub mod menu;
+pub mod minimap;
 pub mod outline;
 pub mod page;
 pub mod page_menu;

@@ -26,6 +26,7 @@ mod go_to_line;
 mod language;
 mod launch;
 mod link_menu;
+mod maps;
 mod moves;
 mod outline;
 mod over;
@@ -341,6 +342,7 @@ pub struct Window {
     task: Option<Box<task::Part>>,
     outline: outline::Panel,
     agent_context: agent_context::Panel,
+    maps: maps::Maps,
     source: source::Panel,
     todos: todos::Panel,
     /// Compass's page, this window's own tab over the panes while it's open (1.32).
@@ -516,6 +518,7 @@ impl Window {
             task: None,
             outline: outline::Panel::default(),
             agent_context: agent_context::Panel::default(),
+            maps: maps::Maps::default(),
             source: source::Panel::default(),
             todos: todos::Panel::default(),
             compass: CompassPart::default(),
@@ -1075,6 +1078,7 @@ impl Window {
         self.take_offer(replica, applied);
         self.take_turns(applied);
         self.take_synctex(replica, applied);
+        self.take_maps(applied);
         self.outline.take(applied);
         self.agent_context.take(applied);
         self.take_source(replica, applied);
@@ -1315,6 +1319,7 @@ impl Window {
             self.watched.insert(id, ranges.clone());
             out.push(Out::Send(ClientMsg::Watch(replica.watch(id, ranges))));
         }
+        out.extend(self.watch_maps(replica));
         out.extend(self.watch_programs(replica));
         out.extend(self.watch_comment_pictures(replica));
         out.extend(self.watch_review(replica));
@@ -1737,8 +1742,11 @@ impl Window {
                 self.panes[i].indent = facts.map_or(0, |f| f.indent as usize);
                 self.panes[i].hover = hover.filter(|_| !floats);
                 self.panes[i].sticky = facts.map_or(0, |f| usize::from(f.sticky));
+                self.panes[i].map =
+                    !page && !prose && !measure.in_cells() && facts.is_some_and(|f| f.map);
                 if !page {
                     self.panes[i].draw(look, &doc, *area, (focused, keys, finding), grid);
+                    self.draw_map(i, doc.head.lines, grid, &theme);
                 }
                 if !page && replica.minor >= cellix_wire::source::SINCE && stable && !prose {
                     self.source

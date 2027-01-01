@@ -30340,6 +30340,13 @@
     "passes": true
   },
   {
+    "id": "state-minimap",
+    "milestone": 17,
+    "title": "A state window draws the map beside its code (#538)",
+    "test": "a_state_window_maps_its_code_and_sends_again_only_what_changed",
+    "passes": true
+  },
+  {
     "id": "state-rename",
     "milestone": 17,
     "title": "Rename Symbol changes open and closed files from a state window (#529)",

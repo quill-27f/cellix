@@ -1087,6 +1087,13 @@ fn golden_program() -> Vec<Either> {
         })),
         Either::Client(ClientMsg::Act(Act {
             epoch: 9,
+            serial: 32,
+            target: 3,
+            revision: 3,
+            action: Action::Map(40),
+        })),
+        Either::Client(ClientMsg::Act(Act {
+            epoch: 9,
             serial: 31,
             target: 9,
             revision: 3,
@@ -4125,6 +4132,25 @@ fn golden_quick() -> Vec<Either> {
             }),
         ),
         say(
+            26,
+            8,
+            Change::Map(Box::new(cellix_wire::map::Map {
+                id: 3,
+                rows: 40,
+                lines: 120,
+                changed: vec![(
+                    2,
+                    vec![cellix_wire::map::Bar {
+                        x: 10,
+                        y: 42,
+                        w: 21,
+                        token: Some(cellix_wire::state::Token::Keyword),
+                    }],
+                )],
+                edited: Some(Vec::new()),
+            })),
+        ),
+        say(
             25,
             8,
             Change::Synctex(cellix_wire::synctex::Shown {
@@ -4414,6 +4440,7 @@ fn golden_facts() -> Vec<Either> {
                             sticky: 5,
                             served: true,
                             formats: true,
+                            map: true,
                         }),
                         ..Tab::default()
                     }],
@@ -4943,6 +4970,7 @@ fn a_shell_reads_across_1_13_and_1_16_both_ways() {
                 sticky: 0,
                 served: false,
                 formats: false,
+                map: false,
             }),
         }],
         active: Some(7),

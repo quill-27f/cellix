@@ -20,6 +20,7 @@ use crate::diagnostics;
 use crate::inlay;
 use crate::look::Look;
 use crate::margin;
+use crate::minimap;
 use crate::state::replica::Doc;
 use crate::theme::Theme;
 use crate::zoom;
@@ -76,6 +77,9 @@ pub struct Pane {
     text_right: u16,
     /// Its code goes to its last column, with none left for a scrollbar.
     full: bool,
+    /// Its code has a map beside it where there's room, and where that was last laid out.
+    pub(super) map: bool,
+    mapped: Option<Rect>,
     /// The sizes its documents are asked at, those not at their own.
     zooms: HashMap<ObjectId, u16>,
     /// Cells across one of its code's columns as last drawn, zoomed. `text_left`, `hits`,
@@ -192,7 +196,28 @@ impl Pane {
 
     /// Where the window lays it out, before it's drawn there.
     pub fn set_area(&mut self, area: Rect) {
-        self.area = area;
+        let side = minimap::WIDTH + minimap::AIR;
+        self.mapped = (self.map && area.w >= minimap::LEAST_PANE).then(|| {
+            Rect::new(
+                area.right() - minimap::WIDTH,
+                area.y,
+                minimap::WIDTH,
+                area.h,
+            )
+        });
+        // What's left of it is the code's.
+        let w = area.w - self.mapped.map_or(0, |_| side);
+        self.area = Rect { w, ..area };
+    }
+
+    /// Where the map beside its code stands.
+    pub(super) fn map_track(&self) -> Option<Rect> {
+        self.mapped.filter(|_| self.doc.is_some())
+    }
+
+    /// The row `line` starts on, of all it has.
+    pub(super) fn row_of_line(&self, line: u32) -> u32 {
+        (self.wrapped.as_ref()).map_or_else(|| self.hidden().row(line), |w| w.index((line, 0)))
     }
 
     /// Lets go of what it kept for documents no longer open.
@@ -702,7 +727,8 @@ impl Pane {
         (focused, keys, finding): (bool, bool, Option<&super::finding::Finding>),
         grid: &mut Grid,
     ) {
-        self.area = area;
+        self.set_area(area);
+        let area = self.area;
         let Some(id) = self.doc else {
             return;
         };
@@ -716,7 +742,11 @@ impl Pane {
         };
         // Drawn as it would be in code's own columns, as many as fit short of the scrollbar's,
         // then moved onto the screen's, as on frames.
-        let edge = 2.min(area.w);
+        let edge = if self.mapped.is_some() {
+            0
+        } else {
+            2.min(area.w)
+        };
         let wide = (f32::from(area.w - edge) / scale).floor().max(1.0) as u16;
         let mut columns = Grid::new(area.x + wide + edge, grid.height(), look.theme.text);
         (columns.roomy, columns.row_air) = (grid.roomy, grid.row_air);
@@ -813,7 +843,7 @@ impl Pane {
         // The last column is the scrollbar's track, as the frame route's editor keeps it, and
         // the code stops a column short of it, clear of its thumb and of the line or edge
         // beside the pane.
-        let right = if area.w > gutter + 3 {
+        let right = if area.w > gutter + 3 && self.mapped.is_none() {
             area.right() - 2
         } else {
             area.right()

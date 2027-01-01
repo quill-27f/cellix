@@ -12421,3 +12421,13 @@ Reviewed 68 pictures in target/tour-askb-{frame,state}-{cells,pixels}. Both rout
 - The Comments tab's menu copies or saves the review, and a program's tab moves its agent to another machine or back.
   Review Changes from the other machine isn't in a state window's menu yet: what it reads arrives after the press, and
   would show in the shared review. Moving is tested by the PTY tests in today's windows only.
+
+## 2027-01-01: The minimap in a state window (#538)
+
+- Code in a pane of 90 columns or more has its map at the right, as the editor's: a bar for each word in its colour, the
+  part in view, and the changed lines down the edge. A press or a drag on it scrolls. Both renderers draw it with
+  `cellix_components::minimap`.
+- The server works the bars out and sends only the rows that changed (`Action::Map`, `Change::Map`, 1.107), at most five
+  times a second, so a letter typed costs a row.
+- A page (Markdown or LaTeX as it reads) has no map in a state window yet.
+- Unverified: real use over SSH.

@@ -372,6 +372,7 @@ impl App {
                         sticky: editor.sticky_lines.min(usize::from(u8::MAX)) as u8,
                         served: self.language_served(editor),
                         formats: self.language_formats(editor),
+                        map: editor.minimap_on && !editor.rendered,
                     }),
                 }
             })
@@ -976,6 +977,12 @@ impl App {
         line: usize,
     ) -> Option<cellix_review::LineChange> {
         self.editors[self.state_index(id)?].line_change(line)
+    }
+
+    /// Document `id`, for a map of it beside its code.
+    pub(crate) fn state_mapped(&self, id: ObjectId) -> Option<&crate::editor::Editor> {
+        let editor = &self.editors[self.state_index(id)?];
+        (editor.minimap_on && !editor.rendered).then_some(editor)
     }
 
     /// Where the code of document `id` folds, for a window that shows it as it's written.

@@ -35,6 +35,7 @@ mod history;
 pub mod layouts;
 pub mod ledger;
 pub mod machine;
+pub mod map;
 mod msg;
 pub mod names;
 pub mod notebook;
