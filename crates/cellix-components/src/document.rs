@@ -126,6 +126,14 @@ pub trait Document: Debug {
         area: Rect,
         labels: crate::selection::Labels,
     ) -> Option<crate::selection::Bar>;
+    /// Where the suggestion at a place on the page starts.
+    fn change_at(&self, area: Rect, x: u16, y: u16) -> Option<u64>;
+    /// Where the suggestion pointed at, or else the caret's, starts, and its Reject and Accept.
+    fn change_chips(
+        &self,
+        area: Rect,
+        pointed: Option<u64>,
+    ) -> Option<(u64, crate::selection::ChangeChips)>;
     fn ask_cell(&self, area: Rect, byte: u64, last: bool) -> Option<(f32, u16)>;
     fn caret_cell(&self, area: Rect) -> Option<(f32, u16)>;
     /// The menu at the caret and whether a press keeps the selection.

@@ -75,7 +75,8 @@ fn chips(app: &App) -> Option<((u16, u16), (u16, u16))> {
 }
 
 fn said(app: &App) -> String {
-    app.message.borrow().clone()
+    (app.route.window(|w| w.said.clone().unwrap_or_default()))
+        .unwrap_or_else(|| app.message.borrow().clone())
 }
 
 fn undo(app: &mut App) {
@@ -300,6 +301,17 @@ fn rewrite_asked(app: &mut App, (from, to): (&str, &str), rewrite: &str) -> u32 
         head: end,
         goal: None,
     });
+    screen(app);
+    if app.route.window(|_| ()).is_some() {
+        let file = app.editor_mut().unwrap().object;
+        let place = |at: usize| {
+            let before: String = text.chars().take(at).collect();
+            let line = before.matches('\n').count();
+            let column = before.rsplit('\n').next().unwrap_or_default();
+            (line as u32, column.chars().count())
+        };
+        app.route.select_in_file(file, place(start), place(end));
+    }
     app.run(Command::AddComment);
     typed(app, "Reword this");
     let id = app.threads[0].id;

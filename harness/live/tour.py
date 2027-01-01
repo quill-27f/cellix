@@ -3303,6 +3303,10 @@ def reviewer_scenes(scratch):
     menu = [["keys", "\u0007"], ["until", "Review with"], ["click", *ON("Review with")],
             ["until", "Set up more"], ["wait", 0.4]]
     found = [*menu, ["click", *ON("Codex")], ["until", "Suggested by Codex"], ["wait", 1.0]]
+    # A comment of the person's on the same line, begun by its number.
+    said = [*found, ["click", *ON("/// Returned when the queue", -4)], ["until", "Comment on line 24"],
+            ["keys", "Which callers see this?"], ["until", "Which callers"],
+            ["keys", "\r"], ["until", "Your comment"], ["wait", 0.6]]
     scenes = [
         ("175-review-with", menu, {}),
         ("175-state-review", menu[:2] + [["wait", 0.6]], {}),
@@ -3314,6 +3318,12 @@ def reviewer_scenes(scratch):
                                        ["until", "Your agents"], ["wait", 0.5]], {}),
         ("176-review-suggested", found, {}),
         ("176-review-suggested-light", found, {"background": "eff1f5"}),
+        ("176-state-review-suggested", found, {}),
+        ("176-review-said", said, {}),
+        ("176-state-review-said", said, {}),
+        ("176-state-review-said-light", said, {"background": "eff1f5"}),
+        ("176-state-review-said-narrow", said, {"size": "120x40"}),
+        ("176-state-review-writing", said[:-3], {}),
     ]
     threads = f"{ROOT}/.cellix/threads.json"
     for name, steps, extra in scenes:
@@ -3323,7 +3333,7 @@ def reviewer_scenes(scratch):
             os.unlink(threads)
         cache = tempfile.mkdtemp(prefix="cx")
         env = {"XDG_CACHE_HOME": cache, "PATH": f"{tools}:{os.environ['PATH']}"}
-        if name.startswith("175-state-"):
+        if name.startswith(("175-state-", "176-state-")):
             env["CELLIX_STATE"] = "on"
         shoot(name, steps, CODE_FILE, **{"size": "150x44", **extra}, env=env)
         subprocess.run(["pkill", "-9", "-f", cache])

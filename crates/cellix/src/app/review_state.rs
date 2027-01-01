@@ -511,6 +511,113 @@ impl App {
         }
     }
 
+    /// What's been said of the file this window's Review shows.
+    pub(crate) fn state_review_said(&self) -> Option<Box<cellix_wire::review::Said>> {
+        use cellix_wire::review::{SaidLine, Suggested};
+        let file = self.state_review_shown()?.current_path()?.to_string_lossy();
+        let mine = (self.queued_comments().into_iter())
+            .filter(|c| c.file == file)
+            .map(|c| SaidLine {
+                line: c.line as u32,
+                removed: c.removed,
+                text: first_words(&c.text),
+            })
+            .collect();
+        let suggested = (self.suggestions().into_iter())
+            .filter(|s| s.file == file)
+            .map(|s| Suggested {
+                id: s.id,
+                line: s.line as u32,
+                by: s.by,
+                kind: s.kind,
+                text: first_words(&s.text),
+            })
+            .collect();
+        let said = cellix_wire::review::Said { mine, suggested };
+        (said != cellix_wire::review::Said::default()).then(|| Box::new(said))
+    }
+
+    /// What the person did on a line of the page, which the caller found this window shows.
+    pub(crate) fn state_line_note(
+        &mut self,
+        note: cellix_wire::review::LineNote,
+    ) -> Result<(), String> {
+        use cellix_wire::review::LineNote;
+        let review = self.state_review_shown().ok_or(HUNK_CHANGED)?;
+        let path = review.current_path().ok_or(HUNK_CHANGED)?;
+        match note {
+            LineNote::Write {
+                line,
+                removed,
+                quote,
+                text,
+            } => {
+                let file = path.to_string_lossy().into_owned();
+                let stands = review.diff.rows.iter().any(|row| match row {
+                    Row::Line { left, right, .. } => {
+                        let side = if removed { left } else { right };
+                        (side.as_ref()).is_some_and(|s| {
+                            s.number == line as usize && s.text.trim() == quote.trim()
+                        })
+                    }
+                    Row::Header(_) => false,
+                });
+                if !stands {
+                    return Err("That line changed. Pick it again".into());
+                }
+                if text.trim().is_empty() || text.len() > 1 << 20 {
+                    return Err("Use a nonempty comment under 1 MiB".into());
+                }
+                if self.takes_no_comment(&file)
+                    || self.for_another && file.contains(char::REPLACEMENT_CHARACTER)
+                {
+                    return Err(self.only_these_take_comments());
+                }
+                // One on a line that's gone stands on no text of the file, so it's no thread
+                // there: it goes with the review alone, as one for the program that waits does.
+                if removed || self.for_another || self.waited_at(&file).is_some() {
+                    self.comment_quote = Some((quote, removed));
+                    self.add_comment(file, line as usize, text);
+                } else {
+                    let quote = quote.trim().to_owned();
+                    let mut draft = Draft::on_file(file, line as usize, quote);
+                    draft.code = true;
+                    draft.text.set(text);
+                    self.write_draft(draft, None, None);
+                }
+            }
+            LineNote::Keep { id, ref text } | LineNote::Dismiss { id, ref text } => {
+                let stands = (self.suggestions().iter())
+                    .any(|s| s.id == id && first_words(&s.text) == *text);
+                if !stands {
+                    return Err("That suggestion changed. Read it again".into());
+                }
+                if matches!(note, LineNote::Keep { .. }) {
+                    self.keep_suggestion(id);
+                } else {
+                    self.dismiss_suggestion(id);
+                }
+            }
+            LineNote::Open { line } => {
+                let path = self.workspace.root().join(path);
+                let named = path
+                    .file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .into_owned();
+                if !path.is_file() {
+                    return Err(format!("{named} is gone"));
+                }
+                self.as_let_through(|app| app.open(&path))
+                    .map_err(|e| format!("Could not open {named}: {e}"))?;
+                self.bring_what_opened();
+                self.view.brought.2 = Some(line);
+            }
+            LineNote::Unknown(_) => return Err("Not something this server does".into()),
+        }
+        Ok(())
+    }
+
     pub(crate) fn state_review_select(&mut self, index: usize) {
         if let Some(review) = &mut self.view.state_review {
             review.select(index);
@@ -553,6 +660,7 @@ impl App {
             let nothing = DiffHead {
                 files: None,
                 around: None,
+                said: None,
                 asking: None,
                 undo: None,
                 carried: false,
@@ -595,6 +703,7 @@ impl App {
             DiffHead {
                 files: None,
                 around: None,
+                said: None,
                 asking: None,
                 undo: None,
                 carried,
@@ -608,6 +717,13 @@ impl App {
             rows,
         ))
     }
+}
+
+/// The first line of what was said, as a row of the cards has room for.
+fn first_words(text: &str) -> String {
+    (text.lines().next().unwrap_or_default().chars())
+        .take(1024)
+        .collect()
 }
 
 #[cfg(test)]

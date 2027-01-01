@@ -225,11 +225,11 @@ fn a_press_where_the_files_buttons_were_is_the_pages() {
         app.editors[0]
             .selections
             .set_single(Selection::cursor(TEXT.find("dded").unwrap()));
-        let (_, no, yes, _) = app.change_chips().expect("Accept and Reject stand by it");
+        let (_, chips) = app.change_chips().expect("Accept and Reject stand by it");
         if let Some(open) = open {
             open(&mut app);
         }
-        click(&mut app, if accept { yes } else { no });
+        click(&mut app, if accept { chips.accept } else { chips.reject });
         app.editors[0].buffer.text()
     };
     for accept in [true, false] {

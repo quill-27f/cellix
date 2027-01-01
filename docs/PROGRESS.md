@@ -12518,3 +12518,15 @@ written, whose message covered the words it looks for, so it now waits for the r
   couldn't be reached. Its list has the sidebar's place there, as on frames, and gives it back once Review closes (#549).
 - The App suite on the state route: 3,138 pass and 981 fail (3,073 and 1,033 before). Most of what's left asks the old
   window for what the new one holds. Its helpers now ask the window for the side pane's place and for a whole answer.
+
+## 2027-01-01: Comments and suggestions in a state window's Review and on its pages (#550, #551)
+
+- In Review, a press on a line's number asks for a comment there, comments stand under their lines, an agent's suggestion
+  has Keep and Dismiss, and a double press on a line opens the file at it (`LineNote`, `DiffHead.said`, 1.107). A comment on
+  a line that changed while it was written is refused, and comes back to its prompt with its words.
+- Reject and Accept stand by a suggestion on a page, at the caret or under the pointer. Both renderers place, draw and hold
+  them by one code (`selection::ChangeChips`).
+- Two faults in both renderers: a comment on a line taken out stood under the line that took its place, or nowhere; and the
+  first three letters of a line of code in Review counted as its number, so a press on them began a comment.
+- Ctrl+S with a page over a file with unsaved edits says "Not saved: go back to … to save it", as in the editor.
+- App tests on the state route have a plan's buttons answer as a test without waits expects, and select in the window.

@@ -150,6 +150,79 @@ pub struct Chips<'a> {
     pub hover: Option<(u16, u16)>,
 }
 
+/// How far Reject and Accept lean toward the suggestion they're for, where a row has air to
+/// spare: a little nearer it than the line on their other side.
+const CHANGE_CHIP_LEAN: f32 = 0.08;
+
+/// Reject and Accept by a suggestion on a page, as Review's stand on a change.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ChangeChips {
+    pub reject: Rect,
+    pub accept: Rect,
+    /// The first and the last row the suggestion is on.
+    pub rows: (u16, u16),
+}
+
+impl ChangeChips {
+    /// Whether a press at a cell accepts. None beside them.
+    pub fn hit(&self, x: u16, y: u16) -> Option<bool> {
+        let accept = self.accept.contains(x, y);
+        (accept || self.reject.contains(x, y)).then_some(accept)
+    }
+
+    /// Whether a row is one of theirs, or between them and the suggestion's.
+    pub fn between(&self, y: u16) -> bool {
+        y >= self.reject.y.min(self.rows.0) && y <= self.reject.y.max(self.rows.1)
+    }
+
+    pub fn draw(&self, grid: &mut Grid, chips: Chips<'_>) {
+        let toward = if crate::measures::roomy(chips.look.measure) {
+            CHANGE_CHIP_LEAN
+        } else {
+            0.0
+        };
+        let over = self.reject.y < self.rows.0;
+        let lift = (if over { -toward } else { toward }, SELECTION_CHIP.1);
+        chips.draw_chip_along(grid, self.reject, "Reject", lift, (false, false), 0.0);
+        chips.draw_chip_along(grid, self.accept, "Accept", lift, (true, false), 0.0);
+    }
+}
+
+impl Layout<'_> {
+    /// Over a suggestion's first row from where it starts, or under its last when the first is
+    /// the top of the page or out of view. `first` and `last` are where it starts and ends, and
+    /// `end` the column the page's words end at, which they keep within.
+    pub fn change_chips(
+        &self,
+        area: Rect,
+        [first, last]: [Option<(f32, u16)>; 2],
+        end: u16,
+    ) -> Option<ChangeChips> {
+        let last = last.or(first);
+        let rows = (
+            first.map_or(area.y, |(_, y)| y),
+            last.map_or(area.bottom().saturating_sub(1), |(_, y)| y),
+        );
+        let (x, y) = match first {
+            Some((x, y)) if y > area.y => (x, y - 1),
+            _ => {
+                let (_, y) = last?;
+                let x = first.map_or(f32::from(area.x), |(x, _)| x);
+                (x, (y + 1).min(area.bottom().saturating_sub(1)))
+            }
+        };
+        let (reject, accept) = (self.chip_width("Reject"), self.chip_width("Accept"));
+        let x = (x as u16)
+            .min(end.saturating_sub(reject + accept))
+            .max(area.x);
+        Some(ChangeChips {
+            reject: Rect::new(x, y, reject, 1),
+            accept: Rect::new(x + reject, y, accept, 1),
+            rows,
+        })
+    }
+}
+
 impl Chips<'_> {
     /// The same, painted `along` columns from where its cells put it.
     pub fn draw_chip_along(

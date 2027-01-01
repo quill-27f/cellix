@@ -11,6 +11,7 @@ mod agent_context;
 mod agents;
 mod ask;
 mod carets;
+mod changes;
 mod chrome;
 mod clicks;
 mod comments;
@@ -25,6 +26,7 @@ mod foot;
 mod go_to_line;
 mod language;
 mod launch;
+mod line_note;
 mod link_menu;
 mod maps;
 mod moves;
@@ -1427,6 +1429,7 @@ impl Window {
         }
         self.todo_reply(reply);
         self.comment_reply(reply);
+        self.line_note_reply(reply);
         self.compass.reply(reply);
         self.launch_reply(reply);
         self.layout_reply(reply);

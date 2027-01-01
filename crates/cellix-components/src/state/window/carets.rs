@@ -90,6 +90,16 @@ impl Window {
             };
             CaretsFrom::Selection { anchor, head }
         };
+        self.caret_step_from(replica, id, from, step)
+    }
+
+    pub(super) fn caret_step_from(
+        &mut self,
+        replica: &Replica,
+        id: ObjectId,
+        from: CaretsFrom,
+        step: CaretStep,
+    ) -> Vec<Out> {
         self.suggesting = None;
         let out = self.act_on(replica, id, Action::Carets { from, step });
         self.expect_carets(id);

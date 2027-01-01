@@ -36,6 +36,7 @@ fn page_head() -> Box<PageHead<DiffHead>> {
         of: DiffHead {
             files: None,
             around: None,
+            said: None,
             asking: None,
             undo: None,
             carried: true,

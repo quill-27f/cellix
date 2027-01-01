@@ -354,6 +354,14 @@ impl Window {
         open.page.selection_bar(open.area, labels)
     }
 
+    /// The page in the pane in use and where it is, once it shows this revision and the caret.
+    pub(super) fn page_at(&self, revision: u64) -> Option<(&dyn Document, Rect)> {
+        let open = self.page.open.get(&(self.focus, self.file()?))?;
+        let caught_up =
+            open.doc.head.revision == revision && open.at == places(&self.panes[self.focus].view());
+        caught_up.then_some((&*open.page, open.area))
+    }
+
     /// The page in the pane in use, as it was last laid out.
     pub(super) fn page_shown(&self) -> Option<&dyn Document> {
         let open = self.page.open.get(&(self.focus, self.file()?))?;

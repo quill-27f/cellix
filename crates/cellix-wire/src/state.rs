@@ -1587,6 +1587,8 @@ pub enum Action {
     AddComment(crate::comments::NewComment),
     /// The same on a page of a PDF (1.107).
     CommentPage(crate::preview::Note),
+    /// The same on a line of a diff page, or an answer to a suggestion there (1.107).
+    CommentLine(crate::review::LineNote),
     /// As `Command` on a document, with the window's own selection in it, in bytes, as `Edit`
     /// counts them: the command works there (1.107).
     CommandAt {

@@ -2657,6 +2657,20 @@ fn golden_review() -> Vec<Either> {
         revision,
         rows,
         of: DiffHead {
+            said: Some(Box::new(cellix_wire::review::Said {
+                mine: vec![cellix_wire::review::SaidLine {
+                    line: 5,
+                    removed: true,
+                    text: "Why this?".into(),
+                }],
+                suggested: vec![cellix_wire::review::Suggested {
+                    id: 7,
+                    line: 3,
+                    by: "Codex".into(),
+                    kind: "question".into(),
+                    text: "Say why".into(),
+                }],
+            })),
             around: Some(Box::new(cellix_wire::review::Around {
                 revision: 2,
                 turns: vec![cellix_wire::review::Turn {
@@ -4437,6 +4451,7 @@ fn golden_diagnostics() -> Vec<Either> {
 /// The comments' places on a PDF, and a comment made on one of its pages (1.107).
 fn golden_marks() -> Vec<Either> {
     use cellix_wire::preview::{Mark, Marks, Note};
+    use cellix_wire::review::LineNote;
     use cellix_wire::state::{Act, Action, Change, Delta};
     vec![
         Either::Server(ServerMsg::Delta(Delta {
@@ -4468,6 +4483,45 @@ fn golden_marks() -> Vec<Either> {
                 text: "This figure".into(),
                 kind: "question".into(),
             }),
+        })),
+        Either::Client(ClientMsg::Act(Act {
+            epoch: 3,
+            serial: 12,
+            target: 14,
+            revision: 5,
+            action: Action::CommentLine(LineNote::Write {
+                line: 5,
+                removed: true,
+                quote: "fn old()".into(),
+                text: "Why this?".into(),
+            }),
+        })),
+        Either::Client(ClientMsg::Act(Act {
+            epoch: 3,
+            serial: 13,
+            target: 14,
+            revision: 5,
+            action: Action::CommentLine(LineNote::Keep {
+                id: 7,
+                text: "Say why".into(),
+            }),
+        })),
+        Either::Client(ClientMsg::Act(Act {
+            epoch: 3,
+            serial: 14,
+            target: 14,
+            revision: 5,
+            action: Action::CommentLine(LineNote::Dismiss {
+                id: 8,
+                text: "Or not".into(),
+            }),
+        })),
+        Either::Client(ClientMsg::Act(Act {
+            epoch: 3,
+            serial: 15,
+            target: 14,
+            revision: 5,
+            action: Action::CommentLine(LineNote::Open { line: 5 }),
         })),
         Either::Client(ClientMsg::Act(Act {
             epoch: 3,

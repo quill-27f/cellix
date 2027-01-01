@@ -553,9 +553,11 @@ impl ReviewLink {
                 && (head.carried || sent.head.files == head.files)
         };
         let reading = app.state_review_reading();
+        let said = app.state_review_said().filter(|_| self.around);
         if let (Some(last), Some(now), Some(sent)) = (&self.reading, &reading, &self.sent)
             && std::rc::Rc::ptr_eq(last, now)
             && sent.made == app.state_review_generation()
+            && sent.head.said == said
         {
             return out;
         }
@@ -607,6 +609,7 @@ impl ReviewLink {
             head.around = Some(Box::new(around));
         }
         if let Some((head, _)) = &mut current {
+            head.said = said;
             if let Some(ask) = &self.asking
                 && self.sent.as_ref().is_some_and(|s| {
                     s.id == ask.page

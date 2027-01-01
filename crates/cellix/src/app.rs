@@ -192,11 +192,6 @@ const COMMENT_WIDTH: u16 = 10;
 const RUN_WIDTH: u16 = 6;
 /// The row the Comment button stands on over a PDF, clear of its zoom buttons.
 const VIEW_COMMENT_ROW: u16 = 2;
-/// What the two buttons by a suggestion on a page say, Review's words for the same thing.
-const REJECT: &str = "Reject";
-const ACCEPT: &str = "Accept";
-/// How far Reject and Accept lean toward the suggestion they stand by, in rows.
-const CHANGE_CHIP_LEAN: f32 = 0.08;
 
 /// Rows kept over a suggestion Next goes up to: its chips' row and one of what's before it.
 const CHANGE_CONTEXT: usize = 2;
@@ -9704,113 +9699,36 @@ impl App {
         )
     }
 
-    /// The suggestion whose Accept and Reject stand by it: the one under the pointer, or else
-    /// the one the caret is in or right after, on a page in front with nothing else going on.
-    /// None while something is selected, since the selection's own buttons stand there then.
-    fn chips_change(&self) -> Option<Change> {
+    /// The suggestion on the page in front that Reject and Accept stand by, and where.
+    fn change_chips(&self) -> Option<(Change, selection::ChangeChips)> {
         let idle = self.nothing_over() && self.view.drag == Drag::None;
         if !idle || self.dock.draft.is_some() || self.file_hidden() {
             return None;
         }
-        let editor = self.editors.get(self.active()).filter(|e| e.rendered)?;
-        if editor.selections.len() > 1 || !editor.selections.primary().is_empty() {
-            return None;
-        }
-        let found = editor.suggestions();
-        let pointed = self
-            .pointed_change
-            .and_then(|start| found.iter().find(|c| c.start == start));
-        let head = editor.selections.primary().head;
-        let at_caret = || found.iter().find(|c| c.start <= head && head <= c.end);
-        pointed.or_else(at_caret).cloned()
-    }
-
-    /// Where Reject and Accept stand by a suggestion, as Review's stand on a change: over its
-    /// first row from where it starts, or under its last when the first is the top of the
-    /// page. With the rows the suggestion is on, first and last.
-    fn change_chips(&self) -> Option<(Change, Rect, Rect, (u16, u16))> {
-        let change = self.chips_change()?;
         let editor = self.editors.get(self.active())?;
-        let area = self.focused_area();
-        let first = editor.cell_of(area, change.start);
-        let last = editor.cell_of(area, change.end).or(first);
-        let rows = (
-            first.map_or(area.y, |(_, y)| y),
-            last.map_or(area.bottom().saturating_sub(1), |(_, y)| y),
-        );
-        let (x, y) = match first {
-            Some((x, y)) if y > area.y => (x, y - 1),
-            _ => {
-                let (_, y) = last?;
-                let x = first.map_or(f32::from(area.x), |(x, _)| x);
-                (x, (y + 1).min(area.bottom().saturating_sub(1)))
-            }
-        };
-        let (reject, accept) = (
-            self.chip_layout().chip_width(REJECT),
-            self.chip_layout().chip_width(ACCEPT),
-        );
-        // Within the page's reading column, as the words they're about are, or a widened
-        // table's.
-        let end = (editor.text_end_at(area, change.start)).min(area.right().saturating_sub(1));
-        let x = (x as u16)
-            .min(end.saturating_sub(reject + accept))
-            .max(area.x);
-        Some((
-            change,
-            Rect::new(x, y, reject, 1),
-            Rect::new(x + reject, y, accept, 1),
-            rows,
-        ))
-    }
-
-    /// How Reject and Accept stand in their row: a little nearer the suggestion than the line
-    /// on their other side, where a row has air to spare. A selection's lean away from what's
-    /// selected instead, and at their lift these stood 5 px under the line over a suggestion
-    /// and 31 over its words.
-    fn change_chip_lift(&self, over: bool) -> (f32, f32) {
-        let toward = if measures::roomy(self.view.measure.as_ref()) {
-            CHANGE_CHIP_LEAN
-        } else {
-            0.0
-        };
-        (if over { -toward } else { toward }, SELECTION_CHIP.1)
+        let change = editor.suggestion_for_chips(self.pointed_change)?;
+        let chips = editor.change_chips(self.focused_area(), &change)?;
+        Some((change, chips))
     }
 
     /// Notes the suggestion under the pointer, for its chips. It stays while the pointer is on
     /// its chips, or between them and the rows it's on, so the way to them doesn't lose it.
     fn point_change(&mut self, x: u16, y: u16) {
         let pointed = self.pointed_change.and(self.change_chips());
-        if let Some((change, reject, accept, (first, last))) = pointed
+        if let Some((change, chips)) = pointed
             && self.pointed_change == Some(change.start)
+            && (chips.hit(x, y).is_some()
+                || (chips.between(y) && self.change_under(x, y).is_none()))
         {
-            let on_chips = reject.contains(x, y) || accept.contains(x, y);
-            let between = y >= reject.y.min(first) && y <= reject.y.max(last);
-            if on_chips || (between && self.change_under(x, y).is_none()) {
-                return;
-            }
+            return;
         }
         self.pointed_change = self.change_under(x, y).map(|c| c.start);
     }
 
     /// The suggestion at a place on the page in front.
     fn change_under(&self, x: u16, y: u16) -> Option<Change> {
-        let area = self.focused_area();
-        if !area.contains(x, y) {
-            return None;
-        }
-        let editor = self.editors.get(self.active()).filter(|e| e.rendered)?;
-        let found = editor.suggestions();
-        if found.is_empty() {
-            return None;
-        }
-        let at = editor.position_at(area, f32::from(x), y);
-        // Past the end of a row the place is the row's end, which is in nothing.
-        let on_row = editor.cell_of(area, at).is_some_and(|(_, row)| row == y);
-        found
-            .iter()
-            .find(|c| on_row && c.start <= at && at < c.end)
-            .cloned()
+        let editor = self.editors.get(self.active())?;
+        editor.suggestion_under(self.focused_area(), x, y)
     }
 
     /// Accepts or rejects the suggestion that starts at `start`, and says how many are left.
@@ -9821,14 +9739,9 @@ impl App {
         if !editor.settle_change_at(start, accept) {
             return;
         }
-        let left = editor.suggestions().len();
+        let says = editor.settled_words(accept);
         self.pointed_change = None;
-        let done = if accept { "Accepted" } else { "Rejected" };
-        self.say(match left {
-            0 => format!("{done}. No suggestions left"),
-            1 => format!("{done}. 1 suggestion left"),
-            n => format!("{done}. {n} suggestions left"),
-        });
+        self.say(says);
     }
 
     /// The same buttons by what's selected in a terminal tab, where they cover none of its
@@ -10052,7 +9965,7 @@ impl App {
         // pictures and formulas among it, so the picture's own button gives way to them.
         if self
             .change_chips()
-            .is_some_and(|(_, reject, accept, _)| reject.contains(x, y) || accept.contains(x, y))
+            .is_some_and(|(_, chips)| chips.hit(x, y).is_some())
         {
             return None;
         }
@@ -10506,10 +10419,8 @@ impl App {
             bar.draw(grid, self.chips());
         } else if let Some((chip, _)) = self.picture_comment() {
             self.draw_chip(grid, chip, "Comment");
-        } else if let Some((_, reject, accept, (first, _))) = self.change_chips() {
-            let lift = self.change_chip_lift(reject.y < first);
-            self.draw_chip_as(grid, reject, REJECT, lift, (false, false));
-            self.draw_chip_as(grid, accept, ACCEPT, lift, (true, false));
+        } else if let Some((_, chips)) = self.change_chips() {
+            chips.draw(grid, self.chips());
         }
     }
 
@@ -10570,10 +10481,10 @@ impl App {
                 return true;
             }
         } else if self.picture_comment().is_none()
-            && let Some((change, reject, accept, _)) = self.change_chips()
-            && (reject.contains(x, y) || accept.contains(x, y))
+            && let Some((change, chips)) = self.change_chips()
+            && let Some(accept) = chips.hit(x, y)
         {
-            self.settle_suggestion(change.start, accept.contains(x, y));
+            self.settle_suggestion(change.start, accept);
             return true;
         }
         match self.picture_comment() {
@@ -52172,7 +52083,19 @@ chmod +x terminal-browser"#,
         fs::write(&path, "# Plan\n\nstep one\n").unwrap();
         let (reply, decision) = std::sync::mpsc::channel();
         app.serve(Request::Plan { path, reply });
+        // A state window takes no answer to a plan it hasn't shown.
+        screen(app);
         decision
+    }
+
+    /// Presses Send back on the plan's bar and says why. The prompt takes what's typed once it
+    /// has been drawn.
+    fn send_back(app: &mut App, why: &str) {
+        let (x, y) = find(&screen(app), SEND_BACK);
+        app.handle(mouse(MouseKind::Left, x + 1, y));
+        screen(app);
+        typed(app, why);
+        enter(app);
     }
 
     #[test]
@@ -52318,10 +52241,7 @@ chmod +x terminal-browser"#,
         app.run(Command::AddComment);
         typed(&mut app, "Too big");
         enter(&mut app);
-        let (x, y) = find(&screen(&app), SEND_BACK);
-        app.handle(mouse(MouseKind::Left, x + 1, y));
-        typed(&mut app, "Split it");
-        enter(&mut app);
+        send_back(&mut app, "Split it");
         let path = dir.path().join("plan.md");
         fs::write(&path, "# Plan\n\nstep one, split\n").unwrap();
         let (reply, _again) = std::sync::mpsc::channel();
@@ -52370,10 +52290,7 @@ chmod +x terminal-browser"#,
                 .unwrap()
         };
         app.thread_hit(ThreadHit::Resolve(id_of(&app, "Ship when green")));
-        let (x, y) = find(&screen(&app), SEND_BACK);
-        app.handle(mouse(MouseKind::Left, x + 1, y));
-        typed(&mut app, "See comments");
-        enter(&mut app);
+        send_back(&mut app, "See comments");
         assert!(matches!(decision.try_recv(), Ok(Decision::SendBack(_))));
         // An agent finds a plan's comments once the answer has gone out with them, not before.
         let (found, _) = std::sync::mpsc::channel();
@@ -52454,10 +52371,7 @@ chmod +x terminal-browser"#,
             typed(app, comment);
             enter(app);
         }
-        let (x, y) = find(&screen(app), SEND_BACK);
-        app.handle(mouse(MouseKind::Left, x + 1, y));
-        typed(app, "See comments");
-        enter(app);
+        send_back(app, "See comments");
         assert!(matches!(decision.try_recv(), Ok(Decision::SendBack(_))));
         cellix_agent::hook::keep_versions(held, next).unwrap();
         let (reply, decision) = std::sync::mpsc::channel();
@@ -52639,10 +52553,7 @@ chmod +x terminal-browser"#,
         app.thread_hit(ThreadHit::Resolve(id(&app, "Ship when green")));
         // Version 3 moves the resolved one again, and nothing on it is open.
         app.thread_hit(ThreadHit::Resolve(id(&app, "Why first")));
-        let (x, y) = find(&screen(&app), SEND_BACK);
-        app.handle(mouse(MouseKind::Left, x + 1, y));
-        typed(&mut app, "Again");
-        enter(&mut app);
+        send_back(&mut app, "Again");
         cellix_agent::hook::keep_versions(
             held.path(),
             "# Plan\n\nOne.\n\nTwo.\n\nThree.\n\nShip it.\n",
@@ -52701,6 +52612,7 @@ chmod +x terminal-browser"#,
         app.run(Command::AddComment);
         typed(&mut app, "Keep it for now");
         enter(&mut app);
+        screen(&app);
         app.run(Command::ApprovePlan);
         let Ok(Decision::Approve(Some(text))) = decision.try_recv() else {
             panic!("approved with the plan and its notes");
@@ -52712,10 +52624,7 @@ chmod +x terminal-browser"#,
         app.run(Command::AddComment);
         typed(&mut app, "Split it");
         enter(&mut app);
-        let (x, y) = find(&screen(&app), SEND_BACK);
-        app.handle(mouse(MouseKind::Left, x + 1, y));
-        typed(&mut app, "See comments");
-        enter(&mut app);
+        send_back(&mut app, "See comments");
         let Ok(Decision::SendBack(text)) = decision.try_recv() else {
             panic!("no answer");
         };
@@ -52738,20 +52647,18 @@ chmod +x terminal-browser"#,
     fn plan_answered(
         app: &mut App,
         decision: &std::sync::mpsc::Receiver<Decision>,
-        send_back: bool,
+        back: bool,
     ) -> String {
-        if send_back {
-            let (x, y) = find(&screen(app), SEND_BACK);
-            app.handle(mouse(MouseKind::Left, x + 1, y));
-            typed(app, "See comments");
-            enter(app);
+        if back {
+            send_back(app, "See comments");
         } else {
+            screen(app);
             app.run(Command::ApprovePlan);
         }
         match decision.try_recv() {
-            Ok(Decision::SendBack(text)) if send_back => text,
-            Ok(Decision::Approve(Some(text))) if !send_back => text,
-            _ => panic!("no answer, sent back: {send_back}"),
+            Ok(Decision::SendBack(text)) if back => text,
+            Ok(Decision::Approve(Some(text))) if !back => text,
+            _ => panic!("no answer, sent back: {back}"),
         }
     }
 
@@ -52759,6 +52666,8 @@ chmod +x terminal-browser"#,
         fs::write(&path, "# Plan\n\nDelete the old function\n").unwrap();
         let (reply, decision) = std::sync::mpsc::channel();
         app.serve(Request::Plan { path, reply });
+        // A state window takes no answer to a plan it hasn't shown.
+        screen(app);
         decision
     }
 
@@ -53637,10 +53546,7 @@ chmod +x terminal-browser"#,
         typed(&mut app, "Too big");
         enter(&mut app);
         typed(&mut app, "My ");
-        let (x, y) = find(&screen(&app), SEND_BACK);
-        app.handle(mouse(MouseKind::Left, x + 1, y));
-        typed(&mut app, "Split it");
-        enter(&mut app);
+        send_back(&mut app, "Split it");
         let Ok(Decision::SendBack(text)) = decision.try_recv() else {
             panic!("no answer");
         };

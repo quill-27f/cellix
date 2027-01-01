@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 
 use cellix_render::{Bounds, Grid, Icon, Rect};
-use cellix_wire::review::{Basis, Change, DiffHead, ListPress, Press, Row};
+use cellix_wire::review::{Basis, Change, Comment, DiffHead, ListPress, Press, Row};
 use cellix_wire::state::{Action, Lines, ObjectId, Run, Token};
 use cellix_wire::{ClientMsg, Input, Key, MouseKind};
 
@@ -31,6 +31,10 @@ pub struct ReviewPart {
     closed: Option<ObjectId>,
     /// The sidebar made way for its list, and comes back once it closes.
     lent: bool,
+    /// The person's comments on the file shown that wait for their reader.
+    notes: Vec<Comment>,
+    /// The line a comment is being written on.
+    pub(super) noting: Option<super::line_note::Noting>,
     /// What draws it: the frame route's view, given the page in place of the files.
     pub view: View<Token>,
     /// The row the cards' top line stands on, by its place, and how many drawn lines into it:
@@ -66,6 +70,8 @@ impl Default for ReviewPart {
             id: None,
             closed: None,
             lent: false,
+            notes: Vec::new(),
+            noting: None,
             // A state window is told what's kept, and never reads git's index.
             view: View::new(PathBuf::new(), token_colour, |_, _| String::new()),
             anchor: None,
@@ -209,6 +215,29 @@ fn take_around(view: &mut View<Token>, around: Option<&cellix_wire::review::Arou
     });
 }
 
+/// What's said of a page's file, as the cards have it.
+fn said_of(head: &DiffHead) -> (Vec<Comment>, Vec<crate::review::Suggested>) {
+    let Some(said) = &head.said else {
+        return Default::default();
+    };
+    let mine = said.mine.iter().map(|note| Comment {
+        file: head.path.clone(),
+        line: note.line as usize,
+        text: note.text.clone(),
+        removed: note.removed,
+        ..Comment::default()
+    });
+    let theirs = said.suggested.iter().map(|s| crate::review::Suggested {
+        id: s.id,
+        file: head.path.clone(),
+        line: s.line as usize,
+        by: s.by.clone(),
+        kind: s.kind.clone(),
+        text: s.text.clone(),
+    });
+    (mine.collect(), theirs.collect())
+}
+
 /// The row of the list a press was on, where the server does what it asks.
 fn list_press(pick: &crate::review::Hit) -> Option<ListPress> {
     use crate::review::Hit;
@@ -238,7 +267,7 @@ impl ReviewPart {
     /// The drawn lines each row starts at, by its place: what the scroll goes by.
     fn starts(&self) -> Vec<(usize, u32)> {
         let mut starts = Vec::new();
-        for (line, from) in self.view.rows_at(&[]).into_iter().enumerate() {
+        for (line, from) in self.view.rows_at(&self.notes).into_iter().enumerate() {
             if let Some(row) = from
                 && starts.last().is_none_or(|(_, last)| *last != row as u32)
             {
@@ -306,6 +335,7 @@ impl Window {
             self.review = ReviewPart {
                 area: self.review.area,
                 closed: self.review.closed,
+                lent: self.review.lent,
                 ..ReviewPart::default()
             };
         }
@@ -371,6 +401,10 @@ impl Window {
             self.review.view.first_file = 0;
         }
         take_around(&mut self.review.view, diff.head.around.as_deref());
+        let (notes, suggested) = said_of(&diff.head);
+        let held = self.review.view.suggested.replace(suggested);
+        moved |= self.review.notes != notes || *self.review.view.suggested.borrow() != held;
+        self.review.notes = notes;
         self.review.view.page = Some(page_of(diff));
         if moved {
             let view = &mut self.review.view;
@@ -430,7 +464,7 @@ impl Window {
         let area = Self::compass_area(&self.layout()).unwrap_or(self.review.area);
         self.review.reflow(area, replica, self.size.0);
         let screen = u32::from(area.h.max(1));
-        let from = self.review.view.rows_at(&[]);
+        let from = self.review.view.rows_at(&self.review.notes);
         let top = self.review.view.top;
         let shown = (from.iter().skip(top).take(screen as usize)).flatten();
         let want = match (shown.clone().min(), shown.max()) {
@@ -524,7 +558,8 @@ impl Window {
         }
         self.review.view.ready.replace(ready);
         grid.with_cells(look.measure.in_cells(), |grid| {
-            self.review.view.draw(grid, area, hover, look.theme, &[]);
+            let notes = &self.review.notes;
+            self.review.view.draw(grid, area, hover, look.theme, notes);
         });
         let (lines, heads) = self.review.view.page_drawn();
         let starts = (diff.rows.held())
@@ -555,6 +590,7 @@ impl Window {
         self.review = ReviewPart {
             area: self.review.area,
             closed: Some(id),
+            lent: self.review.lent,
             ..ReviewPart::default()
         };
         self.act_on(replica, id, Action::Close)
@@ -620,7 +656,7 @@ impl Window {
                 let pick = if y == body.y && body.contains(x, y) {
                     view.title_hit(body, x)
                 } else {
-                    view.hit(area, x, y, &[])
+                    view.hit(area, x, y, &self.review.notes)
                 };
                 let n = view.changes.len();
                 let index = match pick {
@@ -629,6 +665,23 @@ impl Window {
                     Some(Pick::Commit) => {
                         let commit = cellix_input::Command::Commit;
                         return Some(self.run_command(replica, commit).unwrap_or_default());
+                    }
+                    Some(Pick::Line(_, line, quote, removed)) => {
+                        return Some(self.comment_on_line(replica, line, quote, removed));
+                    }
+                    Some(Pick::Text(_, line)) => {
+                        let opens = self.count_press((x, y)) == 2;
+                        return Some(if opens {
+                            self.open_reviewed(replica, line)
+                        } else {
+                            Vec::new()
+                        });
+                    }
+                    Some(Pick::KeepSuggestion(said)) => {
+                        return Some(self.answer_suggestion(replica, said, true));
+                    }
+                    Some(Pick::DismissSuggestion(said)) => {
+                        return Some(self.answer_suggestion(replica, said, false));
                     }
                     Some(pick) if list_press(&pick).is_some() => {
                         return Some(self.press_list(replica, id, list_press(&pick)));

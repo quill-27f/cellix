@@ -33,6 +33,8 @@ pub(super) enum Prompt {
     RenameFile,
     /// The name of a program's tab.
     Tab(cellix_wire::state::ObjectId),
+    /// A comment on this line of Review's.
+    LineNote(u32),
     /// The file a review is saved as.
     Review,
     /// A new name for the symbol at the caret.
@@ -135,6 +137,7 @@ impl Window {
                             let action = cellix_wire::state::Action::Name(press);
                             return self.act_on(replica, id, action);
                         }
+                        Prompt::LineNote(_) => return self.send_line_note(replica, typed),
                         Prompt::Review => {
                             let press = cellix_wire::names::Press::SaveReview(typed);
                             let action = cellix_wire::state::Action::Name(press);
@@ -265,7 +268,12 @@ impl Window {
         };
         let theme = &self.theme;
         let (area, line) = self.prompt_place(screen);
+        let numbered;
         let label = match prompt {
+            Prompt::LineNote(line) => {
+                numbered = format!("Comment on line {line}");
+                &numbered
+            }
             Prompt::Layout(form) => {
                 let shown = Self::prompt_field_view(field, theme.popup);
                 let sessions = Self::layout_sessions(replica);

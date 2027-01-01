@@ -30438,6 +30438,27 @@
     "passes": true
   },
   {
+    "id": "state-review-lines",
+    "milestone": 17,
+    "title": "A line in a state window's Review takes a comment, shows comments and suggestions, and opens its file (#550)",
+    "test": "a_line_of_a_state_review_takes_a_comment_and_shows_what_was_said_of_it",
+    "passes": true
+  },
+  {
+    "id": "state-page-suggestion-chips",
+    "milestone": 17,
+    "title": "Reject and Accept stand by a suggestion on a state window's page (#551)",
+    "test": "a_state_windows_page_settles_a_suggestion_by_its_chips",
+    "passes": true
+  },
+  {
+    "id": "review-removed-line-note",
+    "milestone": 17,
+    "title": "In Review a comment on a line taken out stands under that line, and only a line's number starts one (#550)",
+    "test": "a_note_on_a_line_taken_out_stands_under_it_and_only_numbers_take_one",
+    "passes": true
+  },
+  {
     "id": "state-rename",
     "milestone": 17,
     "title": "Rename Symbol changes open and closed files from a state window (#529)",

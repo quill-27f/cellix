@@ -3152,6 +3152,31 @@ impl Link {
                         .map_err(|why| (Outcome::Rejected, why))
                 }
             }
+            Action::CommentLine(note)
+                if self.review.around && matches!(self.shows.over(), Some(Over::Review)) =>
+            {
+                let before = app.take_said();
+                let done = if self.review.shown() == Some(id) && app.state_question().is_none() {
+                    app.state_line_note(note)
+                } else {
+                    Err(crate::app::HUNK_CHANGED.to_string())
+                };
+                let said = app.take_said();
+                app.say(before);
+                if !said.is_empty() {
+                    self.tell(said);
+                }
+                done.map(|()| {
+                    self.replies.push(Reply {
+                        serial: act.serial,
+                        revision: act.revision,
+                        outcome: Outcome::Done,
+                        correction: None,
+                        refused: None,
+                    });
+                })
+                .map_err(|why| (Outcome::Conflict, why))
+            }
             Action::CommentPage(note) if self.add_comments => {
                 if self.shows.over().is_some()
                     || app.state_question().is_some()
@@ -3529,6 +3554,7 @@ impl Link {
             | Action::Remote(_)
             | Action::AddComment(_)
             | Action::CommentPage(_)
+            | Action::CommentLine(_)
             | Action::CommandAt { .. }
             | Action::Rewrite { .. }
             | Action::Carets { .. }

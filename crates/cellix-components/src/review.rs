@@ -82,9 +82,6 @@ pub const HUNK_LABEL: usize = 120;
 pub const SHOWN_TURNS: usize = 6;
 pub const SHOWN_TESTS: usize = 3;
 
-/// Columns of a stacked line that hold its number.
-pub const LINE_NUMBER_WIDTH: u16 = 8;
-
 /// What a click in the review view lands on.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Hit {
@@ -1403,9 +1400,15 @@ impl<K: Copy> View<K> {
             rows.push(Stacked::Shared);
         }
         let suggested = self.suggested.borrow();
-        let note = |rows: &mut Vec<Stacked<'a>>, side: &Side| {
-            let here = |c: &&Comment| Some(&c.file) == file.as_ref() && c.line == side.number;
+        // The person's own: one on a line taken out stands under that line, by its old number.
+        let said = |rows: &mut Vec<Stacked<'a>>, side: &Side, removed: bool| {
+            let here = |c: &&Comment| {
+                Some(&c.file) == file.as_ref() && c.line == side.number && c.removed == removed
+            };
             rows.extend(comments.iter().filter(here).map(|c| Stacked::Note(&c.text)));
+        };
+        let note = |rows: &mut Vec<Stacked<'a>>, side: &Side| {
+            said(rows, side, false);
             // What an agent suggested there, after the person's own.
             let theirs = |(_, s): &(usize, &Suggested)| {
                 Some(&s.file) == file.as_ref() && s.line == side.number
@@ -1458,6 +1461,7 @@ impl<K: Copy> View<K> {
                 Row::Line { left, right, .. } => {
                     if let Some(side) = left {
                         add_code(&mut rows, side, RowKind::Removed, self.card_width.get());
+                        said(&mut rows, side, true);
                     }
                     if let Some(side) = right {
                         add_code(&mut rows, side, RowKind::Added, self.card_width.get());
@@ -1706,7 +1710,7 @@ impl<K: Copy> View<K> {
             Stacked::Line(side, kind, _) => {
                 let file = self.current_path()?.to_string_lossy().into_owned();
                 // Only the numbers: a click in the code is someone reading it.
-                let in_numbers = x < body.x + LINE_NUMBER_WIDTH;
+                let in_numbers = x < body.x + NUMBER_WIDTH;
                 let removed = *kind == RowKind::Removed;
                 Some(if in_numbers {
                     Hit::Line(file, side.number, side.text.trim().to_string(), removed)
@@ -2396,10 +2400,9 @@ impl<K: Copy> View<K> {
         let mut place = |index: usize| -> Option<PageLine> {
             let row = (*from.get(index)?)?;
             let whole = |i: &usize| {
-                // A frame's suggestions and comments can change independently
-                // of the file. Only code and headings count towards Keep.
-                (self.page.is_some() || matches!(rows[*i], Stacked::Header(_) | Stacked::Line(..)))
-                    && !matches!(rows[*i], Stacked::Gap | Stacked::Hole)
+                // Suggestions and comments can change independently of the file. Only code
+                // and headings count towards Keep.
+                matches!(rows[*i], Stacked::Header(_) | Stacked::Line(..))
             };
             if body.w < NUMBER_WIDTH + 5 || !whole(&index) {
                 return None;
@@ -3098,6 +3101,59 @@ mod tests {
                 && row.trim_end().ends_with('U'),
             "{row}"
         );
+    }
+
+    /// A comment on a line taken out is under that line, one on the line that took its place
+    /// under that, and a press on a line's first letter is on its code, not its number.
+    #[test]
+    fn a_note_on_a_line_taken_out_stands_under_it_and_only_numbers_take_one() {
+        let colour = |theme: &Theme, _: u8| theme.accent;
+        let mut view = View::new(PathBuf::from("/nowhere"), colour, |_, _| String::new());
+        view.changes = vec![Change {
+            path: "a.rs".into(),
+            status: 'M',
+            carried: false,
+        }];
+        let side = |text: &str| {
+            Some(Side {
+                number: 1,
+                text: text.to_string(),
+                changed: Vec::new(),
+                moved: false,
+            })
+        };
+        view.diff.rows = vec![
+            Row::Header(0),
+            Row::Line {
+                left: side("was so"),
+                right: side("is so"),
+                kind: RowKind::Changed,
+            },
+        ];
+        let note = |removed, text: &str| Comment {
+            file: "a.rs".into(),
+            line: 1,
+            removed,
+            text: text.into(),
+            ..Comment::default()
+        };
+        let notes = [note(true, "Why go?"), note(false, "Why come?")];
+        let theme = Theme::default();
+        let body = Rect::new(0, 0, 60, 12);
+        let mut grid = Grid::new(60, 12, theme.sidebar);
+        view.draw_cards(&mut grid, body, &theme, &notes);
+        let at = |words: &str| {
+            let row = (0..12).find(|y| grid.row_text(*y).contains(words));
+            row.unwrap_or_else(|| panic!("no {words}:\n{}", grid.text()))
+        };
+        assert_eq!(at("Why go?"), at("was so") + 1, "{}", grid.text());
+        assert_eq!(at("Why come?"), at("is so") + 1, "{}", grid.text());
+        let y = at("is so");
+        let row = grid.row_text(y);
+        let x = row[..row.find("is so").unwrap()].chars().count() as u16;
+        let hit = |x| view.hit_cards(false, body, x, y, &notes);
+        assert!(matches!(hit(x), Some(Hit::Text(_, 1))), "{:?}", hit(x));
+        assert!(matches!(hit(x - 1), Some(Hit::Line(_, 1, _, false))));
     }
 
     /// What the row after the last change says ends with a "…" where the pane is too narrow for

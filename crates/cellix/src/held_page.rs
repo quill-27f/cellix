@@ -421,6 +421,22 @@ impl Document for HeldPage {
         self.editor.selection_bar(area, labels)
     }
 
+    fn change_at(&self, area: Rect, x: u16, y: u16) -> Option<u64> {
+        let change = self.editor.suggestion_under(area, x, y)?;
+        Some(self.byte(change.start))
+    }
+
+    fn change_chips(
+        &self,
+        area: Rect,
+        pointed: Option<u64>,
+    ) -> Option<(u64, cellix_components::selection::ChangeChips)> {
+        let pointed = pointed.map(|at| self.char(at));
+        let change = self.editor.suggestion_for_chips(pointed)?;
+        let chips = self.editor.change_chips(area, &change)?;
+        Some((self.byte(change.start), chips))
+    }
+
     fn ask_cell(&self, area: Rect, byte: u64, last: bool) -> Option<(f32, u16)> {
         self.editor
             .cell_of(area, self.char(byte).saturating_sub(usize::from(last)))

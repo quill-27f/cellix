@@ -707,7 +707,13 @@ pub(crate) fn draw(app: &App, grid: &mut Grid) -> bool {
     // Only the test's visible grid presents the question. The scratch
     // draws before an input cannot arm an unseen confirmation.
     if !cell.hold_picture && grid.width() >= app.size().0 && grid.height() >= app.size().1 {
-        route.client.presented_at(app.press_clock().0);
+        // As long ago as a test with no wait of its own takes it to have been read, for a plan's
+        // buttons too, which count from here.
+        let (now, arm) = app.press_clock();
+        let read = cellix_components::state::window::QUESTION_WAIT.saturating_sub(arm);
+        route
+            .client
+            .presented_at(now.checked_sub(read).unwrap_or(now));
         if let Some(msg) = route.client.window.watch_figures() {
             route.conn.send(&msg).unwrap();
         }

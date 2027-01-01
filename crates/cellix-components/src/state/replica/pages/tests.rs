@@ -19,6 +19,7 @@ fn of() -> DiffHead {
     DiffHead {
         files: None,
         around: None,
+        said: None,
         asking: None,
         undo: None,
         carried: true,
