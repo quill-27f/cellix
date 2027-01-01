@@ -1087,6 +1087,13 @@ fn golden_program() -> Vec<Either> {
         })),
         Either::Client(ClientMsg::Act(Act {
             epoch: 9,
+            serial: 33,
+            target: 3,
+            revision: 3,
+            action: Action::Timeline(cellix_wire::timeline::Press::Open("abc123".into())),
+        })),
+        Either::Client(ClientMsg::Act(Act {
+            epoch: 9,
             serial: 32,
             target: 3,
             revision: 3,
@@ -4129,6 +4136,22 @@ fn golden_quick() -> Vec<Either> {
             Change::Branches(cellix_wire::branches::List {
                 serial: 5,
                 rows: vec![("main".into(), "current".into())],
+            }),
+        ),
+        say(
+            27,
+            8,
+            Change::Timeline(cellix_wire::timeline::Told {
+                id: 3,
+                name: "queue.rs".into(),
+                reading: false,
+                total: 9,
+                commits: vec![cellix_wire::timeline::Commit {
+                    hash: "abc123".into(),
+                    summary: "Start the queue".into(),
+                    time: 1_700_000_000,
+                    agent: Some("Codex".into()),
+                }],
             }),
         ),
         say(

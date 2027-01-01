@@ -121,6 +121,7 @@ impl App {
         self.source_settled();
         let root = self.workspace.root().to_path_buf();
         self.timeline.reread(&root);
+        self.git_moves += 1;
     }
 
     fn stash_picker(&mut self, action: StashAction) {
@@ -403,6 +404,46 @@ impl App {
             }
         }
         Ok((hint.to_string(), rows, GitOffer { id, picks, text }))
+    }
+
+    /// Keeps a window's timeline on document `id`, and reads it again once Git has moved the
+    /// files under it since `moves`.
+    pub(crate) fn state_timeline(
+        &self,
+        timeline: &mut crate::timeline::Timeline,
+        id: Option<u64>,
+        moves: &mut u64,
+    ) {
+        let root = self.workspace.root();
+        let path = id.and_then(|id| {
+            let path = self.state_buffer(id)?.path()?;
+            Some(path.strip_prefix(root).ok()?.to_path_buf())
+        });
+        timeline.follow(root, path);
+        if std::mem::replace(moves, self.git_moves) != self.git_moves {
+            timeline.reread(root);
+        }
+    }
+
+    /// Opens what the commit of this hash did to document `id`, in this window's own Review.
+    pub(crate) fn state_timeline_open(
+        &mut self,
+        timeline: &crate::timeline::Timeline,
+        (id, hash): (u64, &str),
+    ) -> Result<(), String> {
+        let commit = timeline.commits.iter().find(|c| c.hash == hash);
+        let commit = commit.cloned().ok_or("That list is gone")?;
+        let (path, _) = self.state_git_file(id).ok_or("That file was closed")?;
+        let path = commit.path.clone().unwrap_or(path);
+        let picks = vec![GitPick::FileCommit(Box::new(commit), path)];
+        self.state_git_pick(
+            GitOffer {
+                id,
+                picks,
+                text: None,
+            },
+            0,
+        )
     }
 
     /// A file in the workspace as it's open here: its path from the root, and its text.

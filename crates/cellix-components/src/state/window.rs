@@ -62,6 +62,7 @@ mod stopped;
 mod suggesting;
 mod tab_menu;
 pub mod task;
+mod timeline;
 mod todos;
 mod tree;
 mod tree_menu;
@@ -162,6 +163,8 @@ pub enum Hit {
     Close(ObjectId),
     /// A row of the tree, counted from the first shown.
     Entry(usize),
+    /// The history under the tree.
+    Timeline(crate::timeline::Hit),
     /// A place in a pane's text, by line and column in chars.
     Text {
         pane: usize,
@@ -343,6 +346,7 @@ pub struct Window {
     outline: outline::Panel,
     agent_context: agent_context::Panel,
     maps: maps::Maps,
+    timeline: timeline::Timeline,
     source: source::Panel,
     todos: todos::Panel,
     /// Compass's page, this window's own tab over the panes while it's open (1.32).
@@ -519,6 +523,7 @@ impl Window {
             outline: outline::Panel::default(),
             agent_context: agent_context::Panel::default(),
             maps: maps::Maps::default(),
+            timeline: timeline::Timeline::default(),
             source: source::Panel::default(),
             todos: todos::Panel::default(),
             compass: CompassPart::default(),
@@ -1079,6 +1084,7 @@ impl Window {
         self.take_turns(applied);
         self.take_synctex(replica, applied);
         self.take_maps(applied);
+        self.take_timeline(applied);
         self.outline.take(applied);
         self.agent_context.take(applied);
         self.take_source(replica, applied);
@@ -1320,6 +1326,7 @@ impl Window {
             out.push(Out::Send(ClientMsg::Watch(replica.watch(id, ranges))));
         }
         out.extend(self.watch_maps(replica));
+        out.extend(self.watch_timeline(replica));
         out.extend(self.watch_programs(replica));
         out.extend(self.watch_comment_pictures(replica));
         out.extend(self.watch_review(replica));
@@ -1619,6 +1626,7 @@ impl Window {
                 let new_keys =
                     (self.bindings).hint(cellix_input::Command::NewDocument, "Ctrl+N", false);
                 let about = (hover, new_keys.as_deref());
+                let area = self.draw_timeline(grid, area, look);
                 (self.tree).draw(look, replica, area, about, grid, &mut self.hits);
             }
             if area.y > 1 {
@@ -3957,6 +3965,7 @@ impl Window {
                 }
                 Some(Hit::Close(id)) => self.act_on(replica, id, Action::Close),
                 Some(Hit::Start(what)) => self.press_start(replica, what),
+                Some(Hit::Timeline(spot)) => self.press_timeline(replica, spot),
                 Some(Hit::Entry(row)) => {
                     match self.tree.press(replica, row, (mods.ctrl, mods.shift)) {
                         // The file comes in front of Compass's page or Review's, which closes.

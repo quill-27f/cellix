@@ -55,6 +55,7 @@ pub mod start_page;
 pub mod state;
 pub mod synctex;
 pub mod task;
+pub mod timeline;
 pub mod turns;
 mod writer;
 

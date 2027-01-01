@@ -12431,3 +12431,16 @@ Reviewed 68 pictures in target/tour-askb-{frame,state}-{cells,pixels}. Both rout
   times a second, so a letter typed costs a row.
 - A page (Markdown or LaTeX as it reads) has no map in a state window yet.
 - Unverified: real use over SSH.
+
+## 2027-01-01: The Timeline in a state window (#539)
+
+- The Explorer has the history of the file in front under it, as the editor's: the newest six commits, who made each where
+  an agent did, and Show all. A commit opens what it did to the file in that window's own Review
+  (`Action::Timeline`, `Change::Timeline`, 1.107). Each window follows its own file.
+- It's read again after Git moves the files from inside Cellix, as in the editor; a commit made elsewhere shows once
+  another file has been in front.
+
+## 2027-01-01: What the workspace says by itself, in a state window (#541)
+
+- "Reloaded alpha.txt", and whatever else the workspace says with no window having asked, now shows in every state
+  window's status bar. Only windows drawn by the server had it.

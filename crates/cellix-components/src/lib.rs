@@ -72,6 +72,7 @@ pub mod tabs;
 pub mod terminal;
 pub mod theme;
 pub mod threads;
+pub mod timeline;
 pub mod tip;
 pub mod todos;
 pub mod toolbar;

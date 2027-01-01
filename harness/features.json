@@ -30347,6 +30347,20 @@
     "passes": true
   },
   {
+    "id": "state-timeline",
+    "milestone": 17,
+    "title": "A state window has the open file's Timeline under its Explorer (#539)",
+    "test": "a_state_window_has_the_open_files_timeline_and_opens_a_commit_of_it",
+    "passes": true
+  },
+  {
+    "id": "state-says-by-itself",
+    "milestone": 17,
+    "title": "A state window says what the workspace says by itself, as a file reloaded from disk (#541)",
+    "test": "a_state_window_says_what_the_workspace_says_by_itself",
+    "passes": true
+  },
+  {
     "id": "state-rename",
     "milestone": 17,
     "title": "Rename Symbol changes open and closed files from a state window (#529)",

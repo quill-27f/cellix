@@ -2422,6 +2422,8 @@ pub struct App {
     pending_give: Option<(String, crate::give::GiveTo, std::time::Instant)>,
     registry: Rc<Registry>,
     message: RefCell<String>,
+    /// How many times it was told something to say (`said_count`).
+    said: std::cell::Cell<u64>,
     /// What was said last refused a state window something, which is that window's alone to
     /// hear (`App::refuse`).
     refused: std::cell::Cell<bool>,
@@ -2620,6 +2622,8 @@ pub struct App {
     source: SourceControl,
     /// The file in view's commits, under the Explorer.
     timeline: crate::timeline::Timeline,
+    /// How many times Git has moved files here, so a window's timeline is read again.
+    git_moves: u64,
     /// What an agent works from, for the Agent Context view.
     context: ContextPanel,
     /// The workspace's shared to-dos, for the To-dos view and the views' badge.
@@ -3042,6 +3046,7 @@ impl App {
             pending_give: None,
             registry: Rc::default(),
             message: RefCell::new(String::new()),
+            said: Default::default(),
             refused: std::cell::Cell::new(false),
             clipboard: String::new(),
             file_clip: None,
@@ -3311,6 +3316,7 @@ impl App {
             outline: Outline::default(),
             source: SourceControl::default(),
             timeline: crate::timeline::Timeline::default(),
+            git_moves: 0,
             context: ContextPanel::default(),
             todos,
             source_age: 0,
@@ -3566,6 +3572,12 @@ impl App {
 
     pub(crate) fn say(&self, text: impl Into<String>) {
         *self.message.borrow_mut() = text.into();
+        self.said.set(self.said.get() + 1);
+    }
+
+    /// How many times the status bar was told something, and what it says now.
+    pub(crate) fn said_count(&self) -> (u64, String) {
+        (self.said.get(), self.message.borrow().clone())
     }
 
     fn active(&self) -> usize {

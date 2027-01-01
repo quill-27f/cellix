@@ -167,6 +167,8 @@ mod language;
 mod maps;
 #[path = "state_project.rs"]
 mod project;
+#[path = "state_timeline.rs"]
+mod timeline;
 
 /// The state route of one client.
 #[derive(Debug)]
@@ -250,6 +252,8 @@ pub(super) struct Link {
     pub turns: crate::app::turns::Turns,
     /// The maps beside the code it shows.
     pub maps: maps::Maps,
+    /// The file whose history stands under its Explorer.
+    pub follows: timeline::Follows,
     /// Agent Context while the window shows it, and whether what it holds was sent.
     context: Option<(crate::context::ContextPanel, bool)>,
     /// What the window was last told its Explorer's menu offers.
@@ -906,6 +910,7 @@ impl Link {
             opened_workspace: None,
             turns: Default::default(),
             maps: Default::default(),
+            follows: Default::default(),
             context: None,
             explorer_facts: Default::default(),
             review_with: false,
@@ -2351,6 +2356,9 @@ impl Link {
                 }
                 done.map_err(|why| (Outcome::Rejected, why))
             }
+            Action::Timeline(press) if self.agents => self
+                .timeline_press(app, id, press)
+                .map_err(|why| (Outcome::Rejected, why)),
             Action::Map(rows) if self.agents && (rows == 0 || app.state_mapped(id).is_some()) => {
                 self.maps.ask(id, rows);
                 Ok(())
@@ -3497,6 +3505,7 @@ impl Link {
             | Action::Turns(_)
             | Action::Synctex(_)
             | Action::Map(_)
+            | Action::Timeline(_)
             | Action::Context(_)
             | Action::Problems(_)
             | Action::Task(_)

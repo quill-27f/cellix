@@ -838,7 +838,9 @@ impl Core {
                 ended: true,
             };
         }
+        let said = self.app.said_count().0;
         let mut changed = self.serve();
+        self.tell_all(said);
         let mut delivering = false;
         for client in &mut self.clients {
             if let Some(link) = client.state.as_mut()
@@ -872,7 +874,10 @@ impl Core {
         // Pixel clients can receive paper figures and comment thumbnails independently.
         for client in &mut self.clients {
             if let Some(link) = client.state.as_mut()
-                && (link.poll_pictures() | link.turns.poll() | link.maps.poll())
+                && (link.poll_pictures()
+                    | link.turns.poll()
+                    | link.maps.poll()
+                    | link.follows.poll())
             {
                 client.stale = true;
             }
@@ -880,7 +885,9 @@ impl Core {
         if now >= self.tick_at {
             self.tick_at = now + TICK;
             let sizing = self.app.sizing_view();
+            let said = self.app.said_count().0;
             self.app.with_view(sizing, |app| app.handle(Event::Tick));
+            self.tell_all(said);
             self.tell_jobs(None);
             let mark = self.app.tick_mark();
             // The tabs and edits were kept by the tick, on a mark of their own that knows
@@ -2896,6 +2903,21 @@ impl Core {
         }
     }
 
+    /// Tells every state window what the workspace has said by itself since `before`
+    /// (`App::said_count`), as the bar the frame windows share shows it.
+    fn tell_all(&mut self, before: u64) {
+        let (count, words) = self.app.said_count();
+        if count == before || words.is_empty() {
+            return;
+        }
+        for client in &mut self.clients {
+            if let Some(link) = &mut client.state {
+                link.tell(words.clone());
+                client.stale = true;
+            }
+        }
+    }
+
     /// Takes what the route passed on: agents' and the CLI's requests, as a window answers
     /// them, and polls the App. Says whether anything changed.
     fn serve(&mut self) -> bool {
@@ -3472,6 +3494,7 @@ impl Core {
             link.request_hints(app);
             link.take_turns(app);
             link.take_maps(app);
+            link.take_timeline(app);
             link.due(app, shared)
         });
         app.stand_for(view, was);
@@ -3769,6 +3792,8 @@ mod state_review_list_tests;
 #[cfg(test)]
 mod state_review_tests;
 #[cfg(test)]
+mod state_said_tests;
+#[cfg(test)]
 mod state_settings_tests;
 #[cfg(test)]
 mod state_setup_tests;
@@ -3788,6 +3813,8 @@ mod state_task_page_tests;
 mod state_task_tests;
 #[cfg(test)]
 mod state_tests;
+#[cfg(test)]
+mod state_timeline_tests;
 #[cfg(test)]
 mod state_todo_tests;
 #[cfg(test)]
