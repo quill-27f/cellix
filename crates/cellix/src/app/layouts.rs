@@ -262,8 +262,8 @@ impl App {
             self.fit_dock()
         }
     }
-    pub(super) fn session_menu(&mut self, i: usize, x: u16, y: u16) {
-        let g = self.dock.splits.group(&key(&self.dock.sessions[i]));
+    /// The rows of a program's tab's menu that don't go by how a window has its panes cut.
+    pub(super) fn session_rows(&self, i: usize) -> Vec<MenuItem> {
         let tab = SessionOf(self.dock.sessions[i].local_id);
         let mut items = vec![
             MenuItem::new("Open Transcript", MenuAction::Transcript(tab))
@@ -280,6 +280,13 @@ impl App {
             items.remove(0);
         }
         items.extend(self.put_under_items(i));
+        items
+    }
+
+    pub(super) fn session_menu(&mut self, i: usize, x: u16, y: u16) {
+        let g = self.dock.splits.group(&key(&self.dock.sessions[i]));
+        let tab = SessionOf(self.dock.sessions[i].local_id);
+        let mut items = self.session_rows(i);
         for right in [true, false] {
             items.push(
                 MenuItem::new(

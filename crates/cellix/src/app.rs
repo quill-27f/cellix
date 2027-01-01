@@ -132,6 +132,7 @@ mod state_ask;
 pub(crate) mod state_explorer;
 pub(crate) mod state_language;
 pub(crate) mod state_synctex;
+mod state_tabs;
 pub(crate) mod state_task;
 pub(crate) mod turns;
 pub(crate) use state::{Behalf, Over, Stand};
@@ -16226,6 +16227,12 @@ impl App {
             editor.rendered = false;
         }
         self.dock.focused = false;
+        // It asked for a program's transcript and can't know which file that is.
+        if self.view.behalf.is_some()
+            && let Some(id) = self.state_id_of(&page)
+        {
+            self.view.brought = (self.view.brought.0 + 1, id, None);
+        }
         match big {
             Some(whole) => {
                 let mb = |bytes: u64| format!("{:.0} MB", bytes as f64 / 1_000_000.0);

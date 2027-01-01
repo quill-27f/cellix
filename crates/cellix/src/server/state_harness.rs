@@ -36,7 +36,9 @@ pub(crate) fn core_with(files: &[(&str, &str)]) -> (tempfile::TempDir, Core) {
     let dir = tempfile::tempdir().unwrap();
     let root = dunce::canonicalize(dir.path()).unwrap();
     for (name, text) in files {
-        std::fs::write(root.join(name), text).unwrap();
+        let path = root.join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
     }
     let mut app = App::new(root.clone(), (100, 30));
     for (name, _) in files.iter().rev() {
@@ -233,6 +235,10 @@ impl StateClient {
                 continue;
             }
             self.program_lines += program_lines(&msg);
+            // What the workspace copied for this window, such as a file's path.
+            if let ServerMsg::Clipboard(text) = &msg {
+                self.copied.push(text.clone());
+            }
             if let ServerMsg::Delta(delta) = &msg {
                 self.colour_lines += (delta.changes.iter())
                     .map(|c| match c {

@@ -16,6 +16,7 @@ fn does(action: &MenuAction) -> bool {
         M::OpenAgent(_)
             | M::OpenAgentInTab(_)
             | M::SendToBackground(_)
+            | M::Transcript(_)
             | M::StopSession(_)
             | M::PutUnder { .. }
             | M::TakeOutFromUnder { .. }
@@ -26,10 +27,14 @@ fn does(action: &MenuAction) -> bool {
             | M::DeleteRole(_)
             | M::ReviewWorktree(_)
             | M::RemoveWorktree(_)
+            | M::MoveTo(..)
+            | M::MoveHere(_)
+            // Opens the rows beside it, or says there are none.
+            | M::Submenu
     )
 }
 
-fn kept(items: Vec<MenuItem>) -> Vec<MenuItem> {
+pub(super) fn kept(items: Vec<MenuItem>) -> Vec<MenuItem> {
     let mut rule = false;
     let mut out = Vec::new();
     for mut item in items {

@@ -30,6 +30,12 @@ fn name_of(path: &str) -> &str {
     path.rsplit_once('/').map_or(path, |(_, name)| name)
 }
 
+/// Whether a browser shows the file as a page.
+pub(super) fn is_page(path: &str) -> bool {
+    let kind = (name_of(path).rsplit_once('.')).map(|(_, kind)| kind.to_lowercase());
+    matches!(kind.as_deref(), Some("html" | "htm" | "xhtml" | "svg"))
+}
+
 impl Window {
     /// Opens the menu for a right click in the Explorer: on a row, for what's chosen with it,
     /// and elsewhere for the workspace's folder.
@@ -123,11 +129,7 @@ impl Window {
                     .when(entry && !(facts.remote && folder)),
             );
             items.push(Item::new("Open with Default App", offer(Open::DefaultApp)).when(!folder));
-            let kind = name_of(&target)
-                .rsplit_once('.')
-                .map(|(_, kind)| kind.to_lowercase());
-            let page = matches!(kind.as_deref(), Some("html" | "htm" | "xhtml" | "svg"));
-            if page && !folder {
+            if is_page(&target) && !folder {
                 items.push(Item::new("Open in Browser", offer(Open::Browser)));
             }
             if facts.remote {
