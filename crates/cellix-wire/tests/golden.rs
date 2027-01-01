@@ -1087,6 +1087,41 @@ fn golden_program() -> Vec<Either> {
         })),
         Either::Client(ClientMsg::Act(Act {
             epoch: 9,
+            serial: 27,
+            target: 4,
+            revision: 2,
+            action: Action::Git(cellix_wire::git::Press::Stashes(
+                cellix_wire::git::StashPick::Drop,
+            )),
+        })),
+        Either::Client(ClientMsg::Act(Act {
+            epoch: 9,
+            serial: 27,
+            target: 4,
+            revision: 2,
+            action: Action::Git(cellix_wire::git::Press::Compare {
+                copied: Some("one".into()),
+            }),
+        })),
+        Either::Client(ClientMsg::Act(Act {
+            epoch: 9,
+            serial: 27,
+            target: 4,
+            revision: 2,
+            action: Action::Git(cellix_wire::git::Press::Conflict {
+                line: 3,
+                how: cellix_wire::git::Conflict::Next,
+            }),
+        })),
+        Either::Client(ClientMsg::Act(Act {
+            epoch: 9,
+            serial: 27,
+            target: 4,
+            revision: 2,
+            action: Action::Git(cellix_wire::git::Press::Pick { list: 26, index: 1 }),
+        })),
+        Either::Client(ClientMsg::Act(Act {
+            epoch: 9,
             serial: 28,
             target: cellix_wire::state::SHELL,
             revision: 0,
@@ -4041,6 +4076,19 @@ fn golden_quick() -> Vec<Either> {
             Change::Branches(cellix_wire::branches::List {
                 serial: 5,
                 rows: vec![("main".into(), "current".into())],
+            }),
+        ),
+        say(
+            21,
+            8,
+            Change::Git(cellix_wire::git::List {
+                serial: 6,
+                hint: "Drop a stash".into(),
+                rows: vec![cellix_wire::git::Row {
+                    label: "Halfway".into(),
+                    note: "now".into(),
+                    apart: true,
+                }],
             }),
         ),
         say(

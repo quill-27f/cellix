@@ -311,6 +311,8 @@ EXPECT = {
     "82-git-commit-open": "queue.rs",
     "83-git-timeline": "TIMELINE",
     "84-git-compare": "Compare the file",
+    "84-git-drop-stash": "Drop a stash",
+    "84-git-file-history": "Commits that changed",
     "85-git-compared": "COMPARED",
     "86-git-merge-panel": "Merging",
     "87-git-conflict": "conflict",
@@ -328,7 +330,7 @@ EXPECT = {
 # About how many scenes there are, to cut the tour into parts of a size. Count them with
 # TOUR_LIST=1 when scenes are added: too low a count puts every scene past it in the last part,
 # which then runs out of the guard's time (0.11.0's tour lost ten scenes that way).
-SCENES_IN_ALL = 1379 if CELLS else 1403
+SCENES_IN_ALL = 1381 if CELLS else 1405
 # Scenes come to, shot, and those that never reached their surface.
 SEEN, SHOT, FAILED = [0], [], []
 # The scene shot last, with its picture's digest and what it was taken from; and this one's.
@@ -2044,6 +2046,11 @@ def git_scenes(scratch):
     shoot("84-git-compare", compare, "src/queue.rs", size="120x40", cwd=root)
     shoot("85-git-compared", [*compare, ["keys", "agent"], ["wait", 0.8], ["keys", "\r"], ["wait", 1.5]],
           "src/queue.rs", size="120x40", cwd=root)
+    for name, title, words in [("84-git-file-history", "Show File History", "Commits that changed"),
+                               ("84-git-drop-stash", "Drop Stash", "Tidy the README")]:
+        listed = [["wait", 1.0], ["keys", "\x1b[112;6u"], ["until", PALETTE_UP], ["keys", title],
+                  ["until", title], ["keys", "\r"], ["until", words], ["wait", 0.4]]
+        shoot(name, listed, "src/queue.rs", size="120x40", cwd=root)
     # Then a merge that stops on a conflict.
     subprocess.run(["git", "-c", "user.name=tour", "-c", "user.email=tour@example.com", "merge", "-q",
                     "agent/queue-bound"], cwd=root, capture_output=True)

@@ -12345,3 +12345,16 @@ Reviewed 68 pictures in target/tour-askb-{frame,state}-{cells,pixels}. Both rout
 - Unverified: real use over SSH, and with a real language server.
 - `a_scans_page_is_answered_without_an_agent_in_a_state_window` read the answer before it had ended, and failed once in
   a full run under load. It waits for the end now, and checks the same things.
+## 2027-01-01: Stashes, file history, compare and conflicts in a state window (#531)
+
+- Every stash command, Show File History, Compare With, Compare Current and Incoming, and Next and Previous Conflict work
+  from a state window's palette. The workspace lists the rows and keeps what each stands for, by commit and stash hash,
+  so a list gone stale picks nothing else (`Action::Git`, `Change::Git`, 1.107). Both routes build the lists with the
+  same code.
+- A comparison or a commit opens in the Review of the window that asked, and no other's.
+- Compare With Clipboard reads the system's clipboard as the editor does. Over SSH, where there's none to read, it uses
+  what this window copied last.
+- A conflicted file pressed in Source Control put the caret a line above its first conflict in a state window. It lands
+  on it now.
+- `a_command_a_state_window_lacks_fails_an_app_test_on_the_state_route` runs Toggle Spelling now, since File History works.
+- Unverified: real use over SSH.

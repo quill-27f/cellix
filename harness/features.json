@@ -30179,6 +30179,41 @@
     "passes": true
   },
   {
+    "id": "state-stashes",
+    "milestone": 17,
+    "title": "Stashes are made, applied, popped and dropped by name from a state window (#531)",
+    "test": "a_state_window_stashes_and_applies_pops_and_drops_one_by_name",
+    "passes": true
+  },
+  {
+    "id": "state-history-compare",
+    "milestone": 17,
+    "title": "File History and Compare With open in the state window that asked (#531)",
+    "test": "a_state_window_opens_a_files_history_and_compares_it_as_it_is",
+    "passes": true
+  },
+  {
+    "id": "state-step-conflicts",
+    "milestone": 17,
+    "title": "Next and Previous Conflict step round a file in a state window (#531)",
+    "test": "a_state_window_steps_through_a_files_conflicts_and_round_its_ends",
+    "passes": true
+  },
+  {
+    "id": "state-open-conflicted",
+    "milestone": 17,
+    "title": "A conflicted file pressed in Source Control opens at its first conflict (#531)",
+    "test": "a_conflicted_file_pressed_in_source_control_opens_at_its_first_conflict",
+    "passes": true
+  },
+  {
+    "id": "state-git-older-server",
+    "milestone": 17,
+    "title": "A server before Git's lists is offered none of them (#531)",
+    "test": "an_older_server_is_offered_none_of_gits_lists",
+    "passes": true
+  },
+  {
     "id": "state-rename",
     "milestone": 17,
     "title": "Rename Symbol changes open and closed files from a state window (#529)",

@@ -27,6 +27,7 @@ pub mod figures;
 pub mod files;
 pub mod folders;
 mod frames;
+pub mod git;
 pub mod grid;
 mod history;
 pub mod layouts;
