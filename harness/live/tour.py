@@ -3304,7 +3304,8 @@ def reviewer_scenes(scratch):
             ["until", "Set up more"], ["wait", 0.4]]
     found = [*menu, ["click", *ON("Codex")], ["until", "Suggested by Codex"], ["wait", 1.0]]
     # A comment of the person's on the same line, begun by its number.
-    said = [*found, ["click", *ON("/// Returned when the queue", -4)], ["until", "Comment on line 24"],
+    said = [*found, ["click", *ON("End of this file")], ["until", "Full"], ["wait", 0.4],
+            ["click", *ON("/// Returned when the queue", -4, 0, -1)], ["until", "Comment on line 24"],
             ["keys", "Which callers see this?"], ["until", "Which callers"],
             ["keys", "\r"], ["until", "Your comment"], ["wait", 0.6]]
     scenes = [
@@ -3324,6 +3325,8 @@ def reviewer_scenes(scratch):
         ("176-state-review-said-light", said, {"background": "eff1f5"}),
         ("176-state-review-said-narrow", said, {"size": "120x40"}),
         ("176-state-review-writing", said[:-3], {}),
+        ("176-review-said-narrow", said, {"size": "120x40"}),
+        ("176-review-writing", said[:-3], {}),
     ]
     threads = f"{ROOT}/.cellix/threads.json"
     for name, steps, extra in scenes:

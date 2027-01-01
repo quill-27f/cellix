@@ -30459,6 +30459,13 @@
     "passes": true
   },
   {
+    "id": "state-suggestion-brings-comments",
+    "milestone": 17,
+    "title": "An agent's suggestion turns a state window's open side pane to the comments (#550)",
+    "test": "an_agents_suggestion_turns_an_open_side_pane_to_the_comments",
+    "passes": true
+  },
+  {
     "id": "state-rename",
     "milestone": 17,
     "title": "Rename Symbol changes open and closed files from a state window (#529)",

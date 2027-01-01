@@ -66,6 +66,8 @@ pub(super) struct Part {
     sending: u64,
     pub(super) undo_keys: bool,
     last_undo: u64,
+    /// The newest suggestion of an agent's the window has heard of.
+    suggested: u32,
     warning: Option<String>,
     top: usize,
     last: usize,
@@ -352,6 +354,7 @@ impl Window {
     /// The server names the action. Only this window knows whether the
     /// keyboard is in a draft and which shortcut reaches the Undo button.
     pub(super) fn comment_notice(&mut self, replica: &Replica, snapshot: bool) {
+        self.turn_to_suggestion(replica, snapshot);
         let Some(checks) = replica.comments.as_ref().map(|s| &s.checks) else {
             return;
         };
@@ -379,6 +382,25 @@ impl Window {
                 |key| format!("Undo ({key})"),
             );
             self.said = Some(format!("{what} · {hint}"));
+        }
+    }
+
+    /// An agent's new suggestion turns an open side pane to the comments, as on frames. A pane
+    /// that's shut stays shut, and the keyboard stays with the pane or the file, as it was.
+    fn turn_to_suggestion(&mut self, replica: &Replica, snapshot: bool) {
+        let newest = (replica.comments.iter())
+            .flat_map(|shown| &shown.threads)
+            .filter(|card| !card.thread.suggested_by.is_empty())
+            .map(|card| card.thread.id)
+            .max()
+            .unwrap_or(0);
+        if newest <= self.comments.suggested {
+            return;
+        }
+        self.comments.suggested = newest;
+        if !snapshot && self.side.open && !self.side.shows(Panel::Comments) {
+            let focused = self.side.focused;
+            self.side.show(Panel::Comments, focused);
         }
     }
 

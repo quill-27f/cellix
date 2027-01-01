@@ -12526,7 +12526,11 @@ written, whose message covered the words it looks for, so it now waits for the r
   a line that changed while it was written is refused, and comes back to its prompt with its words.
 - Reject and Accept stand by a suggestion on a page, at the caret or under the pointer. Both renderers place, draw and hold
   them by one code (`selection::ChangeChips`).
+- An agent's new suggestion turns an open side pane to the comments, as in the editor; the pictures showed it didn't.
 - Two faults in both renderers: a comment on a line taken out stood under the line that took its place, or nowhere; and the
   first three letters of a line of code in Review counted as its number, so a press on them began a comment.
 - Ctrl+S with a page over a file with unsaved edits says "Not saved: go back to … to save it", as in the editor.
+- After a design review: a change's name too long for its card ends with "…" (both renderers), the Comments head leaves out
+  the count of files it has no room for, and the row under Review's tab is grey on plain cells, its ▸ clear of the edge.
+  The "Comment on line N" box covers parts of buttons in both renderers, as every box at the top does: left as it is.
 - App tests on the state route have a plan's buttons answer as a test without waits expects, and select in the window.

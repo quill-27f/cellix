@@ -1779,7 +1779,8 @@ impl<K: Copy> View<K> {
             fg: theme.heading,
             ..theme.tab
         };
-        let dim = if in_cells {
+        // On a page it's a row under the window's own tab, and no tab itself.
+        let dim = if in_cells && self.page.is_none() {
             crate::console::selected(theme.tab, theme.accent)
         } else {
             Style {
@@ -1801,6 +1802,11 @@ impl<K: Copy> View<K> {
             if self.changes.len() > 1 && body.w >= 18 && (narrow || !self.around) {
                 let count = format!("◂ {}/{}", self.selected + 1, self.changes.len());
                 start = grid.label(start, y, &count, dim, room).saturating_add(2);
+                // Where the strip's own stands, clear of the edge the card's buttons end at; a
+                // narrow row keeps the column for its words.
+                if body.w >= 48 {
+                    room = room.saturating_sub(1);
+                }
                 grid.label(room, y, "▸", dim, body.right());
                 room = room.saturating_sub(1);
             }
@@ -2052,13 +2058,14 @@ impl<K: Copy> View<K> {
             ..theme.text
         };
         let (accept, reject) = self.button_spots(card);
-        grid.label(
-            card.x + 2,
-            y,
-            &self.hunk_label(hunk),
-            dim,
-            reject.saturating_sub(1),
-        );
+        let end = reject.saturating_sub(1);
+        let room = end.saturating_sub(card.x + 2);
+        let label = self.hunk_label(hunk);
+        let label = match &self.measure {
+            Some(measure) => crate::measures::elide(&label, f32::from(room), &**measure),
+            None => cut_to(&label, usize::from(room), false),
+        };
+        grid.label(card.x + 2, y, &label, dim, end);
         // A fixed change, or a past turn's, is only to read.
         if self.only_read() {
             return Vec::new();

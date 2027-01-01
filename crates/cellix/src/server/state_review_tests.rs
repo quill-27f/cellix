@@ -920,6 +920,48 @@ fn a_state_reviews_list_stands_where_the_sidebar_is_when_both_dont_fit() {
     assert!(b.state.window.layout().tree.is_some());
 }
 
+/// Codex leaves a suggestion on the first line.
+fn suggest(core: &mut Core, text: &str) {
+    let (made, _id) = std::sync::mpsc::channel();
+    core.app_mut().serve(cellix_agent::Request::Suggest {
+        file: "long.txt".into(),
+        line: 1,
+        kind: String::new(),
+        quote: "row 000 changed".into(),
+        text: text.into(),
+        author: "Codex".into(),
+        made,
+    });
+}
+
+/// An agent's suggestion turns a side pane that's open to the comments, as on frames. One
+/// that's shut stays shut, and a window that comes later isn't turned by an old one.
+#[test]
+fn an_agents_suggestion_turns_an_open_side_pane_to_the_comments() {
+    let (_dir, mut core, _) = repo(4, 4);
+    core.app_mut().start_stand_in("Codex", "exec sleep 300");
+    let mut a = StateClient::attach(&mut core, (150, 40));
+    let mut b = StateClient::attach(&mut core, (150, 40));
+    settle(&mut core, &mut [&mut a, &mut b]);
+    a.state.window.side.bring();
+    b.state.window.side.put_away();
+    suggest(&mut core, "Say why");
+    settle_until(&mut core, &mut [&mut a, &mut b], |c| {
+        let heard = |c: &StateClient| {
+            (c.state.replica.comments.as_ref()).is_some_and(|shown| shown.threads.len() == 1)
+        };
+        c.iter().all(|c| heard(c)) && text_of(&c[0].grid).contains("Suggested by Codex")
+    });
+    assert!(
+        a.state.window.side.focused,
+        "the keyboard stays in the pane"
+    );
+    assert!(!b.state.window.side.open);
+    let mut c = StateClient::attach(&mut core, (150, 40));
+    settle(&mut core, &mut [&mut a, &mut b, &mut c]);
+    assert!(!text_of(&c.grid).contains("Suggested by Codex"));
+}
+
 /// Where the cards draw `words`.
 fn drawn_at(client: &StateClient, words: &str) -> (u16, u16) {
     (0..client.grid.height())
@@ -996,16 +1038,7 @@ fn a_line_of_a_state_review_takes_a_comment_and_shows_what_was_said_of_it() {
 
     // What an agent suggests stands there too, and Keep makes it the person's.
     for text in ["Say why", "Or not"] {
-        let (made, _id) = std::sync::mpsc::channel();
-        core.app_mut().serve(cellix_agent::Request::Suggest {
-            file: "long.txt".into(),
-            line: 1,
-            kind: String::new(),
-            quote: "row 000 changed".into(),
-            text: text.into(),
-            author: "Codex".into(),
-            made,
-        });
+        suggest(&mut core, text);
     }
     settle_until(&mut core, &mut [&mut a, &mut b], |c| {
         c.iter().all(|c| text_of(&c.grid).contains("Or not"))

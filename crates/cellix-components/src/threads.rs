@@ -6100,13 +6100,22 @@ pub fn draw(
                     (None, 0) => format!("{mine} of yours"),
                     (None, n) => format!("{mine} of yours · {n} suggested"),
                 };
-                match files {
-                    0 => {}
-                    1 => note.push_str(" · 1 file"),
-                    n => note.push_str(&format!(" · {n} files")),
-                }
                 let end = x.saturating_sub(1);
                 let start = head(area);
+                let in_files = match files {
+                    0 => String::new(),
+                    1 => format!("{note} · 1 file"),
+                    n => format!("{note} · {n} files"),
+                };
+                // Said where there's room for it whole: each file's heading is under it anyway.
+                let small = Font {
+                    size: SMALL,
+                    ..Font::default()
+                };
+                let wide = measure.width(&in_files, small);
+                if *files > 0 && wide <= f32::from(end.saturating_sub(start)) {
+                    note = in_files;
+                }
                 grid.label_at(f32::from(start), start, y, &note, dim, end, SMALL);
                 // Half a row clear over the pills under it.
                 grid.lift_since(from, CHECK_LIFT);
