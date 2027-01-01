@@ -225,6 +225,8 @@ pub(super) fn markdown(threads: &[Thread]) -> Option<String> {
 pub(crate) enum Named {
     Nothing,
     Offer(String),
+    /// The menu of a program's tab.
+    Menu(Vec<crate::menu::Item>),
 }
 
 impl App {
@@ -289,6 +291,15 @@ impl App {
                 self.save_review_as(name.trim());
                 Ok(Named::Nothing)
             }
+            Press::Menu => Ok(Named::Menu(self.state_tab_menu(id)?)),
+            Press::CloseOthers => self.state_close_others(Some(id)).map(|()| Named::Nothing),
+            Press::CloseAll => self.state_close_others(None).map(|()| Named::Nothing),
+            Press::Path { relative } => self.state_copy_path(id, relative).map(|()| Named::Nothing),
+            Press::Notes => {
+                self.open_document_notes(Some(self.state_tab_file(id)?));
+                Ok(Named::Nothing)
+            }
+            Press::Offer(open) => self.state_offer_file(id, open).map(|()| Named::Nothing),
             Press::Unknown => Err("Update the server to name that".into()),
         }
     }

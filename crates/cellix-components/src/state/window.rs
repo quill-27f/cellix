@@ -59,6 +59,7 @@ mod start;
 mod start_page;
 mod stopped;
 mod suggesting;
+mod tab_menu;
 pub mod task;
 mod todos;
 mod tree;
@@ -2114,7 +2115,7 @@ impl Window {
         self.machine_menu(measure, !floats);
         self.reviewer_menu(measure, !floats);
         self.starter_menu(measure, !floats);
-        self.offered_menu(measure, !floats);
+        self.offered_menu(replica, measure, !floats);
         self.layout_menu(replica, measure, !floats);
         self.comment_agent_menu(measure);
         self.remote_menu(measure);
@@ -2775,6 +2776,16 @@ impl Window {
         {
             self.lay_out();
             out.extend(self.watch(replica));
+            return out;
+        }
+        if let Input::Mouse {
+            kind: MouseKind::Right,
+            x,
+            y,
+            ..
+        } = input
+            && let Some(out) = self.tab_menu(replica, (*x, *y), measure)
+        {
             return out;
         }
         if let Input::Mouse {

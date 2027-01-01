@@ -694,6 +694,29 @@ impl Window {
         }
     }
 
+    /// Puts a program in another group, or in one cut beside or under group `g`.
+    pub(super) fn place_program(
+        &mut self,
+        replica: &Replica,
+        id: ObjectId,
+        g: usize,
+        side: Option<bool>,
+    ) {
+        let keys = keys(&replica.shell.programs);
+        if !keys.contains(&key(id)) {
+            self.said = Some("That tab was closed".into());
+            return;
+        }
+        self.show_program(replica, id);
+        let mut splits = self.side.splits.now(&keys, Some(&key(id)));
+        if splits.place(&key(id), g, side, &keys) {
+            self.side.splits = splits;
+            self.side.focused = true;
+        } else {
+            self.said = Some("The pane has no room for another split".into());
+        }
+    }
+
     /// The layouts this window can show, built in and the person's own. The agents' own page
     /// has its list drawn beside the window, which nothing does in Desktop yet.
     pub(super) fn layouts<'a>(&self, replica: &'a Replica) -> impl Iterator<Item = Listed> + 'a {
