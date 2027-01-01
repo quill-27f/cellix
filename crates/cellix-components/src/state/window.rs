@@ -28,6 +28,7 @@ mod launch;
 mod link_menu;
 mod maps;
 mod moves;
+mod offers;
 mod outline;
 mod over;
 mod page;
@@ -347,6 +348,8 @@ pub struct Window {
     agent_context: agent_context::Panel,
     maps: maps::Maps,
     timeline: timeline::Timeline,
+    /// What there is to offer to install, and the card as drawn.
+    offers: offers::Part,
     source: source::Panel,
     todos: todos::Panel,
     /// Compass's page, this window's own tab over the panes while it's open (1.32).
@@ -524,6 +527,7 @@ impl Window {
             agent_context: agent_context::Panel::default(),
             maps: maps::Maps::default(),
             timeline: timeline::Timeline::default(),
+            offers: Default::default(),
             source: source::Panel::default(),
             todos: todos::Panel::default(),
             compass: CompassPart::default(),
@@ -1085,6 +1089,7 @@ impl Window {
         self.take_synctex(replica, applied);
         self.take_maps(applied);
         self.take_timeline(applied);
+        self.take_offers(replica, applied);
         self.outline.take(applied);
         self.agent_context.take(applied);
         self.take_source(replica, applied);
@@ -2098,7 +2103,9 @@ impl Window {
         {
             self.todos.draw_tip(grid, area, hover, measure, &theme);
         }
+        self.offers.clear();
         if !floats {
+            self.draw_offer(grid, look, replica);
             self.draw_consent(grid, look, replica);
         }
         if !floats && question::asked(replica).is_none() {
@@ -2258,6 +2265,13 @@ impl Window {
         }
         let over = |r: Rect| r.contains(x, y);
         if let Some(button) = self.over_consent() {
+            return if button {
+                Pointer::Pointer
+            } else {
+                Pointer::Default
+            };
+        }
+        if let Some(button) = self.over_offer() {
             return if button {
                 Pointer::Pointer
             } else {
@@ -2782,6 +2796,9 @@ impl Window {
             return out;
         }
         if let Some(out) = self.press_consent(replica, input) {
+            return out;
+        }
+        if let Some(out) = self.press_offer(replica, input) {
             return out;
         }
         if self.opening_setup.is_some() {

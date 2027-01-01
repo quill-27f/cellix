@@ -64,4 +64,20 @@ impl Link {
             self.programs.pending.push(Change::Timeline(told));
         }
     }
+
+    /// Sends what there is to offer to install, where it isn't as last sent.
+    pub fn take_offers(&mut self, app: &App) {
+        if self.resync {
+            self.offers.clear();
+            return;
+        }
+        if !self.agents {
+            return;
+        }
+        let offers = app.state_offers();
+        if offers != self.offers {
+            self.offers.clone_from(&offers);
+            self.programs.pending.push(Change::Offers(offers));
+        }
+    }
 }

@@ -1149,6 +1149,8 @@ pub enum Change {
     Git(crate::git::List),
     /// The commits that changed a file (1.107).
     Timeline(crate::timeline::Told),
+    /// What there is to offer to install, for the corner's card (1.107).
+    Offers(Vec<crate::offer::Offer>),
     /// Bars of a file's map (1.107).
     Map(Box<crate::map::Map>),
     /// Where a line of a paper came out in its PDF (1.107).
@@ -1504,6 +1506,8 @@ pub enum Action {
     Git(crate::git::Press),
     /// A file's history under the Explorer (1.107).
     Timeline(crate::timeline::Press),
+    /// The answer to the corner's offer for this file, or the workspace's (1.107).
+    Offer(crate::offer::Answer),
     /// The rows this window has for the file's map; 0 for none (1.107).
     Map(u16),
     /// From a paper's line to its PDF, or from a place on the PDF to its line (1.107).

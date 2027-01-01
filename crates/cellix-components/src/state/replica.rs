@@ -814,6 +814,8 @@ pub struct Applied {
     pub synctex: Option<cellix_wire::synctex::Shown>,
     pub maps: Vec<cellix_wire::map::Map>,
     pub timeline: Option<cellix_wire::timeline::Told>,
+    /// What there is to offer to install, for the corner's card.
+    pub offers: Option<Vec<cellix_wire::offer::Offer>>,
     pub context: Option<Box<cellix_wire::context::Page>>,
     pub task: Option<Box<cellix_wire::task::Page>>,
     pub quick_picked: Option<QuickPick>,
@@ -1512,6 +1514,7 @@ impl Replica {
                 Change::Git(list) => applied.git = Some(list),
                 Change::Explorer(facts) => self.explorer = facts,
                 Change::Timeline(told) => applied.timeline = Some(told),
+                Change::Offers(offers) => applied.offers = Some(offers),
                 Change::Map(map) => applied.maps.push(*map),
                 Change::Synctex(shown) => applied.synctex = Some(shown),
                 Change::Turns(told) => applied.turns = Some(told),

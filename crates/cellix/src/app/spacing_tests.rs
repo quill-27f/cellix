@@ -1113,7 +1113,7 @@ fn a_cards_buttons_end_at_its_right_with_the_answer_last() {
     let wide = |cells: &str| cells.chars().count() as u16;
     let area = app.offer_area();
     let buttons = app.offer_buttons();
-    let labels: Vec<&str> = buttons.iter().map(|(label, ..)| *label).collect();
+    let labels: Vec<&str> = buttons.iter().map(|(label, ..)| label.as_str()).collect();
     let mut order = app.offer_labels();
     order.reverse();
     assert_eq!(labels, order, "the answer last");

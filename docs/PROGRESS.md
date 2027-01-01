@@ -12444,3 +12444,10 @@ Reviewed 68 pictures in target/tour-askb-{frame,state}-{cells,pixels}. Both rout
 
 - "Reloaded alpha.txt", and whatever else the workspace says with no window having asked, now shows in every state
   window's status bar. Only windows drawn by the server had it.
+
+## 2027-01-01: The offer to install a language's support, in a state window (#542)
+
+- The corner's card is `cellix_components::offer`, which both renderers now lay out and draw. A state window has it for
+  the file it has in front, and for the browser (`Change::Offers`, `Action::Offer`, 1.107). An answer names the card's
+  title, so a press on one that has changed does nothing but say so.
+- Not in a state window yet: the card that says agents stop at logout.

@@ -3495,6 +3495,7 @@ impl Core {
             link.take_turns(app);
             link.take_maps(app);
             link.take_timeline(app);
+            link.take_offers(app);
             link.due(app, shared)
         });
         app.stand_for(view, was);
@@ -3769,6 +3770,8 @@ mod state_machine_tests;
 mod state_map_tests;
 #[cfg(test)]
 mod state_names_tests;
+#[cfg(test)]
+mod state_offer_tests;
 #[cfg(test)]
 mod state_outline_tests;
 #[cfg(test)]

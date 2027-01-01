@@ -254,6 +254,8 @@ pub(super) struct Link {
     pub maps: maps::Maps,
     /// The file whose history stands under its Explorer.
     pub follows: timeline::Follows,
+    /// The offers to install something, as last sent.
+    pub offers: Vec<cellix_wire::offer::Offer>,
     /// Agent Context while the window shows it, and whether what it holds was sent.
     context: Option<(crate::context::ContextPanel, bool)>,
     /// What the window was last told its Explorer's menu offers.
@@ -911,6 +913,7 @@ impl Link {
             turns: Default::default(),
             maps: Default::default(),
             follows: Default::default(),
+            offers: Vec::new(),
             context: None,
             explorer_facts: Default::default(),
             review_with: false,
@@ -2356,6 +2359,16 @@ impl Link {
                 }
                 done.map_err(|why| (Outcome::Rejected, why))
             }
+            Action::Offer(answer) if self.agents => {
+                let before = app.take_said();
+                let done = app.state_offer_answer(id, &answer);
+                let said = app.take_said();
+                app.say(before);
+                if !said.is_empty() {
+                    self.tell(said);
+                }
+                done.map_err(|why| (Outcome::Rejected, why))
+            }
             Action::Timeline(press) if self.agents => self
                 .timeline_press(app, id, press)
                 .map_err(|why| (Outcome::Rejected, why)),
@@ -3505,6 +3518,7 @@ impl Link {
             | Action::Turns(_)
             | Action::Synctex(_)
             | Action::Map(_)
+            | Action::Offer(_)
             | Action::Timeline(_)
             | Action::Context(_)
             | Action::Problems(_)

@@ -2,7 +2,7 @@
 //! Frames and state windows lay it out and draw it here.
 
 use cellix_render::{Bounds, Font, Grid, Measure, Rect, Style, on_large_button};
-use cellix_wire::offer::Offer;
+pub use cellix_wire::offer::Offer;
 
 use crate::ask::Surface;
 use crate::theme::Theme;

@@ -39,6 +39,7 @@ pub mod map;
 mod msg;
 pub mod names;
 pub mod notebook;
+pub mod offer;
 pub mod page;
 pub mod paper;
 pub mod ports;

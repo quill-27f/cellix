@@ -112,11 +112,7 @@ fn a_state_window_opens_a_files_history_and_compares_it_as_it_is() {
         "{text}"
     );
     pick(&mut core, &mut a, "Start");
-    assert!(
-        a.grid.text().contains("Review ×"),
-        "{}",
-        a.grid.text()
-    );
+    assert!(a.grid.text().contains("Review ×"), "{}", a.grid.text());
     settle(&mut core, &mut [&mut b]);
     b.draw();
     // The other has the commit in its Timeline, and no Review of it.

@@ -2,6 +2,7 @@ mod presence;
 pub(crate) mod tasks;
 mod workflow;
 
+use cellix_components::offer;
 use cellix_components::selection::{CHIP_SIDE, SELECTION_CHIP, Serves};
 use cellix_components::support::{Client as UiClient, Feature, Support};
 use cellix_components::tab_drag::{self, DROP_WASH};
@@ -131,6 +132,7 @@ mod state;
 mod state_ask;
 pub(crate) mod state_explorer;
 pub(crate) mod state_language;
+pub(crate) mod state_offers;
 pub(crate) mod state_synctex;
 mod state_tabs;
 pub(crate) mod state_task;
@@ -351,7 +353,6 @@ use toolbar::BADGE_CHIP;
 #[cfg(test)]
 const SEND_BACK: &str = "[Send back]";
 /// The card that offers a language's support.
-const OFFER_WIDTH: u16 = 46;
 const OFFER_BUTTONS: [&str; 3] = ["Install", "Not Now", "Never"];
 /// The card saying a server ends programs at logout: its buttons.
 /// In the order they stand, the answer last, rightmost, as on every card that asks.
@@ -2214,20 +2215,6 @@ pub(crate) use cellix_components::program_tabs::sheet_edge;
 /// The button that quits: its cell, its room and its drawing, as both routes have it.
 pub(crate) use cellix_components::foot::{draw_quit, quit_cell, quit_room};
 
-/// A tip's words in the `room` they have, in columns: whole on one line where they fit, and
-/// otherwise on two, broken at the last " · " that leaves the first line within the room, or
-/// else at a space; what the second line can't hold is cut with "…". Cut on one line, a pane
-/// tab's tip lost the end of what it said, "right-click to open the tra…", with 48 px empty
-/// after it (0.11.0's release check, P7, 64-transcript-tab-hover). Broken at a " · ", the
-/// second line is a phrase of its own and starts with a capital: it read "right-click to open
-/// the transcript" (the release review of 0.12.0, 64-transcript-tab-hover).
-/// Pixels a command's pill on a card keeps inside it either side of the command, and after it
-/// before the next word (`App::code_pill_room`).
-const CODE_PILL: (f32, f32) = (8.0, 4.0);
-
-/// Where a card's command keeps its spaces while its words are wrapped, so it's one word.
-const HELD_SPACE: char = '\u{1f}';
-
 pub(crate) use cellix_components::measures::wrap_words;
 
 /// A list's place in the pane's screen with a row of air under the tabs.
@@ -3899,33 +3886,26 @@ impl App {
         known.unwrap_or_else(|| crate::install::plan(&SERVERS[server], &self.machine))
     }
 
-    /// Why the card's language failed to install, if it did.
-    fn offer_failure(&self) -> Option<&str> {
-        let (language, _) = self.offer()?;
+    /// Why `language` failed to install, if it did.
+    fn offer_failure(&self, language: &str) -> Option<&str> {
         let failed = self.offer_failed.as_ref().filter(|(l, _)| *l == language);
         failed.map(|(_, why)| why.as_str())
     }
 
     /// The command the card offers to copy where Install can't do it here: what's needed, or
     /// the install that failed, to run in a terminal.
-    fn offer_copy(&self, server: usize) -> Option<String> {
+    fn offer_copy(&self, language: &str, server: usize) -> Option<String> {
         match self.offer_plan(server) {
             Plan::Needs { copy, .. } => copy,
-            Plan::Run { shell, .. } => self.offer_failure().map(|_| shell),
+            Plan::Run { shell, .. } => self.offer_failure(language).map(|_| shell),
         }
     }
 
-    /// The card's buttons: Install, or Copy Command where Install could only fail or has.
-    fn offer_labels(&self) -> Vec<&'static str> {
-        if self.offering_browser() && self.browser_install.is_some() {
-            return vec!["Cancel"];
-        }
-        let Some((_, server)) = self.offer().filter(|_| !self.offering_browser()) else {
-            return OFFER_BUTTONS.to_vec();
-        };
-        let cant =
-            self.offer_failure().is_some() || matches!(self.offer_plan(server), Plan::Needs { .. });
-        match (cant, self.offer_copy(server)) {
+    /// A language's buttons: Install, or Copy Command where Install could only fail or has.
+    fn language_offer_labels(&self, language: &str, server: usize) -> Vec<&'static str> {
+        let cant = self.offer_failure(language).is_some()
+            || matches!(self.offer_plan(server), Plan::Needs { .. });
+        match (cant, self.offer_copy(language, server)) {
             (false, _) => OFFER_BUTTONS.to_vec(),
             (true, Some(_)) => vec!["Copy Command", OFFER_BUTTONS[1], OFFER_BUTTONS[2]],
             (true, None) => OFFER_BUTTONS[1..].to_vec(),
@@ -3942,7 +3922,12 @@ impl App {
         {
             return None;
         }
-        let path = self.editors.get(self.active())?.buffer.path()?;
+        self.language_offer(self.active())
+    }
+
+    /// The language support to offer for the file `index`, as its name and server.
+    fn language_offer(&self, index: usize) -> Option<(&'static str, usize)> {
+        let path = self.editors.get(index)?.buffer.path()?;
         let language = Registry::language_name(path)?;
         let declined = self.settings.declined_languages.iter();
         if declined.chain(&self.not_now).any(|l| l == language) {
@@ -3951,75 +3936,93 @@ impl App {
         Some((language, *self.missing_servers.get(language)?))
     }
 
-    /// What the corner card says: its title and what's under it while it asks, the same two
-    /// while it installs, and whether it's installing.
-    fn offer_words(&self) -> Option<(String, String, String, String, bool)> {
-        // terminal-browser's card is a language's card with its own words.
-        if self.offering_browser() {
-            let (title, detail) = if self.browser_install.is_some() {
-                (
-                    format!("Installing {BROWSER_TOOL}…"),
-                    "You can keep working while it installs.".into(),
-                )
-            } else if let Some(why) = &self.browser_failure {
-                let detail = why
-                    .split_once(": ")
-                    .map_or(why.as_str(), |(_, cause)| cause);
-                (
-                    "Browser installation stopped".into(),
-                    crate::install::capitalized(detail),
-                )
-            } else {
-                (
-                    format!("Install {BROWSER_TOOL}?"),
-                    "It runs a real browser in the side pane.".into(),
-                )
-            };
-            // The browser always has a button, even while the installer runs.
-            return Some((title, detail, String::new(), String::new(), false));
-        }
-        self.offer().map(|(language, server)| {
-            let tool = SERVERS[server].command[0];
-            let detail = format!("{tool} adds completion, errors and rename.");
-            // An install that failed stays on the card, why and all, until it's answered:
-            // the bar's message went with the next key, while the card said to keep working.
-            let (title, detail) = match (self.offer_failure(), self.offer_plan(server)) {
-                (Some(why), _) => {
-                    // The card's title names what failed, so its words begin with why.
-                    let why = why.split_once(": ").map_or(why, |(_, why)| why);
-                    let why = crate::install::capitalized(why.trim_end_matches('.'));
-                    (
-                        format!("Couldn't install {language} support"),
-                        format!("{why}."),
-                    )
-                }
-                // What it needs goes on a line of its own, as what Install runs does.
-                (None, Plan::Needs { .. }) => (format!("{language} support"), detail),
-                (None, Plan::Run { .. }) => (format!("Install {language} support?"), detail),
-            };
+    /// What the corner card says for terminal-browser: a language's card with its own words.
+    fn browser_offer_words(&self) -> offer::Offer {
+        let (title, words) = if self.browser_install.is_some() {
             (
-                title,
-                detail,
-                format!("Installing {language} support…"),
-                format!("You can keep working while {tool} installs."),
-                self.offer_install.is_some(),
+                format!("Installing {BROWSER_TOOL}…"),
+                "You can keep working while it installs.".into(),
             )
+        } else if let Some(why) = &self.browser_failure {
+            let detail = why
+                .split_once(": ")
+                .map_or(why.as_str(), |(_, cause)| cause);
+            (
+                "Browser installation stopped".into(),
+                crate::install::capitalized(detail),
+            )
+        } else {
+            (
+                format!("Install {BROWSER_TOOL}?"),
+                "It runs a real browser in the side pane.".into(),
+            )
+        };
+        // The browser always has a button, even while the installer runs.
+        let buttons = match &self.browser_install {
+            Some(_) => vec!["Cancel"],
+            None => OFFER_BUTTONS.to_vec(),
+        };
+        offer::Offer {
+            file: 0,
+            title,
+            words,
+            buttons: buttons.into_iter().map(String::from).collect(),
+            busy: None,
+        }
+    }
+
+    /// What the corner card says for the language of the file `index`: what its server adds,
+    /// and what its Install runs here, so what a press does is said before it's pressed. One
+    /// paragraph, each sentence running on from the one before: a sentence to a line, the end
+    /// of one that wrapped stood a row under it as one more sentence, "into ~/.local/bin." (the
+    /// release review of 0.12.0, 108-install-card-pane). A command is between backticks, set in
+    /// the code font where it's drawn.
+    fn language_offer_words(&self, index: usize) -> Option<offer::Offer> {
+        let (language, server) = self.language_offer(index)?;
+        let tool = SERVERS[server].command[0];
+        let adds = format!("{tool} adds completion, errors and rename.");
+        // An install that failed stays on the card, why and all, until it's answered: the
+        // bar's message went with the next key, while the card said to keep working.
+        let (title, mut words) = match (self.offer_failure(language), self.offer_plan(server)) {
+            (Some(why), _) => {
+                // The card's title names what failed, so its words begin with why.
+                let why = why.split_once(": ").map_or(why, |(_, why)| why);
+                let why = crate::install::capitalized(why.trim_end_matches('.'));
+                (
+                    format!("Couldn't install {language} support"),
+                    format!("{why}."),
+                )
+            }
+            // What it needs is said after, as what Install runs is.
+            (None, Plan::Needs { .. }) => (format!("{language} support"), adds),
+            (None, Plan::Run { .. }) => (format!("Install {language} support?"), adds),
+        };
+        for runs in self.offer_runs(index, (language, server)) {
+            words.push(' ');
+            words.push_str(&runs);
+        }
+        let buttons = self.language_offer_labels(language, server);
+        Some(offer::Offer {
+            file: self.editors[index].object,
+            title,
+            words,
+            buttons: buttons.into_iter().map(String::from).collect(),
+            busy: self.offer_install.is_some().then(|| {
+                (
+                    format!("Installing {language} support…"),
+                    format!("You can keep working while {tool} installs."),
+                )
+            }),
         })
     }
 
-    /// The card's words under its title, as lines: what the server adds, and what its Install
-    /// runs here, so what a press does is said before it's pressed. One paragraph, each
-    /// sentence running on from the one before: a sentence to a line, the end of one that
-    /// wrapped stood a row under it as one more sentence, "into ~/.local/bin." (the release
-    /// review of 0.12.0, 108-install-card-pane). A command is between backticks, set in the code
-    /// font where it's drawn (`card_words`).
-    fn offer_detail_lines(&self, detail: &str) -> Vec<String> {
-        let mut paragraph = detail.to_string();
-        for runs in self.offer_runs() {
-            paragraph.push(' ');
-            paragraph.push_str(&runs);
+    /// What the corner card says, where it shows.
+    fn offer_words(&self) -> Option<offer::Offer> {
+        if self.offering_browser() {
+            return Some(self.browser_offer_words());
         }
-        self.offer_lines(&paragraph)
+        self.offer()?;
+        self.language_offer_words(self.active())
     }
 
     /// What the card's Install runs ("Runs brew install ….", "Fetches … into ~/.local/bin."),
@@ -4027,13 +4030,10 @@ impl App {
     /// release review of 0.12.0, 108). Where it can't install here, what it needs, then what
     /// Copy Command copies, the same line Install's card has, and what to do with it: the card
     /// never said what went on the clipboard or where to run it (108-install-card-needs).
-    fn offer_runs(&self) -> Vec<String> {
-        if self.offering_browser() || self.offer_failure().is_some() {
+    fn offer_runs(&self, index: usize, (language, server): (&str, usize)) -> Vec<String> {
+        if self.offer_failure(language).is_some() {
             return Vec::new();
         }
-        let Some((_, server)) = self.offer() else {
-            return Vec::new();
-        };
         let plan = self.offer_plan(server);
         match &plan {
             // A build by its program's name, which the card has room for on one line, where
@@ -4052,7 +4052,7 @@ impl App {
                 let mut lines = vec![format!("{says}.")];
                 if let Some(copy) = copy {
                     lines.push(format!("Copies `{copy}`."));
-                    lines.push(self.offer_next_step());
+                    lines.push(self.offer_next_step(index));
                 }
                 lines
             }
@@ -4061,8 +4061,8 @@ impl App {
 
     /// What to do once the card's command is copied: run it, and open the file again, which
     /// starts its server once it's there (`open`).
-    fn offer_next_step(&self) -> String {
-        let file = (self.editors.get(self.active()))
+    fn offer_next_step(&self, index: usize) -> String {
+        let file = (self.editors.get(index))
             .and_then(|editor| editor.buffer.path())
             .and_then(Path::file_name)
             .map(|name| name.to_string_lossy().into_owned());
@@ -4072,154 +4072,46 @@ impl App {
         }
     }
 
-    /// A line of the corner card's words as the lines it takes inside the card, two cells
-    /// in from either edge. A command between backticks is never broken, and it and a path
-    /// never stand alone on a line: the word before goes with it ("into ~/.local/bin"), where
-    /// "~/.local/bin" stood on a line of its own in the side pane (the release review of
-    /// 0.12.0, 108-install-card-pane).
-    fn offer_lines(&self, words: &str) -> Vec<String> {
-        let width = f32::from(self.corner_frame(OFFER_WIDTH).1.saturating_sub(4));
-        // A command's spaces held till it's set, so it wraps as one word.
-        let mut code = false;
-        let held: String = (words.chars())
-            .map(|c| {
-                code ^= c == '`';
-                if code && c == ' ' { HELD_SPACE } else { c }
-            })
-            .collect();
-        let wide = |line: &str| self.card_words_width(&line.replace(HELD_SPACE, " "));
-        let mut lines = wrap_words(&held, width, &wide);
-        let alone = |line: &str| {
-            let path = line.trim_end_matches('.');
-            let set = path.starts_with("~/") || path.starts_with('/') || path.starts_with('`');
-            !line.contains(' ') && set
-        };
-        for at in 1..lines.len() {
-            if !alone(&lines[at]) {
-                continue;
-            }
-            let Some((kept, moved)) = lines[at - 1].rsplit_once(' ') else {
-                continue;
-            };
-            let joined = format!("{moved} {}", lines[at]);
-            if wide(&joined) <= width {
-                lines[at - 1] = kept.to_string();
-                lines[at] = joined;
-            }
-        }
-        (lines.into_iter())
-            .map(|line| line.replace(HELD_SPACE, " "))
-            .collect()
-    }
-
-    /// How wide a line of a card's words is, in columns, its commands between backticks in
-    /// the code font (`card_words`).
-    fn card_words_width(&self, line: &str) -> f32 {
-        let (inside, outside) = self.code_pill_room();
-        (line.split('`').enumerate())
-            .map(|(n, part)| {
-                let code = n % 2 == 1;
-                let font = Font {
-                    mono: code,
-                    ..Font::default()
-                };
-                let room = if code { inside * 2.0 + outside } else { 0.0 };
-                self.view.measure.width(part, font) + room
-            })
-            .sum()
-    }
-
-    /// The room a command's pill on a card keeps round it, in columns: `CODE_PILL.0` inside it
-    /// either side of the command, and `CODE_PILL.1` after it before the next word, which a
-    /// space keeps before it. At a page's fifth of a column, the pill held its command 5 px
-    /// from its ends and a stop after it touched it (the release review of 0.12.0,
-    /// 108-install-card-needs). Nothing on cells.
-    fn code_pill_room(&self) -> (f32, f32) {
-        let columns = |pixels: f32| measures::columns(pixels, &*self.view.measure).unwrap_or(0.0);
-        (columns(CODE_PILL.0), columns(CODE_PILL.1))
-    }
-
-    /// A line of a card's words from column `x`, a command between backticks in the code
-    /// font on a pill of the code's ground, as a page draws inline code: "Copies brew install
-    /// jdtls." read the command as words of the sentence (the release review of 0.12.0,
-    /// 108-install-card-needs). On cells, the words without their backticks.
-    fn card_words(
-        &self,
-        grid: &mut Grid,
-        (x, y): (u16, u16),
-        line: &str,
-        (style, right): (Style, u16),
-    ) {
-        let plain = line.replace('`', "");
-        if !line.contains('`') || self.view.measure.in_cells() {
-            grid.label(x, y, &plain, style, right);
-            return;
-        }
-        let theme = &self.view.theme;
-        let hidden = Style {
-            painted: true,
-            ..style
-        };
-        grid.put_str(x, y, &plain, hidden, right);
-        let (mut at, row, end) = (f32::from(x), f32::from(y), f32::from(right));
-        let (inside, outside) = self.code_pill_room();
-        for (n, part) in line.split('`').enumerate() {
-            let code = n % 2 == 1;
-            let font = Font {
-                mono: code,
-                ..Font::default()
-            };
-            if part.is_empty() {
-                continue;
-            }
-            let wide = self.view.measure.width(part, font);
-            let color = if code {
-                let pill = Bounds::cells(at, row + 0.05, wide + inside * 2.0, 0.9);
-                grid.panel(pill, 14, Some(theme.code_bg), None);
-                at += inside;
-                theme.string
-            } else {
-                style.fg
-            };
-            grid.text_run((at, row), end, part, (color, false), font);
-            at += wide;
-            if code {
-                at += inside + outside;
-            }
-        }
-    }
-
-    /// The card's place, as tall as its words: an edge, the title, the detail, a gap, the
-    /// buttons and an edge, as the logout card is. It's as tall while it installs as it was
-    /// when it asked, so it doesn't jump under the pointer.
-    fn offer_area(&self) -> Rect {
-        let detail = self.offer_words().map_or(1, |(_, detail, ..)| {
-            self.offer_detail_lines(&detail).len() as u16
-        });
-        let height = detail.max(1) + 4 + self.card_gap();
-        // The window's corner, so opening the side pane doesn't move it over the writing,
-        // and inside one sheet, never across the line between two.
-        let (x, width) = self.corner_frame(OFFER_WIDTH);
+    /// The corner's card laid out for `offer`, in the window's corner, so opening the side pane
+    /// doesn't move it over the writing, and inside one sheet.
+    fn offer_card(&self, offer: &offer::Offer) -> offer::Card {
+        let surface = self.ask_surface();
+        let pane = (self.dock_area()).filter(|_| !self.pane_on_left() && !self.dock_under());
+        // The sheet is the pane's wherever the card's last row is, under the file too.
+        let (x, width) = offer::frame(offer::WIDTH, self.view.size.0, pane);
         let end = self.corner_card_end(x, self.view.size.1.saturating_sub(2));
-        Rect::new(x, end.saturating_sub(height), width, height)
+        let sheet = self.card_sheet(Rect::new(x, end.saturating_sub(1), 1, 1));
+        let place = offer::Place {
+            x,
+            width,
+            end,
+            sheet,
+        };
+        offer::Card::new(&surface, place, offer)
     }
 
+    #[cfg(test)]
+    fn offer_area(&self) -> Rect {
+        self.offer_card(&self.offer_words().unwrap_or_default())
+            .area
+    }
+
+    #[cfg(test)]
     fn offer_button_row(&self) -> u16 {
         self.offer_area().bottom().saturating_sub(2)
     }
 
+    /// The card's buttons, the answer first.
+    #[cfg(test)]
+    fn offer_labels(&self) -> Vec<String> {
+        self.offer_words().unwrap_or_default().buttons
+    }
+
     /// The offer's buttons, as (label, cells, start column).
-    fn offer_buttons(&self) -> Vec<(&'static str, String, u16)> {
-        let area = self.offer_area();
-        // The answer last, at the right (`card_buttons_right`).
-        let mut labels = self.offer_labels();
-        labels.reverse();
-        let placed = self.card_buttons_right(area, &labels);
-        labels
-            .iter()
-            .zip(placed)
-            .map(|(label, (cells, at))| (*label, cells, at))
-            .collect()
+    #[cfg(test)]
+    fn offer_buttons(&self) -> Vec<(String, String, u16)> {
+        self.offer_card(&self.offer_words().unwrap_or_default())
+            .buttons
     }
 
     /// Whether the corner card is offering terminal-browser.
@@ -4234,36 +4126,36 @@ impl App {
             && Feature::BrowserInstall.support(self.client()) == Support::Shared
     }
 
-    /// The offer's button a press at `at` (columns and rows, with their fractions) lands on,
-    /// where it's painted.
-    fn offer_hit(&self, at: (f32, f32)) -> Option<&'static str> {
-        let row = self.offer_button_row();
-        let drop = self.card_drop(self.offer_area(), measures::DialogLast::Words);
-        let at = self.card_at(at, drop);
-        self.offer_buttons()
-            .into_iter()
-            .find_map(|(label, cells, x)| {
-                on_large_button((x, row), cells.chars().count() as u16, at).then_some(label)
-            })
-    }
-
     /// Handles a press on the offer. Returns true if the card took it.
     fn click_offer(&mut self, mouse: MouseEvent) -> bool {
-        if self.offering_browser() {
-            return self.click_browser_offer(mouse);
-        }
-        let Some((language, server)) = self.offer() else {
+        let Some(offer) = self.offer_words() else {
             return false;
         };
-        let area = self.offer_area();
-        if !area.contains(mouse.x, mouse.y) {
+        let card = self.offer_card(&offer);
+        if !card.area.contains(mouse.x, mouse.y) {
             return false;
         }
-        if self.offer_install.is_some() {
-            return true;
+        if offer.busy.is_none()
+            && let Some(button) = card.at(mouse.at())
+        {
+            self.answer_offer(offer.file, button);
         }
-        match self.offer_hit(mouse.at()) {
-            Some("Install") => {
+        true
+    }
+
+    /// The person's answer to the card for the file `file`, or the browser's where it's 0.
+    fn answer_offer(&mut self, file: cellix_wire::state::ObjectId, button: &str) {
+        if file == 0 {
+            return self.answer_browser_offer(button);
+        }
+        let index = self.editors.iter().position(|e| e.object == file);
+        let Some((index, (language, server))) =
+            index.and_then(|index| Some((index, self.language_offer(index)?)))
+        else {
+            return;
+        };
+        match button {
+            "Install" => {
                 let (done, result) = crate::wake::channel();
                 let plan = self.offer_plan(server);
                 let machine = self.machine.clone();
@@ -4272,21 +4164,21 @@ impl App {
                 });
                 self.offer_install = Some((language, result));
             }
-            Some("Copy Command") => {
-                if let Some(command) = self.offer_copy(server) {
+            "Copy Command" => {
+                if let Some(command) = self.offer_copy(language, server) {
                     // The card goes, so the bar keeps what it said to do next.
-                    let next = self.offer_next_step();
+                    let next = self.offer_next_step(index);
                     let note = format!("Copied: {command}. {next}");
                     self.copy_text(command, &note);
                 }
                 self.offer_failed = None;
                 self.not_now.push(language.to_string());
             }
-            Some("Not Now") => {
+            "Not Now" => {
                 self.offer_failed = None;
                 self.not_now.push(language.to_string());
             }
-            Some("Never") => {
+            "Never" => {
                 self.offer_failed = None;
                 self.settings.declined_languages.push(language.to_string());
                 let declined = serde_json::json!(self.settings.declined_languages);
@@ -4294,19 +4186,14 @@ impl App {
             }
             _ => {}
         }
-        true
     }
 
-    fn click_browser_offer(&mut self, mouse: MouseEvent) -> bool {
-        let area = self.offer_area();
-        if !area.contains(mouse.x, mouse.y) {
-            return false;
-        }
-        match self.offer_hit(mouse.at()) {
-            Some("Cancel") => self.cancel_browser_install(),
-            Some("Install") => self.install_browser(),
-            Some("Not Now") => self.browser_offer = false,
-            Some("Never") => {
+    fn answer_browser_offer(&mut self, button: &str) {
+        match button {
+            "Cancel" => self.cancel_browser_install(),
+            "Install" => self.install_browser(),
+            "Not Now" => self.browser_offer = false,
+            "Never" => {
                 self.browser_offer = false;
                 self.settings
                     .declined_languages
@@ -4316,7 +4203,6 @@ impl App {
             }
             _ => {}
         }
-        true
     }
 
     /// With no browser to open, offers terminal-browser on the same card as a language server,
@@ -4396,59 +4282,9 @@ impl App {
     }
 
     fn draw_offer(&self, grid: &mut Grid) {
-        let Some((title, detail, busy_title, busy_detail, busy)) = self.offer_words() else {
-            return;
-        };
-        let theme = &self.view.theme;
-        let area = self.offer_area();
-        self.draw_card(grid, area, measures::DialogLast::Words);
-        // What it holds goes down with its panel.
-        let held = grid.painted_so_far();
-        let drop = self.card_drop(area, measures::DialogLast::Words);
-        let base = Style {
-            fg: theme.text.fg,
-            bg: theme.popup,
-            ..theme.bar
-        };
-        let strong = Style { bold: true, ..base };
-        let dim = Style {
-            fg: theme.popup_dim,
-            ..base
-        };
-        let right = area.right().saturating_sub(2);
-        let inside = area.h.saturating_sub(2);
-        if busy {
-            // Nothing to press while it installs, so its words stand in the card's middle.
-            let lines = self.offer_lines(&busy_detail);
-            let lines = &lines[..lines.len().min(usize::from(inside.saturating_sub(1)))];
-            let top = area.y + 1 + (inside.saturating_sub(lines.len() as u16 + 1)) / 2;
-            grid.label(area.x + 2, top, &busy_title, strong, right);
-            for (i, line) in lines.iter().enumerate() {
-                grid.label(area.x + 2, top + 1 + i as u16, line, dim, right);
-            }
-            grid.lift_since(held, -drop);
-            return;
+        if let Some(offer) = self.offer_words() {
+            (self.offer_card(&offer)).draw(&self.ask_surface(), &offer, grid);
         }
-        let words = grid.painted_so_far();
-        grid.label(area.x + 2, area.y + 1, &title, strong, right);
-        for (i, line) in self.offer_detail_lines(&detail).iter().enumerate() {
-            let at = (area.x + 2, area.y + 2 + i as u16);
-            self.card_words(grid, at, line, (dim, right));
-        }
-        let lift = self.card_lift(measures::DialogLast::Words, self.card_lead(area));
-        grid.lift_since(words, lift);
-        let buttons = self.offer_buttons();
-        let labels: Vec<&str> = buttons.iter().map(|(label, ..)| *label).collect();
-        let placed: Vec<(String, u16)> = buttons
-            .into_iter()
-            .map(|(_, cells, x)| (cells, x))
-            .collect();
-        let y = self.offer_button_row();
-        // The last is the answer, unless all there is to do is put it off.
-        let answer = labels.last() != Some(&OFFER_BUTTONS[1]);
-        let filled = answer.then(|| labels.len().saturating_sub(1));
-        self.draw_card_buttons(grid, (y, drop), &placed, (&labels, filled));
-        grid.lift_since(held, -drop);
     }
 
     /// Sends edits to servers and handles their replies. Returns true if anything changed.
@@ -17476,19 +17312,9 @@ impl App {
     /// is (`card_lead`): two columns in and capped, the install and logout cards stood 24 px
     /// from the pane's left and 33 from its right.
     fn corner_frame(&self, wide: u16) -> (u16, u16) {
-        let width = wide.min(self.view.size.0.saturating_sub(4));
-        let x = self.view.size.0.saturating_sub(width + 2);
         // The pane at the left leaves the corner to the file.
-        match self.dock_area().filter(|_| !self.pane_on_left()) {
-            Some(dock) if !self.dock_under() && x + width > dock.x => {
-                if dock.w >= 40 {
-                    (dock.x + 1, dock.w.saturating_sub(2))
-                } else {
-                    (dock.x.saturating_sub(width + 2), width)
-                }
-            }
-            _ => (x, width),
-        }
+        let pane = (self.dock_area()).filter(|_| !self.pane_on_left() && !self.dock_under());
+        offer::frame(wide, self.view.size.0, pane)
     }
 
     /// The card's place, as tall as its words: an edge, the title, the detail, a gap, the
@@ -43690,7 +43516,7 @@ mod tests {
             let (_, _, x) = app
                 .offer_buttons()
                 .into_iter()
-                .find(|(text, ..)| *text == label)
+                .find(|(text, ..)| text == label)
                 .unwrap_or_else(|| panic!("missing {label} in {}", screen(app).text()));
             app.handle(mouse(MouseKind::Left, x + 1, app.offer_button_row()));
         };

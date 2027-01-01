@@ -30361,6 +30361,13 @@
     "passes": true
   },
   {
+    "id": "state-language-offer",
+    "milestone": 17,
+    "title": "A state window offers to install a language's support in its corner (#542)",
+    "test": "a_state_window_offers_a_languages_support_and_takes_the_answer",
+    "passes": true
+  },
+  {
     "id": "state-rename",
     "milestone": 17,
     "title": "Rename Symbol changes open and closed files from a state window (#529)",
