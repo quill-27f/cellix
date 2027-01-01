@@ -1886,8 +1886,8 @@ fn an_app_tests_command_takes_the_windows_own_path_on_the_state_route() {
 #[should_panic(expected = "a state window has no way to run")]
 fn a_command_a_state_window_lacks_fails_an_app_test_on_the_state_route() {
     let (_dir, mut app, _grid) = routed("code.rs", "word\n");
-    // A command still unavailable on the state route (#548).
-    app.run(Command::ReceiveFiles);
+    // Vim's own, which no window is asked for by name.
+    app.run(Command::PasteLine);
 }
 
 /// The App suite's state route attaches its window as a window of this version attaches, with

@@ -1,5 +1,6 @@
 //! The Explorer's right-click menu: new files and folders, and what's done with those chosen.
 
+use cellix_input::Command;
 use cellix_render::{Measure, Rect};
 use cellix_wire::explorer::{Press, SINCE};
 use cellix_wire::files::Open;
@@ -18,7 +19,17 @@ pub enum Pick {
     NewFile(String),
     NewFolder(String),
     Rename(String),
+    Receive(String),
     Press(Press),
+}
+
+/// Whether the palette's command is about what the Explorer has chosen.
+pub(super) fn on_explorer(command: Command) -> bool {
+    use Command::*;
+    matches!(
+        command,
+        CopyFile | CutFile | PasteFiles | SaveToLocal | ReceiveFiles
+    )
 }
 
 /// The folder a path is in, empty for the workspace's own.
@@ -112,6 +123,9 @@ impl Window {
                 .after_rule()
                 .when(!files.is_empty()),
             Item::new(files_named("Cut"), copy(true)).when(!files.is_empty()),
+            Item::new("Save to Local", press(Press::SaveToLocal(target.clone())))
+                .when(entry && one && !folder),
+            Item::new("Receive Files…", pick(Pick::Receive(dir.clone()))).when(one && folder),
             Item::new("Paste Files", press(Press::Paste(dir))).when(facts.held),
             Item::new("Copy Path", paths(false)).after_rule(),
             Item::new("Copy Relative Path", paths(true)),
@@ -147,6 +161,13 @@ impl Window {
                 let name = name_of(&path).to_string();
                 (Prompt::RenameFile, path, name)
             }
+            // A terminal that takes none says so before it asks for a name.
+            Pick::Receive(dir) if !replica.explorer.transfers => {
+                let local = String::new();
+                let press = Press::Receive { dir, local };
+                return self.act_on(replica, TREE, Action::Explorer(press));
+            }
+            Pick::Receive(dir) => (Prompt::Receive, dir, String::new()),
             Pick::Press(press) => {
                 if let Press::Paste(dir) = &press {
                     self.tree.open_at(replica, dir);
@@ -157,6 +178,51 @@ impl Window {
         self.tree.naming = path;
         self.prompt = Some((prompt, TextBox::new(name)));
         Vec::new()
+    }
+
+    /// The palette's commands on what the Explorer has chosen. None for any other, and with a
+    /// server that has none of its menu.
+    pub(super) fn explorer_command(
+        &mut self,
+        replica: &Replica,
+        command: Command,
+    ) -> Option<Vec<Out>> {
+        if !on_explorer(command) || replica.minor < SINCE {
+            return None;
+        }
+        let chosen = self.tree.selection();
+        let shown = self.tree.items(replica);
+        let folder = |path: &str| shown.iter().any(|i| i.dir && i.path == path);
+        let none = match command {
+            Command::CopyFile | Command::CutFile | Command::SaveToLocal => {
+                "Choose a file in the Explorer first"
+            }
+            Command::PasteFiles => "Choose a folder in the Explorer to paste into",
+            _ => "Choose the folder to receive into first",
+        };
+        let Some(path) = chosen.last().cloned() else {
+            self.said = Some(none.into());
+            return Some(Vec::new());
+        };
+        let dir = match folder(&path) {
+            true => path.clone(),
+            false => folder_of(&path).to_string(),
+        };
+        let pick = match command {
+            Command::CopyFile | Command::CutFile => {
+                let paths: Vec<String> = chosen.into_iter().filter(|p| !folder(p)).collect();
+                if paths.is_empty() {
+                    self.said = Some("Only regular files can be copied yet".into());
+                    return Some(Vec::new());
+                }
+                let cut = command == Command::CutFile;
+                Pick::Press(Press::Copy { paths, cut })
+            }
+            Command::PasteFiles => Pick::Press(Press::Paste(dir)),
+            Command::SaveToLocal => Pick::Press(Press::SaveToLocal(path)),
+            _ => Pick::Receive(dir),
+        };
+        Some(self.pick_explorer(replica, pick))
     }
 
     /// The name typed for a new file or folder, or for the one renamed.
@@ -171,6 +237,10 @@ impl Window {
             return Vec::new();
         }
         let press = match prompt {
+            Prompt::Receive => Press::Receive {
+                dir: path,
+                local: name,
+            },
             Prompt::RenameFile => Press::Rename { path, name },
             _ => {
                 self.tree.open_at(replica, &path);

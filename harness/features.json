@@ -30543,6 +30543,48 @@
     "passes": true
   },
   {
+    "id": "state-save-to-local",
+    "milestone": 17,
+    "title": "Save to Local in a state window sends the file chosen to the terminal (#548)",
+    "test": "a_state_window_saves_a_file_to_its_terminal",
+    "passes": true
+  },
+  {
+    "id": "state-save-declined",
+    "milestone": 17,
+    "title": "A state window says the terminal's person declined a file (#548)",
+    "test": "a_state_window_says_a_save_was_declined",
+    "passes": true
+  },
+  {
+    "id": "state-transfer-esc",
+    "milestone": 17,
+    "title": "Esc stops a file on its way in a state window (#548)",
+    "test": "esc_stops_a_state_windows_save",
+    "passes": true
+  },
+  {
+    "id": "state-receive-files",
+    "milestone": 17,
+    "title": "Receive Files in a state window brings a file from the terminal's computer (#548)",
+    "test": "a_state_window_receives_a_file_from_its_terminal",
+    "passes": true
+  },
+  {
+    "id": "state-receive-both",
+    "milestone": 17,
+    "title": "A received name already there is asked about in a state window (#548)",
+    "test": "a_state_window_keeps_both_of_a_received_name",
+    "passes": true
+  },
+  {
+    "id": "state-receive-failed",
+    "milestone": 17,
+    "title": "A failed receive leaves nothing behind in a state window (#548)",
+    "test": "a_state_windows_failed_receive_writes_nothing",
+    "passes": true
+  },
+  {
     "id": "state-rename",
     "milestone": 17,
     "title": "Rename Symbol changes open and closed files from a state window (#529)",

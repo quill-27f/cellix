@@ -10647,8 +10647,7 @@ impl App {
         }
         // Esc stops a file transfer under way, before it means anything else.
         if self.view.transfer.active() && key.key == Key::Esc && !key.mods.ctrl && !key.mods.alt {
-            self.view.transfer.cancel();
-            self.poll_transfer();
+            self.stop_transfer();
             return;
         }
         if self.all_turns.is_some() && key.key == Key::Esc && !key.mods.ctrl && !key.mods.alt {
@@ -30480,6 +30479,19 @@ impl App {
             self.say("Choose a file in the Explorer first");
             return;
         };
+        self.save_path_to_local(path);
+    }
+
+    fn stop_transfer(&mut self) {
+        self.view.transfer.cancel();
+        self.poll_transfer();
+    }
+
+    fn save_path_to_local(&mut self, path: PathBuf) {
+        if !crate::transfer::supported() {
+            self.say(crate::transfer::missing());
+            return;
+        }
         if !path.is_file() {
             self.say("Only regular files can be sent to the terminal");
             return;

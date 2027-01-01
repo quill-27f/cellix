@@ -4332,6 +4332,8 @@ fn golden_quick() -> Vec<Either> {
                 held: true,
                 opens: true,
                 remote: false,
+                transfers: true,
+                moving: true,
             }),
         ),
         say(

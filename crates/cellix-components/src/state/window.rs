@@ -2701,6 +2701,13 @@ impl Window {
             self.opens_links = mods.ctrl || mods.cmd;
         }
         self.follow_rest(replica, input, now);
+        // Esc stops a file on its way to or from the terminal, before it means anything else.
+        if replica.explorer.moving
+            && matches!(input, Input::Key { key: Key::Esc, mods, .. } if !mods.ctrl && !mods.alt)
+        {
+            let stop = Action::Explorer(cellix_wire::explorer::Press::StopTransfer);
+            return self.act_on(replica, cellix_wire::state::TREE, stop);
+        }
         if question::asked(replica).is_some() || self.page.confirm.is_some() {
             return self.question_input(replica, input, measure);
         }

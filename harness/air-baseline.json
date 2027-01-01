@@ -829,6 +829,20 @@
     "'A stcanbem spled' left of a line": 0,
     "'mspe misspelled' left of a line": 0
   },
+  "178-file-menu": {
+    "'/// Refuses work once it's full, so a fast producer can't outrun its' left of a line": 2,
+    "'▪ C New File' below a line": 6
+  },
+  "178-folder-menu": {
+    "'/// Refuses work once it's full, so a fast producer can't outrun its' left of a line": 1
+  },
+  "178-state-file-menu": {
+    "'/// Refuses work once it's full, so a fast producer can't outrun its' left of a line": 2,
+    "'▪ C New File' below a line": 6
+  },
+  "178-state-folder-menu": {
+    "'/// Refuses work once it's full, so a fast producer can't outrun its' left of a line": 1
+  },
   "19-dialog": {
     "'/// Refuses work once it's full, so a fast producer can't outrun its' left of a line": 2,
     "'ull> {' right of a line": 2
@@ -3395,6 +3409,12 @@
     "'This sentence has a mis' above a line": 7,
     "'This sentence has a mis' left of a line": 4,
     "'• A list can be mispell' above a line": 7
+  },
+  "cells-178-file-menu": {
+    "'▪ R' left of a line": 3
+  },
+  "cells-178-state-file-menu": {
+    "'▪ R' left of a line": 3
   },
   "cells-201-compass-side-tracked": {
     "'[Yes, record it]' left of a line": 7,

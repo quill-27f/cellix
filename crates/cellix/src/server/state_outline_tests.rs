@@ -83,10 +83,12 @@ fn state_outline_rejects_a_replaced_heading_at_both_ends() {
     settle(&mut core, &mut [&mut a, &mut b]);
     let shown = a.outlines[0].clone();
     a.hold_picture = true;
-    b.typed("# Extra");
+    // Another heading comes to stand second, where the picture still shows "Later".
+    b.key(Key::End, false);
     b.key(Key::Enter, false);
+    b.typed("## Extra");
     settle(&mut core, &mut [&mut a, &mut b]);
-    assert_eq!(a.outlines.last().unwrap().rows[1].title, "First");
+    assert_eq!(a.outlines.last().unwrap().rows[1].title, "Extra");
     let before = line(&a);
     press_word(&mut a, "Later");
     settle(&mut core, &mut [&mut a, &mut b]);

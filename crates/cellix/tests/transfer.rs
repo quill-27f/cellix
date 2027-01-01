@@ -84,19 +84,22 @@ type Child = Box<dyn portable_pty::Child + Send + Sync>;
 type Shared<T> = Arc<Mutex<T>>;
 type Started = (Child, Shared<Seen>, Screen, Input, portable_pty::PtyPair);
 
-/// Starts Cellix in a PTY whose other end is a kitty-like terminal, with `local` where the
-/// terminal puts what it receives.
-fn start(remote: &Path, local: &Path, mode: Mode) -> Started {
-    start_full(remote, local, mode, &[], false)
-}
-
 /// Starts Cellix over SSH, as the environment says, in a kitty that has paste events (the
 /// Kitty clipboard protocol, mode 5522), on the files `args` name.
 fn start_pasting(remote: &Path, local: &Path, mode: Mode, args: &[&str]) -> Started {
-    start_full(remote, local, mode, args, true)
+    start_drawn(remote, local, mode, args, true, false)
 }
 
-fn start_full(remote: &Path, local: &Path, mode: Mode, args: &[&str], ssh: bool) -> Started {
+/// Starts Cellix in a PTY whose other end is a kitty-like terminal, with `local` where the
+/// terminal puts what it receives; with `state`, in a window drawn from data.
+fn start_drawn(
+    remote: &Path,
+    local: &Path,
+    mode: Mode,
+    args: &[&str],
+    ssh: bool,
+    state: bool,
+) -> Started {
     let pty = native_pty_system()
         .openpty(PtySize {
             rows: 30,
@@ -109,6 +112,7 @@ fn start_full(remote: &Path, local: &Path, mode: Mode, args: &[&str], ssh: bool)
     command.cwd(remote);
     command.args(args);
     command.env("TERM", "xterm-kitty");
+    command.env("CELLIX_STATE", if state { "on" } else { "off" });
     if ssh {
         command.env("SSH_CONNECTION", "10.0.0.1 50000 10.0.0.2 22");
     } else {
@@ -343,12 +347,25 @@ fn digest(bytes: &[u8]) -> u64 {
 #[test]
 #[cfg(unix)]
 fn the_real_binary_saves_a_file_to_its_terminal_in_packets() {
+    the_real_binary_saves_a_file_to_its_terminal_in_packets_drawn(false);
+}
+
+/// The same in a window drawn from data (#548).
+#[test]
+#[cfg(unix)]
+fn a_state_window_saves_a_file_to_its_terminal() {
+    the_real_binary_saves_a_file_to_its_terminal_in_packets_drawn(true);
+}
+
+#[cfg(unix)]
+fn the_real_binary_saves_a_file_to_its_terminal_in_packets_drawn(state: bool) {
     let remote = tempfile::tempdir().unwrap();
     let local = tempfile::tempdir().unwrap();
     let bytes = binary();
     let name = "paper final 北京.pdf";
     std::fs::write(remote.path().join(name), &bytes).unwrap();
-    let (mut child, seen, screen, input, _pty) = start(remote.path(), local.path(), Mode::Accept);
+    let (mut child, seen, screen, input, _pty) =
+        start_drawn(remote.path(), local.path(), Mode::Accept, &[], false, state);
     click(&input, &screen, "paper final");
     palette(&input, &screen, "save to local", "Explorer: Save to Local");
     wait_for(&screen, "saves it where it asks");
@@ -379,10 +396,23 @@ fn the_real_binary_saves_a_file_to_its_terminal_in_packets() {
 #[test]
 #[cfg(unix)]
 fn a_denied_save_sends_no_file_and_says_so() {
+    a_denied_save_sends_no_file_and_says_so_drawn(false);
+}
+
+/// The same in a window drawn from data (#548).
+#[test]
+#[cfg(unix)]
+fn a_state_window_says_a_save_was_declined() {
+    a_denied_save_sends_no_file_and_says_so_drawn(true);
+}
+
+#[cfg(unix)]
+fn a_denied_save_sends_no_file_and_says_so_drawn(state: bool) {
     let remote = tempfile::tempdir().unwrap();
     let local = tempfile::tempdir().unwrap();
     std::fs::write(remote.path().join("big.bin"), binary()).unwrap();
-    let (mut child, seen, screen, input, _pty) = start(remote.path(), local.path(), Mode::Deny);
+    let (mut child, seen, screen, input, _pty) =
+        start_drawn(remote.path(), local.path(), Mode::Deny, &[], false, state);
     click(&input, &screen, "big.bin");
     palette(&input, &screen, "save to local", "Explorer: Save to Local");
     wait_for(&screen, "declined the file transfer");
@@ -406,10 +436,23 @@ fn a_denied_save_sends_no_file_and_says_so() {
 #[test]
 #[cfg(unix)]
 fn a_cancelled_save_writes_nothing() {
+    a_cancelled_save_writes_nothing_drawn(false);
+}
+
+/// The same in a window drawn from data (#548).
+#[test]
+#[cfg(unix)]
+fn esc_stops_a_state_windows_save() {
+    a_cancelled_save_writes_nothing_drawn(true);
+}
+
+#[cfg(unix)]
+fn a_cancelled_save_writes_nothing_drawn(state: bool) {
     let remote = tempfile::tempdir().unwrap();
     let local = tempfile::tempdir().unwrap();
     std::fs::write(remote.path().join("big.bin"), binary()).unwrap();
-    let (mut child, seen, screen, input, _pty) = start(remote.path(), local.path(), Mode::Cancel);
+    let (mut child, seen, screen, input, _pty) =
+        start_drawn(remote.path(), local.path(), Mode::Cancel, &[], false, state);
     click(&input, &screen, "big.bin");
     palette(&input, &screen, "save to local", "Explorer: Save to Local");
     wait_for(&screen, "transfer was cancelled");
@@ -427,6 +470,18 @@ fn a_cancelled_save_writes_nothing() {
 #[test]
 #[cfg(unix)]
 fn the_real_binary_receives_a_file_from_its_terminal() {
+    the_real_binary_receives_a_file_from_its_terminal_drawn(false);
+}
+
+/// The same in a window drawn from data (#548).
+#[test]
+#[cfg(unix)]
+fn a_state_window_receives_a_file_from_its_terminal() {
+    the_real_binary_receives_a_file_from_its_terminal_drawn(true);
+}
+
+#[cfg(unix)]
+fn the_real_binary_receives_a_file_from_its_terminal_drawn(state: bool) {
     let remote = tempfile::tempdir().unwrap();
     let local = tempfile::tempdir().unwrap();
     std::fs::create_dir(remote.path().join("inbox")).unwrap();
@@ -434,7 +489,14 @@ fn the_real_binary_receives_a_file_from_its_terminal() {
     let name = "take this 北京.bin";
     let source = local.path().join(name);
     std::fs::write(&source, &bytes).unwrap();
-    let (_child, seen, screen, input, _pty) = start(remote.path(), local.path(), Mode::Receive);
+    let (_child, seen, screen, input, _pty) = start_drawn(
+        remote.path(),
+        local.path(),
+        Mode::Receive,
+        &[],
+        false,
+        state,
+    );
     click(&input, &screen, "inbox");
     palette(&input, &screen, "receive files", "Explorer: Receive Files");
     wait_for(&screen, "Local file to receive");
@@ -471,6 +533,18 @@ fn the_real_binary_receives_a_file_from_its_terminal() {
 #[test]
 #[cfg(unix)]
 fn a_received_file_already_there_is_kept_both() {
+    a_received_file_already_there_is_kept_both_drawn(false);
+}
+
+/// The same in a window drawn from data (#548).
+#[test]
+#[cfg(unix)]
+fn a_state_window_keeps_both_of_a_received_name() {
+    a_received_file_already_there_is_kept_both_drawn(true);
+}
+
+#[cfg(unix)]
+fn a_received_file_already_there_is_kept_both_drawn(state: bool) {
     let remote = tempfile::tempdir().unwrap();
     let local = tempfile::tempdir().unwrap();
     std::fs::create_dir(remote.path().join("inbox")).unwrap();
@@ -478,7 +552,14 @@ fn a_received_file_already_there_is_kept_both() {
     let bytes = binary();
     let source = local.path().join("take.bin");
     std::fs::write(&source, &bytes).unwrap();
-    let (_child, _seen, screen, input, _pty) = start(remote.path(), local.path(), Mode::Receive);
+    let (_child, _seen, screen, input, _pty) = start_drawn(
+        remote.path(),
+        local.path(),
+        Mode::Receive,
+        &[],
+        false,
+        state,
+    );
     click(&input, &screen, "inbox");
     palette(&input, &screen, "receive files", "Explorer: Receive Files");
     wait_for(&screen, "Local file to receive");
@@ -512,13 +593,31 @@ fn a_received_file_already_there_is_kept_both() {
 #[test]
 #[cfg(unix)]
 fn a_failed_receive_writes_nothing() {
+    a_failed_receive_writes_nothing_drawn(false);
+}
+
+/// The same in a window drawn from data (#548).
+#[test]
+#[cfg(unix)]
+fn a_state_windows_failed_receive_writes_nothing() {
+    a_failed_receive_writes_nothing_drawn(true);
+}
+
+#[cfg(unix)]
+fn a_failed_receive_writes_nothing_drawn(state: bool) {
     let remote = tempfile::tempdir().unwrap();
     let local = tempfile::tempdir().unwrap();
     std::fs::create_dir(remote.path().join("inbox")).unwrap();
     let source = local.path().join("broken.bin");
     std::fs::write(&source, binary()).unwrap();
-    let (_child, _seen, screen, input, _pty) =
-        start(remote.path(), local.path(), Mode::ReceiveFail);
+    let (_child, _seen, screen, input, _pty) = start_drawn(
+        remote.path(),
+        local.path(),
+        Mode::ReceiveFail,
+        &[],
+        false,
+        state,
+    );
     click(&input, &screen, "inbox");
     palette(&input, &screen, "receive files", "Explorer: Receive Files");
     wait_for(&screen, "Local file to receive");

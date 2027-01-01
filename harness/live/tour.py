@@ -7216,6 +7216,13 @@ with scene_home.tour_root(binary) as made:
         shoot(f"177-{route}spelling", marks, SPELLED, **on)
         shoot(f"177-{route}spelling-menu", fixes, SPELLED, **on)
     shoot("177-state-spelling-menu-light", fixes, SPELLED, background="eff1f5", **on)
+    # Save to Local on a file and Receive Files on a folder, in both renderers (#548).
+    for route in ("", "state-"):
+        on = {"env": {"CELLIX_STATE": "on" if route else "off"}}
+        shoot(f"178-{route}file-menu", [["right", *ON("Cargo.toml")], ["until", "Save to Local"], ["wait", 0.4]],
+              CODE_FILE, **on)
+        shoot(f"178-{route}folder-menu", [["right", *ON("docs")], ["until", "Receive Files"], ["wait", 0.4]],
+              CODE_FILE, background="eff1f5", **on)
     shoot("161-reading-width-across", [["wait", 1.0], ["tip", 100, 22 if CELLS else 19, 6], ["tip", 100, 29, 4],
                                        ["wait", 0.5]], WIDE_FILE, **wide)
     shoot("162-reading-width-note", spelled, NOTE_FILE, background="eff1f5", **wide)

@@ -288,6 +288,7 @@ pub struct Palette {
     pub(super) review_with: bool,
     pub(super) worktree: bool,
     pub(super) tracking: bool,
+    explorer: bool,
     pub(super) carets: bool,
     pub(super) project: bool,
     pub(super) definition: bool,
@@ -411,6 +412,7 @@ impl Palette {
                 || (self.review_with && command == Command::ReviewWith)
                 || (self.delivery && matches!(command, Command::CheckReview | Command::SendToAgent))
                 || (self.tracking && super::carets::track_command(command, false).is_some())
+                || (self.explorer && super::tree_menu::on_explorer(command))
                 || (self.carets && super::carets::command(command).is_some())
                 || (self.project
                     && matches!(command, Command::FindInProject | Command::ReplaceInProject))
@@ -963,6 +965,7 @@ impl Window {
             .collect();
         self.palette.review = replica.minor >= cellix_wire::state::REVIEW_SINCE;
         self.palette.plan = self.plan.palette();
+        self.palette.explorer = replica.minor >= cellix_wire::explorer::SINCE;
         self.palette.tracking = replica.minor >= cellix_wire::state::TRACKING_SINCE;
         self.palette.carets = replica.minor >= cellix_wire::state::CARETS_SINCE;
         self.palette.project = replica.minor >= cellix_wire::state::PROJECT_SEARCH_SINCE;
@@ -1428,6 +1431,9 @@ impl Window {
         if command == Command::ReviewWith && replica.minor >= cellix_wire::state::REVIEW_WITH_SINCE
         {
             return Some(self.ask_reviewers(replica));
+        }
+        if let Some(out) = self.explorer_command(replica, command) {
+            return Some(out);
         }
         if let Some(step) = super::carets::track_command(command, self.tracking(replica))
             && replica.minor >= cellix_wire::state::TRACKING_SINCE

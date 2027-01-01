@@ -12586,3 +12586,13 @@ written, whose message covered the words it looks for, so it now waits for the r
 Also in #555: with a page in front the bottom bar says "Track changes is on" once and then leaves the count to the page, as
 on frames; `vim_deletes_in_a_tracked_document_are_suggestions` takes that line before it checks that a delete says nothing.
 The `71-state-track-*` scenes wait for the page rather than the source's marks, each written one beside the editor's own.
+
+## 2027-01-01: Files to and from your computer in a state window (#548)
+
+- Save to Local and Receive Files were missing from the Explorer's menu and the palette of a state window. They go by kitty's
+  file transfer as on frames: the terminal asks, Esc stops one on its way, and a name already there is asked about. Copy, Cut
+  and Paste of files are in the palette too, for what the Explorer has chosen.
+- `tests/transfer.rs` runs each of its six transfers in both renderers. The test of a command state windows lack asks for
+  Vim's own paste, as they have Receive Files now.
+- `state_outline_rejects_a_replaced_heading_at_both_ends` typed a heading before the page's hidden `#`, which was the fault
+  fixed under #555: it adds its heading below the first.
