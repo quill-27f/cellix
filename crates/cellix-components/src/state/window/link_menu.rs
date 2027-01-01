@@ -23,6 +23,7 @@ pub struct CodeAt {
 /// What a row of a link's menu does.
 #[derive(Clone, Debug, PartialEq)]
 pub enum LinkPick {
+    Explorer(super::tree_menu::Pick),
     PageLink(super::page::menu::Follow, bool),
     Task(super::task::Pick),
     Page(super::page::menu::Target),
@@ -402,6 +403,7 @@ impl Window {
                 launch,
             } => self.pick_starter(replica, serial, index, launch),
             LinkPick::NewWorktree => self.new_worktree(replica),
+            LinkPick::Explorer(pick) => self.pick_explorer(replica, pick),
             LinkPick::Zoom(size) => {
                 self.zoom_to(replica, size);
                 Vec::new()

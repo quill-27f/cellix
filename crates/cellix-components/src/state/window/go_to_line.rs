@@ -25,6 +25,14 @@ pub(super) enum Prompt {
     Branch,
     /// A new name for the task shown.
     Task,
+    /// The name of a new file in the Explorer's folder, of a folder there, or a new name.
+    NewFile,
+    NewFolder,
+    RenameFile,
+    /// The name of a program's tab.
+    Tab(cellix_wire::state::ObjectId),
+    /// The file a review is saved as.
+    Review,
     /// A new name for the symbol at the caret.
     Symbol,
     /// The address a page's words are to link to.
@@ -117,6 +125,19 @@ impl Window {
                         Prompt::Link => return self.page_link(replica, &typed),
                         Prompt::Document => return self.new_document(replica, typed),
                         Prompt::Task => return self.rename_task(replica, typed),
+                        Prompt::NewFile | Prompt::NewFolder | Prompt::RenameFile => {
+                            return self.name_entry(replica, action, typed);
+                        }
+                        Prompt::Tab(id) => {
+                            let press = cellix_wire::names::Press::Tab(typed);
+                            let action = cellix_wire::state::Action::Name(press);
+                            return self.act_on(replica, id, action);
+                        }
+                        Prompt::Review => {
+                            let press = cellix_wire::names::Press::SaveReview(typed);
+                            let action = cellix_wire::state::Action::Name(press);
+                            return self.act_on(replica, cellix_wire::state::SHELL, action);
+                        }
                         Prompt::Symbol if typed.is_empty() => {}
                         Prompt::Symbol => {
                             return self.ask_language(replica, LanguageAsk::Rename(typed));
@@ -202,6 +223,7 @@ impl Window {
         let Some(id) = self.file() else {
             return;
         };
+        self.mark_jump(replica);
         let pane = self.focus;
         let mut line = number.saturating_sub(1);
         // One whose length isn't here yet takes the line as typed: the pane keeps the caret
@@ -249,6 +271,11 @@ impl Window {
             Prompt::Branch => "New branch",
             Prompt::Task => "Name this task",
             Prompt::Symbol => "Rename to",
+            Prompt::NewFile => "New file",
+            Prompt::NewFolder => "New folder",
+            Prompt::RenameFile => "Rename",
+            Prompt::Tab(_) => "Rename tab",
+            Prompt::Review => "Save review as",
             Prompt::Document => "New document, such as notes.md",
             Prompt::Remote if area.w >= 41 => "Link to the doc  ·  Enter to continue",
             Prompt::Remote => "Link to the doc",

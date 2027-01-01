@@ -13,6 +13,7 @@
 mod branches;
 mod folders;
 mod git;
+mod names;
 mod quick;
 
 use std::collections::HashMap;
@@ -233,6 +234,7 @@ pub struct Palette {
     recent: bool,
     branches: bool,
     git: bool,
+    names: bool,
     /// The bar's own pages open over the workspaces: Desktop has them in its window.
     layer: bool,
     /// Review shows an agent's work in its worktree.
@@ -248,6 +250,7 @@ pub struct Palette {
     preview: Option<quick::Origin>,
     pub(super) loading: Option<(cellix_wire::state::ObjectId, super::Place)>,
     before_jump: Vec<quick::Origin>,
+    after_jump: Vec<quick::Origin>,
     /// Ctrl+V can use the first line of the last file selection copied here.
     pub(super) copied_line: String,
     open: Option<Open>,
@@ -349,6 +352,8 @@ impl Palette {
                             | Command::GoToSymbol
                             | Command::GoToWorkspaceSymbol
                             | Command::GoToLine
+                            | Command::GoBack
+                            | Command::GoForward
                             | Command::ListAgents
                             | Command::ToggleSidebar
                     ))
@@ -356,6 +361,7 @@ impl Palette {
                 || (self.start && self.framed && command == Command::OpenWorkspace)
                 || (self.branches && command == Command::SwitchBranch)
                 || (self.git && git::command(command))
+                || (self.names && matches!(command, Command::SaveReview | Command::RenamePaneTab))
                 || (self.task && matches!(command, Command::ShowAgentTask | Command::UndoTurn))
                 || (self.latex && matches!(command, Command::BuildPdf | Command::ExportPdf))
                 || (self.markdown && matches!(command, Command::ExportPdf | Command::ExportWord))
@@ -852,6 +858,7 @@ impl Window {
         }
         self.take_branches(replica, applied);
         self.take_git_list(replica, applied);
+        self.take_review_name(applied);
         let Some(open) = self.palette.open.as_mut() else {
             return;
         };
@@ -920,6 +927,7 @@ impl Window {
         self.palette.task = replica.minor >= cellix_wire::task::SINCE;
         self.palette.branches = replica.minor >= cellix_wire::branches::SINCE;
         self.palette.git = replica.minor >= cellix_wire::git::SINCE;
+        self.palette.names = replica.minor >= cellix_wire::names::SINCE;
         self.palette.framed = self.foot.framed;
         self.palette.start = replica.minor >= cellix_wire::start_page::SINCE;
         self.palette.tasks = replica.minor >= PROJECT_TASKS_SINCE;
@@ -1340,6 +1348,9 @@ impl Window {
             return Some(out);
         }
         if let Some(out) = self.branch_command(replica, command) {
+            return Some(out);
+        }
+        if let Some(out) = self.name_command(replica, command) {
             return Some(out);
         }
         if git::command(command) && replica.minor >= cellix_wire::git::SINCE {

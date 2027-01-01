@@ -556,6 +556,7 @@ pub fn says(command: Command) -> bool {
             | Command::OpenTranscript
             | Command::PutBackKeptEdits
             | Command::RestartServer
+            | Command::ReviewPass
     )
 }
 
@@ -656,7 +657,8 @@ pub fn runs(command: Command) -> Runs {
         | CopyReview
         | OpenTranscript
         | PutBackKeptEdits
-        | RestartServer => Runs::Workspace,
+        | RestartServer
+        | ReviewPass => Runs::Workspace,
         AcceptProposal | RejectProposal | ApprovePlan | SendBackPlan | MergeAgentWork
         | DiscardAgentWork => Runs::Unseen,
         // Each opens a page, a list or a picker only frames can draw.
@@ -678,16 +680,16 @@ pub fn runs(command: Command) -> Runs {
         | ShowComments | ShowInbox | ShowWorkspaces | ShowMachine | ShowPorts | RunCell
         | ClearOutputs | RunAllCells | InterruptKernel | RestartKernel | ShowGuide | TryReview
         | CommentPage | AskPage | AnchorNext | AnchorPrevious | NewDocument | ToggleTracking
-        | ToggleSpelling | ReviewPreviousTurn | ReviewWith | ReviewPass | ReviewWaiting
-        | ReviewRemoteDoc | ShowAgentTask | Commit | NextWorkspace | PreviousWorkspace
-        | NewWorktree | ShowAllTurns | FindAllTurns | RenamePaneTab | SplitSideRight
-        | SplitSideDown | ZoomSplit | LayoutMenu | Layout(..) | SaveLayout | ManageLayouts
-        | NextLayout | PreviousLayout | SwitchBranch | OpenRecent | RunTask | RunBuildTask
-        | RerunLastTask | GoToDefinition | QuickFix | ShowHover | GoBack | GoForward
-        | GoToReferences | Complete | RenameSymbol | SelectLines(..) | PasteLine | Stash
-        | StashUntracked | StashStaged | PopStash | ApplyStash | PickStashToPop | DropStash
-        | CompareWith | ShowHistory | FileHistory | CompareConflict | NextConflict
-        | PreviousConflict | Cancel => Runs::Nowhere,
+        | ToggleSpelling | ReviewPreviousTurn | ReviewWith | ReviewWaiting | ReviewRemoteDoc
+        | ShowAgentTask | Commit | NextWorkspace | PreviousWorkspace | NewWorktree
+        | ShowAllTurns | FindAllTurns | RenamePaneTab | SplitSideRight | SplitSideDown
+        | ZoomSplit | LayoutMenu | Layout(..) | SaveLayout | ManageLayouts | NextLayout
+        | PreviousLayout | SwitchBranch | OpenRecent | RunTask | RunBuildTask | RerunLastTask
+        | GoToDefinition | QuickFix | ShowHover | GoBack | GoForward | GoToReferences
+        | Complete | RenameSymbol | SelectLines(..) | PasteLine | Stash | StashUntracked
+        | StashStaged | PopStash | ApplyStash | PickStashToPop | DropStash | CompareWith
+        | ShowHistory | FileHistory | CompareConflict | NextConflict | PreviousConflict
+        | Cancel => Runs::Nowhere,
     }
 }
 

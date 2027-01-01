@@ -1087,6 +1087,24 @@ fn golden_program() -> Vec<Either> {
         })),
         Either::Client(ClientMsg::Act(Act {
             epoch: 9,
+            serial: 28,
+            target: cellix_wire::state::TREE,
+            revision: 0,
+            action: Action::Explorer(cellix_wire::explorer::Press::New {
+                dir: "src".into(),
+                name: "refund.rs".into(),
+                folder: false,
+            }),
+        })),
+        Either::Client(ClientMsg::Act(Act {
+            epoch: 9,
+            serial: 27,
+            target: 31,
+            revision: 0,
+            action: Action::Name(cellix_wire::names::Press::Tab("Refunds".into())),
+        })),
+        Either::Client(ClientMsg::Act(Act {
+            epoch: 9,
             serial: 27,
             target: 4,
             revision: 2,
@@ -4077,6 +4095,23 @@ fn golden_quick() -> Vec<Either> {
                 serial: 5,
                 rows: vec![("main".into(), "current".into())],
             }),
+        ),
+        say(
+            22,
+            8,
+            Change::Explorer(cellix_wire::explorer::Facts {
+                held: true,
+                opens: true,
+                remote: false,
+            }),
+        ),
+        say(
+            21,
+            8,
+            Change::ReviewName {
+                serial: 7,
+                name: "review.md".into(),
+            },
         ),
         say(
             21,

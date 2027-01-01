@@ -30214,6 +30214,55 @@
     "passes": true
   },
   {
+    "id": "state-rename-tab",
+    "milestone": 17,
+    "title": "A program's tab is renamed from a state window (#532)",
+    "test": "a_programs_tab_is_named_from_a_state_window_and_given_its_own_name_back",
+    "passes": true
+  },
+  {
+    "id": "state-save-review",
+    "milestone": 17,
+    "title": "A state window saves the review under a free name and asks before replacing one (#532)",
+    "test": "a_state_window_saves_the_review_under_a_free_name_and_asks_before_it_replaces_one",
+    "passes": true
+  },
+  {
+    "id": "state-back-forward",
+    "milestone": 17,
+    "title": "A state window goes back and forward through its own jumps (#532)",
+    "test": "a_state_window_goes_back_and_forward_through_its_own_jumps",
+    "passes": true
+  },
+  {
+    "id": "state-review-pass",
+    "milestone": 17,
+    "title": "The review pass runs from a state window and says what came of it there (#532)",
+    "test": "a_review_pass_with_nothing_changed_says_so_in_the_state_window_that_asked",
+    "passes": true
+  },
+  {
+    "id": "state-explorer-menu",
+    "milestone": 17,
+    "title": "A state window's Explorer makes, renames and deletes files from its menu (#533)",
+    "test": "a_state_windows_explorer_makes_renames_and_deletes_files_from_its_menu",
+    "passes": true
+  },
+  {
+    "id": "state-explorer-copy",
+    "milestone": 17,
+    "title": "A state window's Explorer copies and moves the files chosen (#533)",
+    "test": "a_state_windows_explorer_copies_and_moves_the_files_chosen",
+    "passes": true
+  },
+  {
+    "id": "state-explorer-inside",
+    "milestone": 17,
+    "title": "Every press in a state window's Explorer menu stays inside the project (#533)",
+    "test": "a_state_windows_explorer_copies_paths_and_keeps_every_press_inside_the_project",
+    "passes": true
+  },
+  {
     "id": "state-rename",
     "milestone": 17,
     "title": "Rename Symbol changes open and closed files from a state window (#529)",

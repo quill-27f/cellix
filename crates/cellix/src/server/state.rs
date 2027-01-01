@@ -244,6 +244,8 @@ pub(super) struct Link {
     worktree: Option<(u64, crate::app::WorktreeOffer)>,
     // Send it with this link's answer. The active window can change before relay.
     opened_workspace: Option<cellix_wire::WorkspaceAsk>,
+    /// What the window was last told its Explorer's menu offers.
+    explorer_facts: cellix_wire::explorer::Facts,
     review_with: bool,
     reviewers: Option<ReviewOffer>,
     tasks: Option<Box<crate::app::tasks::Picker>>,
@@ -890,6 +892,7 @@ impl Link {
             worktrees: false,
             worktree: None,
             opened_workspace: None,
+            explorer_facts: Default::default(),
             review_with: false,
             reviewers: None,
             tasks: None,
@@ -1465,6 +1468,8 @@ impl Link {
         }
         let mut out = Vec::new();
         if self.resync {
+            // What was lost with a batch is told again.
+            self.explorer_facts = Default::default();
             let shell = self.shell_of(app, app.state_shell());
             out.push(ServerMsg::Snapshot(self.snapshot(app, shared, shell)));
         } else if self.seq - self.acked >= IN_FLIGHT {
@@ -1770,6 +1775,11 @@ impl Link {
             &mut shared.asking,
             Instant::now(),
         ));
+        let facts = app.state_explorer_facts();
+        if self.agents && self.explorer_facts != facts {
+            self.explorer_facts = facts;
+            changes.push(Change::Explorer(facts));
+        }
         if let Some(s) = &mut self.source {
             changes.extend(s.change(app, &mut budget));
             if let Some(done) = s.sync_result(app) {
@@ -2235,6 +2245,44 @@ impl Link {
                     Press::New(name) => app.state_branch(name.trim(), true),
                     Press::Unknown => Err("Update the server to do that with branches".into()),
                 };
+                let said = app.take_said();
+                app.say(before);
+                if !said.is_empty() {
+                    self.tell(said);
+                }
+                done.map_err(|why| (Outcome::Rejected, why))
+            }
+            Action::Explorer(press)
+                if self.agents
+                    && id == cellix_wire::state::TREE
+                    && app.state_question().is_none() =>
+            {
+                let before = app.take_said();
+                let done = app.state_explorer_press(press).map(|made| {
+                    if let Some(id) = made {
+                        let opened = Change::Opened { id, line: None };
+                        self.programs.pending.push(opened);
+                    }
+                });
+                let said = app.take_said();
+                app.say(before);
+                if !said.is_empty() {
+                    self.tell(said);
+                }
+                done.map_err(|why| (Outcome::Rejected, why))
+            }
+            Action::Name(press) if self.agents && app.state_question().is_none() => {
+                use crate::app::report::Named;
+                let before = app.take_said();
+                let done = app.state_name(id, press).map(|named| match named {
+                    Named::Nothing => {}
+                    Named::Offer(name) => {
+                        let serial = act.serial;
+                        self.programs
+                            .pending
+                            .push(Change::ReviewName { serial, name });
+                    }
+                });
                 let said = app.take_said();
                 app.say(before);
                 if !said.is_empty() {
@@ -3320,6 +3368,8 @@ impl Link {
             | Action::Folders(_)
             | Action::Branches(_)
             | Action::Git(_)
+            | Action::Name(_)
+            | Action::Explorer(_)
             | Action::Problems(_)
             | Action::Task(_)
             | Action::Port { .. }

@@ -61,6 +61,7 @@ mod suggesting;
 pub mod task;
 mod todos;
 mod tree;
+mod tree_menu;
 mod typing;
 mod views;
 mod vim;
@@ -322,6 +323,8 @@ pub struct Window {
     prompt: Option<(go_to_line::Prompt, crate::field::TextBox)>,
     /// What it copied last, to compare a file with where the workspace can't read a clipboard.
     copied: Option<String>,
+    /// The act that asked what to offer as a saved review's name.
+    naming_review: Option<u64>,
     page_picker: Option<page_tools::Picker>,
     /// The page the list of the project's pictures was opened for, from its bar.
     picture_for: Option<ObjectId>,
@@ -495,6 +498,7 @@ impl Window {
             palette: Palette::default(),
             prompt: None,
             copied: None,
+            naming_review: None,
             page_picker: None,
             picture_for: None,
             remote: Default::default(),
@@ -1540,6 +1544,7 @@ impl Window {
         // The terminal's padding at the right is the frame's, as on the frame route.
         grid.edge = Some(theme.activity.bg);
         self.hits.clear();
+        self.tree.area = None;
         let sheet = measure
             .cell_pixels()
             .filter(|_| !measure.in_cells())
@@ -2981,7 +2986,8 @@ impl Window {
             y,
             ..
         } = input
-            && (self.page_menu(replica, (*x, *y), measure)
+            && (self.tree_menu(replica, (*x, *y), measure)
+                || self.page_menu(replica, (*x, *y), measure)
                 || self.code_menu(replica, (*x, *y), measure))
         {
             return self.watch(replica);
@@ -3607,7 +3613,10 @@ impl Window {
             Command::QuickOpen | Command::GoToSymbol | Command::GoToWorkspaceSymbol => {
                 return self.open_quick(replica, command);
             }
-            Command::GoBack if self.quick_back(replica) => Vec::new(),
+            Command::GoBack | Command::GoForward => {
+                self.travel(replica, command == Command::GoBack);
+                Vec::new()
+            }
             Command::CommandPalette => {
                 self.open_commands(replica);
                 Vec::new()

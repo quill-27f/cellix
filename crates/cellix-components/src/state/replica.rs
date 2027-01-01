@@ -744,6 +744,8 @@ pub struct Replica {
     previews: previews::Held,
     /// The comments' places on each PDF, as last sent (1.107).
     marks: HashMap<ObjectId, Rc<[cellix_wire::preview::Mark]>>,
+    /// What the Explorer's menu offers here (1.107).
+    pub explorer: cellix_wire::explorer::Facts,
     /// The batch of the last snapshot, which rows of a page name: any made before it are
     /// passed over (`Fill::reset`).
     reset: u64,
@@ -807,6 +809,7 @@ pub struct Applied {
     pub folder_list: Option<cellix_wire::folders::List>,
     pub branches: Option<cellix_wire::branches::List>,
     pub git: Option<cellix_wire::git::List>,
+    pub review_name: Option<(u64, String)>,
     pub task: Option<Box<cellix_wire::task::Page>>,
     pub quick_picked: Option<QuickPick>,
     pub words: Option<cellix_wire::state::Words>,
@@ -1502,6 +1505,8 @@ impl Replica {
                 Change::Folders(list) => applied.folder_list = Some(list),
                 Change::Branches(list) => applied.branches = Some(list),
                 Change::Git(list) => applied.git = Some(list),
+                Change::Explorer(facts) => self.explorer = facts,
+                Change::ReviewName { serial, name } => applied.review_name = Some((serial, name)),
                 Change::Task(page) => applied.task = Some(page),
                 Change::QuickPicked { serial, id, place } => {
                     applied.quick_picked = Some((serial, id, place))

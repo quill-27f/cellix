@@ -153,20 +153,51 @@ impl Window {
         }
     }
 
-    pub(in crate::state::window) fn quick_back(&mut self, replica: &Replica) -> bool {
-        while let Some(origin) = self.palette.before_jump.pop() {
-            if replica.shell.tabs.iter().any(|tab| tab.id == origin.id) {
-                self.pick(Some(origin.id));
-                if replica
-                    .doc(origin.id)
-                    .is_some_and(|doc| doc.head.revision == origin.revision)
-                {
-                    self.panes[self.focus].set_view(origin.id, origin.view);
+    /// Remembers where a jump leaves from. A new jump forgets the way forward.
+    pub(in crate::state::window) fn mark_jump(&mut self, replica: &Replica) {
+        if let Some(here) = self.quick_origin(replica) {
+            let left = self.palette.before_jump.last();
+            if left.is_none_or(|o| (o.id, o.view.caret) != (here.id, here.view.caret)) {
+                if self.palette.before_jump.len() == 100 {
+                    self.palette.before_jump.remove(0);
                 }
-                return true;
+                self.palette.before_jump.push(here);
             }
         }
-        false
+        self.palette.after_jump.clear();
+    }
+
+    /// Goes back to where the last jump left from, or forward again.
+    pub(in crate::state::window) fn travel(&mut self, replica: &Replica, back: bool) {
+        loop {
+            let palette = &mut self.palette;
+            let from = match back {
+                true => &mut palette.before_jump,
+                false => &mut palette.after_jump,
+            };
+            let Some(origin) = from.pop() else {
+                let way = if back { "back" } else { "forward" };
+                self.said = Some(format!("Nowhere to go {way} to"));
+                return;
+            };
+            if !replica.shell.tabs.iter().any(|tab| tab.id == origin.id) {
+                continue;
+            }
+            if let Some(here) = self.quick_origin(replica) {
+                match back {
+                    true => self.palette.after_jump.push(here),
+                    false => self.palette.before_jump.push(here),
+                }
+            }
+            self.pick(Some(origin.id));
+            if replica
+                .doc(origin.id)
+                .is_some_and(|doc| doc.head.revision == origin.revision)
+            {
+                self.panes[self.focus].set_view(origin.id, origin.view);
+            }
+            return;
+        }
     }
 
     pub(in crate::state::window) fn finish_quick_jump(&mut self, replica: &Replica) {
@@ -391,12 +422,7 @@ impl Window {
             && replica.shell.tabs.iter().any(|tab| tab.id == id)
         {
             self.restore_quick(replica);
-            if let Some(origin) = self.quick_origin(replica) {
-                if self.palette.before_jump.len() == 100 {
-                    self.palette.before_jump.remove(0);
-                }
-                self.palette.before_jump.push(origin);
-            }
+            self.mark_jump(replica);
             self.palette.walking = false;
             self.palette.close();
             self.side.focused = false;

@@ -57,6 +57,10 @@ pub struct Tree {
     anchor: Option<String>,
     /// The rows' paths as last drawn, from `top`, for a press to find its row by.
     drawn: Vec<String>,
+    /// Where it was last drawn; none while another view has the sidebar.
+    pub area: Option<Rect>,
+    /// The folder a new name goes in, or what's renamed, while its name is asked.
+    pub naming: String,
 }
 
 impl Tree {
@@ -207,6 +211,7 @@ impl Tree {
             .collect();
         drawn::draw_rows(look, area, &rows, hover, grid);
         self.drawn = shown.iter().map(|item| item.path.clone()).collect();
+        self.area = Some(area);
         for row in 0..shown.len() {
             let y = area.y + HEADER_ROWS + row as u16;
             hits.push((Rect::new(area.x, y, area.w, 1), Hit::Entry(row)));
@@ -227,6 +232,27 @@ impl Tree {
             return self.focus.iter().cloned().collect();
         }
         self.chosen.clone()
+    }
+
+    /// A right click on the row `row` of the last draw, which it gives back. As in VS Code, one
+    /// on a row in the selection keeps it, and one outside chooses that row alone.
+    pub fn secondary(&mut self, replica: &Replica, row: usize) -> Option<Item> {
+        let path = self.drawn.get(row)?;
+        let item = self.items(replica).into_iter().find(|i| i.path == *path)?;
+        if !self.is_chosen(&item.path) {
+            self.chosen.clear();
+            self.anchor = Some(item.path.clone());
+        }
+        self.focus = Some(item.path.clone());
+        Some(item)
+    }
+
+    /// Opens the folder at `path`, as something was just put in it.
+    pub fn open_at(&mut self, replica: &Replica, path: &str) {
+        let items = self.items(replica);
+        if let Some(item) = items.iter().find(|i| i.dir && i.path == path) {
+            self.open.insert(item.id);
+        }
     }
 
     /// A press on the row `row` of the last draw. A plain press chooses it alone, and opens or
