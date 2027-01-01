@@ -1167,8 +1167,10 @@ impl Window {
             let action = Action::Command(name.into());
             return Some(self.act_on(replica, SHELL, action));
         }
+        let mut beside = Vec::new();
         if command == Command::OpenDiff {
             self.source.beside = false;
+            beside = self.source_beside_review(replica);
         }
         if command == Command::Commit && replica.minor >= cellix_wire::source::SINCE {
             if self.review.id.is_some() {
@@ -1429,7 +1431,8 @@ impl Window {
                         } else {
                             self.file().unwrap_or(SHELL)
                         };
-                    let out = self.act_on(replica, target, Action::Command(id.into()));
+                    let mut out = beside;
+                    out.extend(self.act_on(replica, target, Action::Command(id.into())));
                     if crate::commands::on_setup(command) {
                         self.opening_setup = Some((self.serial, String::new()));
                         self.side.focused = false;

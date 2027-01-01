@@ -30620,6 +30620,13 @@
     "passes": true
   },
   {
+    "id": "state-review-around",
+    "milestone": 17,
+    "title": "A state window's Review opens Source Control beside it and says what frames say (#134, #521)",
+    "test": "a_state_windows_review_stands_as_it_does_on_frames",
+    "passes": true
+  },
+  {
     "id": "state-review-compare",
     "milestone": 17,
     "title": "A state window picks the turn its Review compares with (#134, #521)",

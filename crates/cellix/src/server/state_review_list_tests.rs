@@ -138,6 +138,47 @@ fn a_state_windows_review_lists_what_frames_list() {
     assert_eq!(drawn, framed, "\n{}", a.grid.text());
 }
 
+/// Source Control comes up beside it, the window's own buttons stay at the top right, and the
+/// title, the last row and the foot say what they say on frames.
+#[test]
+fn a_state_windows_review_stands_as_it_does_on_frames() {
+    let (_dir, mut core) = worked();
+    let mut a = StateClient::attach(&mut core, SIZE);
+    open(&mut core, &mut a);
+    let mut frame = FrameClient::attach(&mut core, SIZE);
+    frame.settle(&mut core);
+    frame.key(&mut core, Key::Char('p'), true);
+    frame.typed(&mut core, ">Git: Review Changes");
+    frame.key(&mut core, Key::Enter, false);
+    let wants = [
+        "SOURCE CONTROL",
+        "Reviewing 4 files",
+        "End of this file. Next: tax.rs",
+        "C T W A L ",
+    ];
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while !wants.iter().all(|w| frame.mirror.grid().text().contains(w)) {
+        assert!(Instant::now() < deadline, "{}", frame.mirror.grid().text());
+        frame.settle(&mut core);
+    }
+    settle_until(&mut core, &mut [&mut a], |c| {
+        wants.iter().all(|w| c[0].grid.text().contains(w))
+    });
+    for grid in [&a.grid, frame.mirror.grid()] {
+        assert!(!grid.text().contains("1/2"), "{}", grid.text());
+    }
+    // Without room for both, the sidebar is left as it is.
+    let mut narrow = StateClient::attach(&mut core, (90, 44));
+    settle(&mut core, &mut [&mut narrow]);
+    narrow.key(Key::Char('p'), true);
+    narrow.typed(">Git: Review Changes");
+    narrow.key(Key::Enter, false);
+    settle_until(&mut core, &mut [&mut narrow], |c| {
+        c[0].grid.text().contains("Reviewing 4 files")
+    });
+    assert!(!narrow.grid.text().contains("SOURCE CONTROL"));
+}
+
 #[test]
 fn a_state_windows_review_compares_with_a_turn_picked_from_its_list() {
     use cellix_wire::review::Basis;

@@ -12228,3 +12228,8 @@ Reviewed 68 pictures in target/tour-askb-{frame,state}-{cells,pixels}. Both rout
 - A press names a row of the list as the window drew it, so one on a list that has changed since does nothing and says
   so. Each window compares with a turn of its own.
 - On frames a list taller than the window is cut; in a state window the files scroll under what stands over them.
+- It opens Source Control beside it where there's room, keeps the buttons at the top right, and says what frames say: no
+  file count in the title beside the list, which file is next after the last change, and "Reviewing 4 files" at the foot.
+  The test that wanted the count in a wide window's title now wants it at the foot.
+- The Compass test for Stop across another reading changed a number each poll reads again from Settings, so it could wait
+  for a reading that never came. It changes the setting now.

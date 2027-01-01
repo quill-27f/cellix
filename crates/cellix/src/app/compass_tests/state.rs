@@ -523,7 +523,10 @@ fn stop_in_flight(replace: bool) {
     if replace {
         core.app_mut().dock.sessions[index].local_id = tab + 1;
     } else {
-        core.app_mut().compass.summaries_a_day += 1;
+        // The setting, which each poll of Compass reads the number from.
+        let app = core.app_mut();
+        assert_eq!(app.compass.summaries_a_day, 0);
+        app.settings.compass_summaries = Some("3".into());
     }
     settle_until(&mut core, &mut [&mut a], |clients| {
         clients[0].state.replica.compass.as_ref().unwrap().revision != revision

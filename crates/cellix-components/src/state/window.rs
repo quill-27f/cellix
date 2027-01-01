@@ -1892,6 +1892,9 @@ impl Window {
         if attention {
             said = format!("An agent needs you ({})", self.foot.waiting);
         }
+        if said.is_empty() && !inspecting && over == Some(Over::Review) {
+            said = self.reviewing_said();
+        }
         // Hints only help a window with nothing in it yet.
         let empty = replica.shell.start.is_some() && !agents && !self.covered();
         if said.is_empty() && !inspecting && empty {

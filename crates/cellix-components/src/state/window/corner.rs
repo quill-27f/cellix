@@ -50,7 +50,7 @@ impl Window {
 
     /// The button at the top right that shows or hides the pane, where the icons lead its row.
     fn panel_toggle(&self) -> Option<Rect> {
-        if !self.icons_lead() || self.covered() {
+        if !self.icons_lead() {
             return None;
         }
         let tabs = self.layout().tabs;
@@ -113,8 +113,7 @@ impl Window {
         }
         let (row, tail, least) = match layout.side.filter(|side| !side.under) {
             Some(side) => (side.tabs, TOGGLE, PANE_TABS),
-            None if !self.covered() => (layout.tabs, TOGGLE, FILE_TABS),
-            None => return Vec::new(),
+            None => (layout.tabs, TOGGLE, FILE_TABS),
         };
         let spans: [u16; ACTIONS.len()] = match (measure.in_cells(), self.size.0 >= ROOMY) {
             (true, true) => crate::console::ACTION_SPANS,
@@ -145,7 +144,7 @@ impl Window {
     /// shows, whether or not the icons have room before it.
     fn show_side(&self) -> Option<Rect> {
         let layout = self.layout();
-        if self.agents_layout() || self.icons_lead() || layout.side.is_some() || self.covered() {
+        if self.agents_layout() || self.icons_lead() || layout.side.is_some() {
             return None;
         }
         let x = layout.tabs.right().checked_sub(TOGGLE)?;

@@ -1490,8 +1490,14 @@ impl<K: Copy> View<K> {
             return format!("End of this file. Next: {}", next.path.display());
         }
         // A state window holds this file's page alone: others may have changed.
-        if self.page.is_some() {
-            return "End of this file's changes.".to_string();
+        if let Some(page) = self.page.as_ref().filter(|_| !self.around) {
+            let listed = self.changes.len() > 1;
+            return match page.heading {
+                "IN THIS COMMIT" if listed => "That's every change in this commit.",
+                "IN THIS STASH" if listed => "That's every change in this stash.",
+                _ => "End of this file's changes.",
+            }
+            .to_string();
         }
         // A turn's review is a comparison of checkpoints: there's nothing on it to commit,
         // and its page has no commit control to point at. The working tree's changes do
@@ -1786,7 +1792,7 @@ impl<K: Copy> View<K> {
             // Keep the page position and the comparison visible when the path is long.
             let mut start = body.x + 2;
             let mut room = body.right().saturating_sub(2);
-            if self.changes.len() > 1 && body.w >= 18 {
+            if self.changes.len() > 1 && body.w >= 18 && (narrow || !self.around) {
                 let count = format!("◂ {}/{}", self.selected + 1, self.changes.len());
                 start = grid.label(start, y, &count, dim, room).saturating_add(2);
                 grid.label(room, y, "▸", dim, body.right());

@@ -178,6 +178,19 @@ impl Window {
         (self.source.view.message.text(), self.source.view.focused)
     }
 
+    /// Source Control at the side of Review as it opens, where there's room for both, as on
+    /// frames.
+    pub(super) fn source_beside_review(&mut self, replica: &Replica) -> Vec<Out> {
+        let shown = self.source.shown && !self.tree_hidden;
+        let wide = crate::review::MIN_SIDE_BY_SIDE;
+        let sidebar = (self.size.0 / 4).clamp(crate::tree::LEAST_WIDTH, crate::tree::WIDTH);
+        let room = self.size.0.saturating_sub(self.rail_width() + sidebar);
+        if replica.minor < SINCE || shown || self.review.id.is_some() || room < wide {
+            return Vec::new();
+        }
+        self.show_source(replica, false)
+    }
+
     pub(super) fn show_source(&mut self, replica: &Replica, history: bool) -> Vec<Out> {
         self.compass.sidebar = false;
         self.tree_hidden = self.source.shown && !self.tree_hidden && !history;

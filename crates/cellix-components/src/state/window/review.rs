@@ -663,6 +663,27 @@ impl Window {
             _ => None,
         }
     }
+    /// What the foot says while Review shows: how many files it has, those in agents'
+    /// worktrees too, or how many changes an agent proposes.
+    pub(super) fn reviewing_said(&self) -> String {
+        let view = &self.review.view;
+        let counted = |count: usize, one: &str| match count {
+            1 => format!("1 {one}"),
+            n => format!("{n} {one}s"),
+        };
+        match &view.page {
+            Some(page) if page.offers == Offers::Accept => counted(page.hunks.len(), "change"),
+            _ if view.around => {
+                let elsewhere = view.branches.iter().map(|b| b.changes.len()).sum::<usize>();
+                format!(
+                    "Reviewing {}",
+                    counted(view.changes.len() + elsewhere, "file")
+                )
+            }
+            _ => String::new(),
+        }
+    }
+
     /// A press on a row of the list, sent with the revision of the list it was drawn from.
     fn press_list(
         &mut self,
