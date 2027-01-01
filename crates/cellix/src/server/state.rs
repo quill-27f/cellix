@@ -18,6 +18,7 @@ use cellix_wire::state::{
 use super::state_comments::CommentsLink;
 use super::state_compass::CompassLink;
 use super::state_notebook;
+use super::state_paper;
 use super::state_program::ProgramLink;
 use super::state_review::ReviewLink;
 use super::state_settings::SettingsLink;
@@ -95,12 +96,16 @@ struct Watched {
     /// moved with the lines across a splice as its replica moves them.
     coloured: Option<(u64, BTreeMap<u32, u64>)>,
     diagnostics: Option<(u64, Vec<ProblemMark>)>,
+    /// What it holds of their words, and the revision they're of (1.107).
+    problem_words: Option<(u64, Vec<(u32, String)>)>,
     /// The changed lines it holds, and the revision they're of (1.107).
     edited: Option<(u64, Vec<EditedLines>)>,
     /// What the client looks for in it (1.33).
     search: Option<Searching>,
     /// What it holds of a notebook's cells (1.107).
     cells: Option<state_notebook::Told>,
+    /// What it holds of a paper's project (1.107).
+    paper: Option<state_paper::Told>,
 }
 
 impl Watched {
@@ -123,6 +128,20 @@ impl Watched {
         // Keep only the highest severity at each location.
         marks.dedup_by_key(|m| (m.line, m.column));
         marks
+    }
+
+    /// What the first problem reported on each watched line says, as the status row shows it.
+    fn problem_words(&self, found: &[cellix_lang::lsp::Diagnostic]) -> Vec<(u32, String)> {
+        let mut words = BTreeMap::new();
+        for item in found {
+            let Ok(line) = u32::try_from(item.line) else {
+                continue;
+            };
+            if line < self.lines && self.interest.iter().any(|r| r.contains(line)) {
+                (words.entry(line)).or_insert_with(|| item.message.chars().take(1024).collect());
+            }
+        }
+        words.into_iter().collect()
     }
 }
 
@@ -187,7 +206,8 @@ pub(super) struct Link {
     diagnostics: bool,
     /// Its client marks changed lines and colours brackets (1.107).
     margin: bool,
-    /// Its client lays out a notebook's page with what the cells printed (1.107).
+    /// Its client lays out a notebook's page with what the cells printed, and a paper's with
+    /// what its project says (1.107).
     notebooks: bool,
     step_problem: bool,
     multiple: Option<carets::Multiple>,
@@ -935,9 +955,11 @@ impl Link {
                     lines: buffer.rope().len_lines() as u32,
                     coloured: None,
                     diagnostics: None,
+                    problem_words: None,
                     edited: None,
                     search: None,
                     cells: None,
+                    paper: None,
                 },
             );
         }
@@ -1029,6 +1051,7 @@ impl Link {
             watched.lines = buffer.rope().len_lines() as u32;
             watched.coloured = None;
             watched.diagnostics = None;
+            watched.problem_words = None;
             watched.edited = None;
             watched.need.clear();
             // A snapshot carries no matches: they go in the batch after it.
@@ -1061,6 +1084,12 @@ impl Link {
             if let Some(book) = app.state_notebook(*id).filter(|_| self.notebooks) {
                 let cells = state_notebook::whole(*id, &book, &mut watched.cells);
                 objects.push(Object::Notebook(cells));
+            }
+            watched.paper = None;
+            if let Some(read) = app.state_paper(*id).filter(|_| self.notebooks)
+                && let Some(paper) = state_paper::changed(*id, &read, &mut watched.paper)
+            {
+                objects.push(Object::Paper(Box::new(paper)));
             }
         }
         for id in gone {
@@ -1147,9 +1176,11 @@ impl Link {
             lines: 0,
             coloured: None,
             diagnostics: None,
+            problem_words: None,
             edited: None,
             search: None,
             cells: None,
+            paper: None,
         });
         if watch.generation < entry.generation {
             return;
@@ -1562,12 +1593,18 @@ impl Link {
                 watched.need = watched.interest.clone();
                 watched.coloured = None;
                 watched.cells = None;
+                watched.paper = None;
             }
             // With the edit that numbered them, so none lands under another cell.
             if let Some(book) = app.state_notebook(*id).filter(|_| self.notebooks)
                 && let Some(cells) = state_notebook::changed(*id, &book, &mut watched.cells)
             {
                 changes.push(Change::Notebook(cells));
+            }
+            if let Some(read) = app.state_paper(*id).filter(|_| self.notebooks)
+                && let Some(paper) = state_paper::changed(*id, &read, &mut watched.paper)
+            {
+                changes.push(Change::Paper(Box::new(paper)));
             }
             watched.revision = Some(now);
             watched.lines = buffer.rope().len_lines() as u32;
@@ -1621,6 +1658,22 @@ impl Link {
                         id: *id,
                         revision: now,
                         marks,
+                    });
+                }
+            }
+            if self.margin {
+                let found = buffer.path().and_then(|path| problems.get(path));
+                let words = watched.problem_words(found.map_or(&[], Vec::as_slice));
+                let changed = match &watched.problem_words {
+                    Some((revision, sent)) => *revision != now || *sent != words,
+                    None => !words.is_empty(),
+                };
+                if changed {
+                    watched.problem_words = (!words.is_empty()).then(|| (now, words.clone()));
+                    changes.push(Change::ProblemWords {
+                        id: *id,
+                        revision: now,
+                        words,
                     });
                 }
             }
@@ -2365,6 +2418,22 @@ impl Link {
             Action::Cells(press) if self.notebooks => app
                 .state_cells(id, press)
                 .map_err(|why| (Outcome::Rejected, why)),
+            // Nothing else in the window shows what these came to, so what App says is passed on.
+            Action::Command(command)
+                if cellix_components::commands::by_id(&command).is_some_and(|command| {
+                    cellix_components::commands::on_machine(command)
+                        || command == cellix_input::Command::DocumentNotes
+                }) =>
+            {
+                let before = app.take_said();
+                let done = app.state_command(id, &command, act.revision);
+                let said = app.take_said();
+                app.say(before);
+                if !said.is_empty() {
+                    self.tell(said);
+                }
+                done.map_err(|why| (Outcome::Rejected, why))
+            }
             Action::Command(command) => app
                 .state_command(id, &command, act.revision)
                 .map_err(|why| (Outcome::Rejected, why)),
@@ -2531,6 +2600,9 @@ impl Link {
                     .press(app, act.serial, press, size, &mut self.programs.pending)
                     .map_err(|why| (Outcome::Rejected, why))
             }
+            Action::OpenInBrowser(at) if id != SHELL && app.state_question().is_none() => app
+                .state_open_in_browser(id, act.revision, at)
+                .map_err(|why| (Outcome::Rejected, why)),
             Action::StartProgram(press)
                 if self.start_menu && id == SHELL && app.state_question().is_none() =>
             {
@@ -3072,6 +3144,7 @@ impl Link {
             | Action::Todo(_)
             | Action::OpenRecent(_)
             | Action::ProjectTask(..)
+            | Action::OpenInBrowser(_)
             | Action::StartProgram(_)
             | Action::Layouts(_)
             | Action::ReviewWith(_)

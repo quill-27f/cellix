@@ -57,6 +57,14 @@ fn stopped_of(folder: &Path, key: u64) -> PathBuf {
     folder.join(format!("{key:016x}.slow"))
 }
 
+/// The file that says where a piece stands, its picture or why there's none, if any does.
+pub fn kept(folder: &Path, key: u64) -> Option<PathBuf> {
+    [pdf_of, error_of, stopped_of]
+        .map(|of| of(folder, key))
+        .into_iter()
+        .find(|path| path.is_file())
+}
+
 pub fn state(folder: &Path, key: u64) -> State {
     let pdf = pdf_of(folder, key);
     if pdf.is_file() {

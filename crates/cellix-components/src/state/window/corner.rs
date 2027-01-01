@@ -415,6 +415,25 @@ impl Window {
         Some(self.act_on(replica, file, command))
     }
 
+    /// Opens the link at the caret, or the file in front as a page, in the browser.
+    pub(super) fn open_in_browser(&mut self, replica: &Replica) -> Vec<Out> {
+        if replica.minor < cellix_wire::review::AROUND_SINCE {
+            self.said = Some("Update the server to use Open in Browser".into());
+            return Vec::new();
+        }
+        let Some(id) = self.file() else {
+            self.said =
+                Some("Nothing to open: put the cursor on a link, or open an HTML file".into());
+            return Vec::new();
+        };
+        let (line, column) = self.panes[self.focus].view().caret;
+        let Some(at) = (self.shown(replica, id)).and_then(|doc| doc.byte_at(line, column)) else {
+            self.said = Some("Waiting for the file before opening it".into());
+            return Vec::new();
+        };
+        self.act_on(replica, id, Action::OpenInBrowser(at))
+    }
+
     /// Runs one, as its key does.
     pub(super) fn press_corner(&mut self, replica: &mut Replica, index: usize) -> Vec<Out> {
         self.key_command(replica, ACTIONS[index].1)

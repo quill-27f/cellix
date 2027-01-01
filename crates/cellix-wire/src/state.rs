@@ -736,6 +736,9 @@ pub struct Shell {
     /// Changed files on the Git icon, even when Source Control is closed (1.107).
     #[serde(default, skip_serializing_if = "is_zero16")]
     pub changed_files: u16,
+    /// Pages show their lines' numbers, a setting of the machine's (1.107).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub page_numbers: bool,
     /// What Cellix itself waits on, for the foot: a language server, a build, a task (1.107).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub waits: Option<Box<Waits>>,
@@ -888,6 +891,8 @@ pub enum Object {
     TodosDoing(u32),
     /// What the cells of a watched notebook printed (1.107).
     Notebook(crate::notebook::Cells),
+    /// What a watched paper's page needs beside its text (1.107).
+    Paper(Box<crate::paper::Paper>),
     Preview {
         head: Box<crate::preview::Head>,
         fills: Vec<crate::preview::Fill>,
@@ -1072,6 +1077,15 @@ pub enum Change {
     TodosDoing(u32),
     /// The cells of a watched notebook that changed (1.107).
     Notebook(crate::notebook::Cells),
+    /// The same of a watched paper, as it is now (1.107).
+    Paper(Box<crate::paper::Paper>),
+    /// What the first problem on each watched line says, for the status row, in the place of
+    /// those sent before (1.107).
+    ProblemWords {
+        id: ObjectId,
+        revision: u64,
+        words: Vec<(u32, String)>,
+    },
     Outline(OutlineList),
     Reviewers(Reviewers),
     Worktree(WorktreeInfo),
@@ -1342,6 +1356,9 @@ pub enum Action {
     /// The pane size at launch, before even a short command can print.
     ProjectTask(TaskPress, (u16, u16)),
     OpenRecent(RecentPress),
+    /// The link at this byte of the document, or else the document as a page, in the browser
+    /// (1.107).
+    OpenInBrowser(u64),
     Todo(crate::review::todos::Press),
     EditTodo(crate::review::todos::Edit),
     GiveTodo(Box<crate::review::todos::Give>),

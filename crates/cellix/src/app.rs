@@ -261,8 +261,9 @@ const SETTINGS_TIP: &str = "Settings";
 /// Columns the bar's "%" stops short of its advance, by which the zoom's chip is moved back
 /// to be as far from the words' ink on each side.
 const PERCENT_BEARING: f32 = 0.18;
-/// The bar's zoom under the pointer: what a press on it does, and the keys that do the same.
-const ZOOM_TIP: &str = "Choose a zoom: Ctrl+= in, Ctrl+- out, Ctrl+0 resets";
+use crate::zoom::TIP as ZOOM_TIP;
+/// What Open in Browser says where there's no page.
+const NOTHING_TO_OPEN: &str = "Nothing to open: put the cursor on a link, or open an HTML file";
 /// What the corner's button says while the side pane is hidden.
 const SHOW_PANE_TIP: &str = "Show Side Pane";
 const HIDE_PANE_TIP: &str = "Hide pane. What runs here keeps running.";
@@ -3387,6 +3388,13 @@ impl App {
         }
         if let Err(e) = self.open(&path) {
             self.say(format!("Could not open the notes: {e}"));
+            return;
+        }
+        // It asked for the document's notes and can't know which file they are.
+        if self.view.behalf.is_some()
+            && let Some(id) = self.state_id_of(&path)
+        {
+            self.view.brought = (self.view.brought.0 + 1, id, None);
         }
     }
 
@@ -15281,15 +15289,18 @@ impl App {
         let Some(editor) = self.editors.get(self.active()) else {
             return Ok(None);
         };
-        let rope = editor.buffer.rope();
-        let head = editor.selections.primary().head;
-        let line = rope.char_to_line(head);
-        let text = rope.line(line).to_string();
-        let link = rendered::link_at(text.trim_end(), head - rope.line_to_char(line));
+        let link = Self::link_in(editor.buffer.rope(), editor.selections.primary().head);
         if link.is_some() {
             return Ok(link);
         }
         self.browser_page(self.active())
+    }
+
+    /// The address of the link at char `head`, where there's one.
+    fn link_in(rope: &cellix_core::Rope, head: usize) -> Option<String> {
+        let line = rope.char_to_line(head);
+        let text = rope.line(line).to_string();
+        rendered::link_at(text.trim_end(), head - rope.line_to_char(line))
     }
 
     /// The page a file is or is written as, if it has one.
@@ -15465,7 +15476,7 @@ impl App {
                 self.say(reason);
                 return;
             }
-            self.say("Nothing to open: put the cursor on a link, or open an HTML file");
+            self.say(NOTHING_TO_OPEN);
             return;
         };
         self.open_page(target);

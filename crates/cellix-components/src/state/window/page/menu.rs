@@ -40,7 +40,7 @@ pub struct Follow {
     id: ObjectId,
     revision: u64,
     at: u64,
-    file: bool,
+    kind: crate::links::Kind,
     predicted: bool,
 }
 
@@ -57,13 +57,13 @@ impl Window {
         let id = self.panes[pane].doc?;
         let open = self.page.open.get(&(pane, id))?;
         let at = open.page.place_at(open.area, (x, y));
-        let file = open.page.file_link(at)?;
+        let kind = open.page.link_kind(at)?;
         Some(Follow {
             pane,
             id,
             revision: open.doc.head.revision,
             at,
-            file,
+            kind,
             predicted: self.pending() != 0,
         })
     }
@@ -173,7 +173,7 @@ impl Window {
         );
         let (items, at) = if let Some(link) = link {
             let leading = page_menu::link(
-                link.file,
+                link.kind,
                 LinkPick::PageLink(link, false),
                 LinkPick::PageLink(link, true),
             );

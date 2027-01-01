@@ -1,0 +1,237 @@
+//! A file zoomed in a state window (#522): its code and its page, by keys, the wheel and the
+//! bar's menu; and the sizes and numbers that are the machine's.
+use super::state_harness::*;
+use super::*;
+use cellix_render::{FontMeasure, Paint};
+use std::rc::Rc;
+
+const CODE: &str = "fn first() {\n\tlet near = 1;\n}\nfn second() {}\nfn third() {}\n";
+
+/// A window on rows of Cellix's own, tall enough for larger words.
+fn window(core: &mut Core) -> StateClient {
+    let mut client =
+        StateClient::attach_with_cell(core, (120, 30), cellix_wire::MINOR, Some((10, 28)));
+    client.measure = Rc::new(FontMeasure::new(10, 28).with_type_row(20));
+    settle(core, &mut [&mut client]);
+    client
+}
+
+/// Where `words` are painted, in cells, and at what size.
+fn painted(client: &StateClient, words: &str) -> Option<(f32, f32, u8)> {
+    let unit = cellix_render::UNIT as f32;
+    client.grid.paint.iter().find_map(|p| match p {
+        Paint::Text {
+            x,
+            y,
+            text,
+            font,
+            align_right,
+            ..
+        } => {
+            let before = &text[..text.find(words)?];
+            let mut along = client.measure.width(before, *font);
+            if *align_right {
+                along -= client.measure.width(text, *font);
+            }
+            Some((*x as f32 / unit + along, *y as f32 / unit, font.size))
+        }
+        _ => None,
+    })
+}
+
+fn at(client: &StateClient, words: &str) -> (f32, f32, u8) {
+    painted(client, words).unwrap_or_else(|| panic!("no {words}:\n{}", text_of(&client.grid)))
+}
+
+fn mouse(client: &mut StateClient, kind: MouseKind, (x, y): (f32, f32), ctrl: bool) {
+    client.input(Input::Mouse {
+        kind,
+        steps: 1,
+        x,
+        y: y + 0.5,
+        mods: Mods {
+            ctrl,
+            ..Mods::default()
+        },
+    });
+}
+
+fn by_name(core: &mut Core, client: &mut StateClient, title: &str) {
+    client.input(Input::Key {
+        key: Key::Char('p'),
+        mods: Mods {
+            ctrl: true,
+            shift: true,
+            ..Mods::default()
+        },
+        repeat: false,
+    });
+    client.typed(title);
+    client.draw();
+    client.key(Key::Enter, false);
+    settle(core, &mut [client]);
+}
+
+#[test]
+fn a_state_windows_code_zooms_and_a_press_lands_on_its_letter() {
+    let (_dir, mut core) = core_with(&[("a.rs", CODE)]);
+    let mut a = window(&mut core);
+    assert!(painted(&a, "second").is_none(), "its own cells");
+    for (key, size) in [('=', 110u16), ('-', 100), ('-', 90), ('-', 80)] {
+        a.key(Key::Char(key), true);
+        a.draw();
+        if size == 100 {
+            assert!(painted(&a, "second").is_none(), "its own size again");
+            continue;
+        }
+        let expected = crate::zoom::code_size(size, &*a.measure);
+        let (x, y, drawn) = at(&a, "second");
+        assert_eq!(drawn, expected, "{size}");
+        at(&a, &format!("Zoom {size}%"));
+        // A letter in the middle of the word: what's typed stands before it.
+        let scale = crate::zoom::code_scale(size, &*a.measure);
+        // A press elsewhere first, or two on one spot would choose the word.
+        mouse(&mut a, MouseKind::Left, (x, y + 1.0), false);
+        mouse(&mut a, MouseKind::Up, (x, y + 1.0), false);
+        mouse(&mut a, MouseKind::Left, (x + scale * 3.2, y), false);
+        mouse(&mut a, MouseKind::Up, (x + scale * 3.2, y), false);
+        a.draw();
+        let (caret, row) = a.grid.cursor.expect("the caret");
+        assert_eq!(row, y as u16);
+        assert!(
+            (f32::from(caret) - (x + scale * 3.0)).abs() <= 1.0,
+            "{size}"
+        );
+        a.typed("X");
+        settle(&mut core, &mut [&mut a]);
+        assert!(
+            buffer_text(&core, "a.rs").contains("fn secXond()"),
+            "{size}: {}",
+            buffer_text(&core, "a.rs")
+        );
+        a.key(Key::Backspace, false);
+        settle(&mut core, &mut [&mut a]);
+    }
+    assert_eq!(buffer_text(&core, "a.rs"), CODE);
+    // Past what the rows hold it says so, and stays.
+    for _ in 0..6 {
+        a.key(Key::Char('='), true);
+    }
+    a.draw();
+    at(&a, "is as large as these rows hold");
+}
+
+#[test]
+fn a_state_windows_page_zooms_with_the_wheel_and_from_the_bar() {
+    let (_dir, mut core) = core_with(&[("a.md", "# Title\n\nWords in a page.\n")]);
+    let mut a = window(&mut core);
+    let (x, y, own) = at(&a, "Words");
+    mouse(&mut a, MouseKind::ScrollUp, (x, y), true);
+    a.draw();
+    let (_, _, larger) = at(&a, "Words");
+    assert!(larger > own, "{own} to {larger}");
+    let bar = at(&a, "Zoom 110%");
+    mouse(&mut a, MouseKind::Left, (bar.0 + 1.0, bar.1), false);
+    a.draw();
+    for row in ["Reset to 100%", "50%", "200%", "needs taller rows"] {
+        at(&a, row);
+    }
+    let pick = at(&a, "80%");
+    mouse(&mut a, MouseKind::Move, (pick.0, pick.1), false);
+    mouse(&mut a, MouseKind::Left, (pick.0, pick.1), false);
+    a.draw();
+    at(&a, "Zoom 80%");
+    assert!(at(&a, "Words").2 < own);
+    by_name(&mut core, &mut a, "View: Reset Zoom");
+    assert_eq!(at(&a, "Words").2, own);
+    assert!(painted(&a, "Zoom ").is_none());
+}
+
+#[test]
+fn a_state_window_sets_the_interfaces_size_and_shows_a_pages_numbers() {
+    let (_dir, mut core) = core_with(&[("a.md", "# Title\n\nWords in a page.\n")]);
+    let mut a = window(&mut core);
+    by_name(&mut core, &mut a, "View: Larger Interface");
+    let sizes: Vec<_> = (a.said.iter())
+        .filter_map(|m| match m {
+            ServerMsg::Display(change) => change.interface_size,
+            _ => None,
+        })
+        .collect();
+    assert!(sizes.last().is_some_and(|size| *size > 100), "{sizes:?}");
+    at(&a, "Interface size");
+    let (before, ..) = at(&a, "Words");
+    by_name(&mut core, &mut a, "View: Toggle Line Numbers on Pages");
+    assert!(a.state.replica.shell.page_numbers);
+    assert!(at(&a, "Words").0 > before, "room for its numbers");
+    by_name(&mut core, &mut a, "View: Toggle Line Numbers on Pages");
+    assert_eq!(at(&a, "Words").0, before);
+}
+
+/// The link at the caret opens; elsewhere in a page, the page itself as a web page; and in a file
+/// that's neither, it says what to do.
+#[test]
+fn a_state_window_opens_the_link_at_its_caret_in_the_browser() {
+    let out = tempfile::tempdir().unwrap();
+    let log = out.path().join("opened.txt");
+    let script = format!("printf '%s\\n' \"$1\" >> '{}'", log.display());
+    let settings = serde_json::json!({"browser": ["sh", "-c", script, "browser"]}).to_string();
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    std::fs::create_dir(root.join(".cellix")).unwrap();
+    for (name, text) in [
+        ("b.rs", "fn b() {}\n"),
+        (
+            "a.md",
+            "Title\n\n[site](https://example.com/one) then words\n",
+        ),
+        (".cellix/settings.json", &settings),
+    ] {
+        std::fs::write(root.join(name), text).unwrap();
+    }
+    let mut app = crate::app::App::new(root.clone(), (120, 30));
+    for name in ["b.rs", "a.md"] {
+        app.open(&root.join(name)).unwrap();
+    }
+    let mut core = Core::new(app, None);
+    let mut a = window(&mut core);
+    let opened = || std::fs::read_to_string(&log).unwrap_or_default();
+    let title = "Open in Browser";
+    by_name(&mut core, &mut a, title);
+    settle_until(&mut core, &mut [&mut a], |_| opened().ends_with("a.html\n"));
+    let id = a.state.window.file().unwrap();
+    let doc = a.state.replica.doc(id).unwrap();
+    let place = doc.position_of(10).unwrap();
+    a.state.window.panes[0].place(place, false);
+    by_name(&mut core, &mut a, title);
+    settle_until(&mut core, &mut [&mut a], |_| {
+        opened().ends_with("https://example.com/one\n")
+    });
+    a.key(Key::Tab, true);
+    settle_until(&mut core, &mut [&mut a], |c| {
+        c[0].label_of_active().as_deref() == Some("b.rs") && text_of(&c[0].grid).contains("fn b()")
+    });
+    by_name(&mut core, &mut a, title);
+    settle_until(&mut core, &mut [&mut a], |c| {
+        painted(c[0], "Nothing to open").is_some()
+    });
+}
+
+/// A document's notes open beside it, in the window that asked, and are the document's own.
+#[test]
+fn a_state_window_opens_the_notes_of_the_document_in_front() {
+    let (dir, mut core) = core_with(&[("a.md", "# Title\n"), ("b.md", "# Other\n")]);
+    let mut a = window(&mut core);
+    let root = dir.path().canonicalize().unwrap();
+    by_name(&mut core, &mut a, "Notes: Document Notes");
+    let notes = crate::notes::file(&root, &root.join("a.md"));
+    let name = notes.file_name().unwrap().to_str().unwrap().to_string();
+    settle_until(&mut core, &mut [&mut a], |c| {
+        c[0].label_of_active().as_deref() == Some(name.as_str())
+    });
+    a.typed("mine");
+    a.key(Key::Char('s'), true);
+    settle_until(&mut core, &mut [&mut a], |_| {
+        std::fs::read_to_string(&notes).is_ok_and(|text| text.contains("mine"))
+    });
+}

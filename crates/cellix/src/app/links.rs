@@ -14,7 +14,7 @@
 //! in peek.
 
 use super::*;
-use cellix_components::links::PageLink;
+use cellix_components::links::{Kind, PageLink};
 
 /// What a link goes to.
 pub(super) enum Linked {
@@ -36,12 +36,12 @@ impl App {
     pub(super) fn link_items(&self, linked: Linked) -> Vec<MenuItem> {
         match linked {
             Linked::Web(address) => cellix_components::page_menu::link(
-                false,
+                Kind::Web,
                 MenuAction::OpenLink(address.clone()),
                 MenuAction::CopyLink(address),
             ),
             Linked::File(path, line) => cellix_components::page_menu::link(
-                true,
+                Kind::File,
                 MenuAction::OpenFile(path.clone(), line),
                 MenuAction::CopyPath(path),
             ),
@@ -339,35 +339,7 @@ impl App {
         {
             return Some(Linked::File(path, None));
         }
-        let link = editor.page_link(at);
-        if !matches!(link, None | Some(PageLink::Path(..))) {
-            return self.resolve_page_link(editor, link?).ok();
-        }
-        if editor.dialect() == Dialect::Latex {
-            let rope = editor.buffer.rope();
-            let at = at.min(rope.len_chars());
-            let line = rope.char_to_line(at);
-            let text = rope.line(line).to_string();
-            let column = at - rope.line_to_char(line);
-            // A citation or label key in a paper: a press on what it prints goes to its entry or
-            // its label, and Go Back (Ctrl+Alt+-) comes back to the words. The file in front is read
-            // as it stands, unsaved words and all; the rest of the paper as it's saved.
-            if let Some((slot, key)) = cellix_doc::latex::key_under(&text, column)
-                && let Some(path) = editor.buffer.path()
-            {
-                let whole = editor.buffer.text();
-                if let Some(line) = cellix_doc::latex::defined_at(&whole, &key, slot) {
-                    let label = slot == cellix_doc::latex::Slot::Ref;
-                    return Some(Linked::Reference(path.to_path_buf(), line, key, label));
-                }
-                let root = cellix_doc::latex::root_of(path, &whole);
-                if let Some((file, line)) = cellix_doc::latex::definition(&key, &root, slot) {
-                    let label = slot == cellix_doc::latex::Slot::Ref;
-                    return Some(Linked::Reference(file, line, key, label));
-                }
-            }
-        }
-        self.resolve_page_link(editor, link?).ok()
+        self.resolve_page_link(editor, editor.page_link(at)?).ok()
     }
 
     /// Resolve on the machine holding the document. The document may have
@@ -382,6 +354,23 @@ impl App {
         let missing = |file: &str| format!("No file called {file} here");
         match link {
             PageLink::Address(address) => Ok(Linked::Web(address)),
+            // The file in front is read as it stands, unsaved words and all; the rest of the
+            // paper as it's saved. Go Back (Ctrl+Alt+-) comes back to the words.
+            PageLink::Key { key, label } => {
+                use cellix_doc::latex;
+                let slot = if label {
+                    latex::Slot::Ref
+                } else {
+                    latex::Slot::Cite
+                };
+                let path = editor.buffer.path().ok_or("This page has no file")?;
+                let whole = editor.buffer.text();
+                let here = latex::defined_at(&whole, &key, slot).map(|n| (path.to_path_buf(), n));
+                let (file, line) = here
+                    .or_else(|| latex::definition(&key, &latex::root_of(path, &whole), slot))
+                    .ok_or_else(|| format!("Nothing in this paper defines {key}"))?;
+                Ok(Linked::Reference(file, line, key, label))
+            }
             PageLink::Path(file, line) => {
                 let (path, _) = self
                     .file_named_from(&file, folder)

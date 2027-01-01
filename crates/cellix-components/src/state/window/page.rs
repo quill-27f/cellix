@@ -56,7 +56,7 @@ pub(super) struct Part {
     generation: u64,
     pub(super) drawn: Vec<Want>,
     watched: Vec<Want>,
-    shown: Vec<(Want, Option<figures::Picture>)>,
+    shown: Vec<(Want, Option<figures::Picture>, Option<figures::Note>)>,
     documents: Option<&'static dyn Documents>,
     measure: Option<Rc<dyn Measure>>,
     open: HashMap<(usize, ObjectId), Open>,
@@ -112,14 +112,17 @@ impl Window {
             .watched
             .iter()
             .copied()
-            .zip(shown.pictures.iter().map(|p| {
-                p.filter(|p| {
+            .zip((0..).zip(&shown.pictures))
+            .map(|(want, (at, picture))| {
+                let picture = picture.filter(|p| {
                     p.width > 0
                         && p.width <= u32::from(figures::MAX_WIDTH)
                         && p.height > 0
                         && p.height <= 32768
-                })
-            }))
+                });
+                let note = shown.notes.iter().find(|(place, _)| *place == at);
+                (want, picture, note.map(|(_, note)| note.clone()))
+            })
             .collect();
     }
 
@@ -162,7 +165,14 @@ impl Window {
             && (replica.doc(id)).is_some_and(|d| {
                 // Without its cells a notebook's hidden lines would show among its words.
                 let book = tab.path.to_ascii_lowercase().ends_with(".ipynb");
-                d.known && d.head.bytes <= MOST && (!book || d.notebook.is_some())
+                // A paper without its project would have no numbers, or the wrong ones.
+                let paper = [".tex", ".ltx"]
+                    .iter()
+                    .any(|end| tab.path.to_ascii_lowercase().ends_with(end));
+                d.known
+                    && d.head.bytes <= MOST
+                    && (!book || d.notebook.is_some())
+                    && (!paper || d.paper.is_some())
             });
         can.then_some(facts.writing)
     }
@@ -219,6 +229,7 @@ impl Window {
                 Some((from, doc.byte_at(m.to.0, m.to.1 as usize)?))
             })
             .collect();
+        let zoom = self.panes[i].zoom_asked(id);
         let open = self.page.open.get_mut(&(i, id)).expect("laid out");
         // By the text laid out: with lines on their way it's the one before.
         let changed: Vec<(u64, margin::Edited)> = (open.doc.edited_lines())
@@ -233,6 +244,8 @@ impl Window {
             })
             .collect();
         open.area = area;
+        open.page.set_zoom(zoom, area);
+        open.page.set_line_numbers(replica.shell.page_numbers);
         open.page.mark(&found);
         open.page.changed(&changed);
         let path = (replica.shell.tabs.iter().find(|t| t.id == id)).map(|t| t.path.as_str());
@@ -312,9 +325,10 @@ impl Window {
             .set_notebook(replica.doc(id).and_then(|d| d.notebook.as_ref()));
         // Also seed a second pane opened on this document at the same width.
         // Its visible set can be identical to the one already requested.
-        for &(want, picture) in &self.page.shown {
+        (open.page).set_paper(replica.doc(id).and_then(|d| d.paper.as_ref()));
+        for (want, picture, note) in &self.page.shown {
             if want.id == id && want.revision == doc.head.revision {
-                open.page.set_figure(want.slot, picture);
+                (open.page).set_figure(want.slot, *picture, note.clone());
             }
         }
         open.doc = doc.clone();
@@ -344,6 +358,12 @@ impl Window {
     pub(super) fn page_shown(&self) -> Option<&dyn Document> {
         let open = self.page.open.get(&(self.focus, self.file()?))?;
         Some(&*open.page)
+    }
+
+    /// Where the caret is on the page in the pane in use.
+    pub(super) fn page_caret(&self) -> Option<(u16, u16)> {
+        let open = self.page.open.get(&(self.focus, self.file()?))?;
+        open.page.caret_cell(open.area).map(|(x, y)| (x as u16, y))
     }
 
     /// The first row in view of the page in the pane in use, where it shows one.
@@ -526,6 +546,38 @@ impl Window {
         self.side.focused = false;
         self.clear_carets();
         self.page_edit(replica, false, |page, area| page.tick(area, x, y, mark))
+    }
+
+    /// A press on a row of a page that's one button: a file a paper takes in, or its preamble.
+    pub(super) fn press_page_row(&mut self, replica: &Replica, x: f32, y: u16) -> Option<Vec<Out>> {
+        if self.over().is_some() {
+            return None;
+        }
+        let panes = self.layout().panes;
+        let pane = panes.iter().position(|a| a.contains(x as u16, y))?;
+        let id = self.panes[pane].doc?;
+        if !self.as_page(replica, id) || !self.page_presented(pane, id) {
+            return None;
+        }
+        let open = self.page.open.get_mut(&(pane, id))?;
+        let named = open.page.press_row(open.area, y)?;
+        self.focus = pane;
+        self.side.focused = false;
+        let Some(named) = named else {
+            return Some(Vec::new());
+        };
+        let tab = replica.shell.tabs.iter().find(|t| t.id == id)?;
+        let mut path: Vec<&str> = tab.path.split(['/', '\\']).collect();
+        path.pop();
+        for part in named.split(['/', '\\']).filter(|p| !matches!(*p, "" | ".")) {
+            if part != ".." {
+                path.push(part);
+            } else if path.pop().is_none() {
+                self.said = Some("That file is outside the project".into());
+                return Some(Vec::new());
+            }
+        }
+        Some(self.open(replica, path.join("/")))
     }
 
     /// The place in the source at a spot of pane `i`, where it shows a page.

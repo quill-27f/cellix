@@ -63,6 +63,7 @@ mod views;
 mod vim;
 mod worktree;
 mod wrapped;
+mod zooming;
 
 use std::collections::HashMap;
 use std::ops::Range;
@@ -169,6 +170,8 @@ pub enum Hit {
     StartIn(usize),
     /// The button that gives a group the whole pane, or gives it back.
     ZoomSplit,
+    /// The bar's "Zoom 125%".
+    Zoom,
     /// What lists the tabs a group's strip has no room for.
     MoreTabs(usize),
     MaximizeSide,
@@ -361,6 +364,7 @@ pub struct Window {
     pub foot: Foot,
     /// Where the foot's items stood when it was last drawn.
     foot_spots: FootSpots,
+    zoom_spot: zooming::Spot,
     /// The status row's paint in the grid it was last drawn into, which a client raises
     /// with its bar's, as it raises a frame window's (#153).
     foot_paint: (usize, usize),
@@ -520,6 +524,7 @@ impl Window {
             review: ReviewPart::default(),
             foot: Foot::default(),
             foot_spots: FootSpots::default(),
+            zoom_spot: None,
             foot_paint: (0, 0),
             bindings: crate::keys::Bindings::default(),
             bound: std::collections::BTreeMap::new(),
@@ -1814,6 +1819,7 @@ impl Window {
                 column.saturating_add(1)
             ));
             details.push(caret);
+            details.extend(self.zoom_words(replica));
             details.extend(foot::facts(replica, id, self.words.as_ref()));
         }
         let mut said = Vec::new();
@@ -1892,6 +1898,14 @@ impl Window {
         if attention {
             said = format!("An agent needs you ({})", self.foot.waiting);
         }
+        if said.is_empty()
+            && !inspecting
+            && over.is_none()
+            && let Some(doc) = self.file().and_then(|id| replica.doc(id))
+            && let Some(words) = doc.problem_words(self.panes[self.focus].view().caret.0)
+        {
+            said = words.to_owned();
+        }
         if said.is_empty() && !inspecting && over == Some(Over::Review) {
             said = self.reviewing_said();
         }
@@ -1921,7 +1935,9 @@ impl Window {
         {
             from = crate::foot::draw_waits(grid, (from, y, to.0), words, &theme);
         }
-        (self.chrome).draw_status(look, (&said, &details, attention), (from, to), y, grid);
+        let fits =
+            (self.chrome).draw_status(look, (&said, &details, attention), (from, to), y, grid);
+        self.draw_zoom_words(grid, look, (&details, fits), (to, y));
         if let Some((words, _)) = cramped.filter(|(_, helps)| *helps) {
             let width = (words.len() as u16 + 2).min(to.0.saturating_sub(from));
             self.hits
@@ -2024,6 +2040,7 @@ impl Window {
         {
             self.sidebar_tip(grid, look);
             self.memory_tip(grid, look, replica);
+            self.zoom_tip(grid, look);
             self.corner_tip(grid, look);
             self.side_tab_tip(grid, look, replica);
             self.problem_tip(replica, grid, measure);
@@ -2280,7 +2297,7 @@ impl Window {
                 let (line, column) = if self.on_page(pane) {
                     self.page_place(pane, (fine, y))?
                 } else {
-                    self.panes[pane].place_at(x, y)?
+                    self.panes[pane].place_near(fine, y)?
                 };
                 Hit::Text { pane, line, column }
             }
@@ -2881,7 +2898,8 @@ impl Window {
             ..
         } = input
             && !mods.shift
-            && let Some(mut out) = self.tick_page(replica, *x, *y as u16)
+            && let Some(mut out) = (self.tick_page(replica, *x, *y as u16))
+                .or_else(|| self.press_page_row(replica, *x, *y as u16))
         {
             out.extend(self.watch(replica));
             return out;
@@ -3752,6 +3770,16 @@ impl Window {
                 self.pointer = (x, y);
                 Vec::new()
             }
+            // Turned with Ctrl held, the wheel zooms the file, as in VS Code and a browser.
+            MouseKind::ScrollDown | MouseKind::ScrollUp if mods.ctrl => {
+                let command = if kind == MouseKind::ScrollUp {
+                    cellix_input::Command::ZoomIn
+                } else {
+                    cellix_input::Command::ZoomOut
+                };
+                self.zoom(replica, command);
+                Vec::new()
+            }
             MouseKind::ScrollDown | MouseKind::ScrollUp => {
                 let pane = (self.panes.iter())
                     .position(|p| p.area().contains(at.0, at.1))
@@ -3817,6 +3845,10 @@ impl Window {
                 }
                 // The foot's, which its client didn't take first (#153).
                 Some(Hit::Foot(item)) => self.press_foot(replica, item),
+                Some(Hit::Zoom) => {
+                    self.show_zoom_menu(replica);
+                    Vec::new()
+                }
                 // Compass's own, which `compass_input` took first.
                 Some(
                     Hit::CompassButton | Hit::CompassTab | Hit::CompassClose | Hit::Compass(_),

@@ -306,6 +306,7 @@ fn golden_bytes() -> Vec<u8> {
         .chain(golden_preview())
         .chain(golden_notebook())
         .chain(golden_figures())
+        .chain(golden_paper())
         .chain(golden_layouts())
         .chain(golden_badge())
     {
@@ -546,6 +547,7 @@ fn golden_tree() -> Vec<Either> {
                 Change::Shell(Shell {
                     disabled_starters: Default::default(),
                     memory_tip: None,
+                    page_numbers: false,
                     changed_files: 0,
                     waits: None,
                     vim: false,
@@ -2714,6 +2716,16 @@ fn golden_review() -> Vec<Either> {
                 accept: true,
             }),
         })),
+        Either::Client(ClientMsg::Act(cellix_wire::state::Act {
+            epoch: 9,
+            serial: 16,
+            target: PAGE,
+            revision: 3,
+            action: cellix_wire::state::Action::Review(cellix_wire::review::Press::DecideAll {
+                ms: 470,
+                accept: false,
+            }),
+        })),
         delta(24, 15, Change::Gone(PAGE)),
     ]
 }
@@ -3112,13 +3124,110 @@ fn golden_figures() -> Vec<Either> {
                         bitmap: 87,
                         width: 900,
                         height: 600,
+                        ink: false,
                     }),
                 ],
+                notes: vec![],
             })],
         })),
         Either::Client(ClientMsg::WatchFigures(Watch {
             generation: 2,
             visible: vec![],
+        })),
+    ]
+}
+
+/// What a paper's page needs, and pictures of the two kinds only a paper has (1.107).
+fn golden_paper() -> Vec<Either> {
+    use cellix_wire::figures::{Note, Picture, Shown, Slot, Source, Want, Watch};
+    use cellix_wire::paper::{Counters, Macro, Paper, Theorem};
+    use cellix_wire::state::{Change, Delta};
+    let pair = |a: &str, b: &str| (a.to_string(), b.to_string());
+    let counters = Counters {
+        sections: [0, 2, 1, 0],
+        equations: 4,
+        theorems: vec![("claim".into(), 3)],
+        appendix: true,
+        ..Counters::default()
+    };
+    let want = |source| Want {
+        id: 33,
+        revision: 6,
+        slot: Slot { source, width: 700 },
+    };
+    vec![
+        Either::Server(ServerMsg::Delta(Delta {
+            epoch: 3,
+            base: 24,
+            seq: 25,
+            through: 9,
+            changes: vec![
+                Change::Paper(Box::new(Paper {
+                    id: 33,
+                    start: Some(Counters::default()),
+                    after: vec![("parts/method.tex".into(), counters)],
+                    macros: vec![Macro {
+                        name: "\\loss".into(),
+                        arguments: 1,
+                        body: "\\mathcal{L}_{#1}".into(),
+                    }],
+                    theorems: vec![Theorem {
+                        name: "claim".into(),
+                        title: "Claim".into(),
+                        counter: "claim".into(),
+                        numbered: true,
+                    }],
+                    labels: vec![pair("sec:met", "2")],
+                    citations: vec![pair("knuth84", "Knuth, 1984")],
+                    cited: vec!["knuth84".into()],
+                    style: "unsrt".into(),
+                    references: vec![pair("knuth84", "Knuth. 1984. The TeXbook.")],
+                })),
+                Change::ProblemWords {
+                    id: 33,
+                    revision: 6,
+                    words: vec![(3, "Undefined control sequence".into())],
+                },
+            ],
+        })),
+        Either::Client(ClientMsg::WatchFigures(Watch {
+            generation: 3,
+            visible: vec![
+                want(Source::Graphic {
+                    line: 15,
+                    digest: 72,
+                }),
+                want(Source::Drawn {
+                    first: 20,
+                    last: 24,
+                    digest: 73,
+                }),
+            ],
+        })),
+        Either::Server(ServerMsg::Delta(Delta {
+            epoch: 3,
+            base: 25,
+            seq: 26,
+            through: 9,
+            changes: vec![Change::Figures(Shown {
+                generation: 3,
+                pictures: vec![
+                    Some(Picture {
+                        bitmap: 88,
+                        width: 700,
+                        height: 300,
+                        ink: true,
+                    }),
+                    None,
+                    None,
+                    None,
+                ],
+                notes: vec![
+                    (1, Note::Drawing),
+                    (2, Note::Failed("Undefined control sequence".into())),
+                    (3, Note::Missing),
+                ],
+            })],
         })),
     ]
 }
@@ -3660,6 +3769,13 @@ fn golden_project_tasks() -> Vec<Either> {
         }))
     };
     vec![
+        Either::Client(ClientMsg::Act(Act {
+            epoch: 3,
+            serial: 5,
+            target: 7,
+            revision: 4,
+            action: Action::OpenInBrowser(12),
+        })),
         act(6, TaskPress::List),
         Either::Server(ServerMsg::Delta(Delta {
             epoch: 3,
@@ -4177,6 +4293,7 @@ fn the_state_conversation_reads_back_as_it_was_written() {
         .chain(golden_preview())
         .chain(golden_notebook())
         .chain(golden_figures())
+        .chain(golden_paper())
         .chain(golden_layouts())
         .chain(golden_badge())
         .chain(restart_refused())
@@ -4487,6 +4604,7 @@ fn a_shell_reads_across_1_13_and_1_16_both_ways() {
     use cellix_wire::state::{Shell, Tab};
     let new = Shell {
         memory_tip: Some("Memory short".into()),
+        page_numbers: true,
         changed_files: 7,
         waits: Some(Box::new(cellix_wire::state::Waits(
             "rust-analyzer: indexing".into(),
@@ -4575,6 +4693,7 @@ fn a_shell_reads_across_1_13_and_1_16_both_ways() {
         back,
         Shell {
             memory_tip: None,
+            page_numbers: false,
             changed_files: 0,
             waits: None,
             vim: false,

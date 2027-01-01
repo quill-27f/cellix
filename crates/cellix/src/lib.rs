@@ -111,7 +111,7 @@ mod transfer;
 mod wake;
 pub(crate) use cellix_components::wheel;
 mod workspaces;
-mod zoom;
+pub(crate) use cellix_components::zoom;
 
 pub use app::App;
 pub use terminal::{Options, run};

@@ -569,6 +569,9 @@ In order, each merged and verified alone:
 7. Long documents from the middle.
 8. Papers: numbers, citations and references. Until then `.tex` stays source, since a wrong
    citation number is worse than none.
+   Done (1.107, `cellix_wire::paper`): the host reads the project and sends its macros, theorems,
+   counters, labels and cited references beside the text, and the window numbers from those. It
+   builds what only LaTeX can draw, and only from lines the file itself has.
 9. Notebooks with their saved outputs, then running cells. The server sends what stands under each
    cell (`cellix_wire::notebook`) in the batch of the text that numbered the cells, so no result
    lands under another cell. Pictures are the kernel's words for them until step 4.

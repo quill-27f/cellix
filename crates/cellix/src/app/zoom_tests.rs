@@ -714,7 +714,7 @@ fn a_step_past_what_the_rows_hold_is_greyed() {
     let says_why = grid
         .paint
         .iter()
-        .filter(|p| matches!(p, Paint::Text { text, .. } if text == super::zooming::TOO_LARGE))
+        .filter(|p| matches!(p, Paint::Text { text, .. } if text == crate::zoom::TOO_LARGE))
         .count();
     assert_eq!(says_why, 1, "the first greyed step says why, once");
     // Reset has its key at its end.

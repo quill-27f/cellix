@@ -35,6 +35,7 @@ pub mod machine;
 mod msg;
 pub mod notebook;
 pub mod page;
+pub mod paper;
 pub mod ports;
 pub mod preview;
 pub mod problems;

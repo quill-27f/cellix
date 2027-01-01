@@ -5,6 +5,7 @@
 
 use std::rc::Rc;
 
+use cellix_input::Command;
 use cellix_render::{Bounds, Font, Grid, Measure, Paint, Rect, Style, UNIT};
 
 /// The sizes a press steps through, in percent, as browsers and VS Code step.
@@ -17,7 +18,7 @@ pub const NORMAL: u16 = 100;
 /// page went to 150% on Airy rows, where an inline formula reached into the next line, a
 /// table's words came 3 px from its rules and code's 6 px from the caret's band (the zoom's
 /// ui-expert review): a row keeps 8 px of air over and under its ink at 0.7.
-pub(crate) const FILLS_ROW: f32 = 0.7;
+pub const FILLS_ROW: f32 = 0.7;
 
 /// The next size from `zoom` going up or down, kept between the smallest step and `most`,
 /// or None where it's already there.
@@ -29,6 +30,60 @@ pub fn step(zoom: u16, up: bool, most: u16) -> Option<u16> {
     };
     let next = next.min(most.max(NORMAL.min(zoom)));
     (next != zoom).then_some(next)
+}
+
+/// The first row of the bar's zoom menu.
+pub const RESET: &str = "Reset to 100%";
+/// What the first step larger than the rows hold says at its end, greyed: why, and where
+/// Row height is.
+pub const TOO_LARGE: &str = "needs taller rows: Settings";
+/// The bar's zoom under the pointer: what a press on it does, and the keys that do the same.
+pub const TIP: &str = "Choose a zoom: Ctrl+= in, Ctrl+- out, Ctrl+0 resets";
+
+/// What zooming says on the cell tier, where the terminal's own zoom sizes the letters.
+pub fn on_cells(command: Command) -> &'static str {
+    match command {
+        Command::ZoomOut => "Use the terminal's own zoom. Press Cmd or Ctrl with -",
+        Command::ResetZoom => "Use the terminal's own zoom. Press Cmd or Ctrl with 0",
+        _ => "Use the terminal's own zoom. Press Cmd or Ctrl with +",
+    }
+}
+
+/// What a press or a pick past the largest these rows hold says, and where there's room.
+pub fn too_large(most: u16) -> String {
+    if most <= NORMAL {
+        "Words can't be set larger on rows the terminal's height: Settings, Appearance, Row \
+         height: Airy gives them room"
+            .to_string()
+    } else {
+        format!(
+            "{most}% is as large as these rows hold: taller rows, in Settings, Appearance, \
+             give the words more room"
+        )
+    }
+}
+
+/// The size `command` takes a file to, from the one `asked` for and `shown`, its rows holding
+/// `most`; or what to say where it changes nothing.
+pub fn pressed(command: Command, (asked, shown, most): (u16, u16, u16)) -> Result<u16, String> {
+    let next = match command {
+        Command::ResetZoom => (shown != NORMAL || asked != NORMAL).then_some(NORMAL),
+        _ => step(shown, command == Command::ZoomIn, most),
+    };
+    next.ok_or_else(|| match command {
+        Command::ZoomIn => too_large(most),
+        Command::ZoomOut => format!("{shown}% is the smallest. Ctrl+0 resets the zoom"),
+        _ => "The file is at its own size".to_string(),
+    })
+}
+
+/// What's said once a file is at `size`: the bar says the size itself, so how to undo it.
+pub fn set_to(size: u16) -> &'static str {
+    if size == NORMAL {
+        "The file is at its own size again"
+    } else {
+        "Ctrl+0 resets the zoom"
+    }
 }
 
 /// The largest step whose words of `em` rows (at 100%) still fit a row.

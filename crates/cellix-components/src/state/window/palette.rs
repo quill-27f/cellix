@@ -25,7 +25,7 @@ use cellix_wire::state::{
 };
 use cellix_wire::{Input, MouseKind};
 
-use crate::commands::{COMMANDS, id_of, on_review, on_window, on_workspace};
+use crate::commands::{COMMANDS, id_of, on_machine, on_review, on_window, on_workspace};
 use crate::field::TextBox;
 use crate::palette::{self, Row, Shown, command_parts, command_rank};
 use crate::theme::Theme;
@@ -90,6 +90,7 @@ fn offered(command: Command, settings: bool, review: bool, setup: bool) -> bool 
         return setup;
     }
     on_workspace(command)
+        || on_machine(command)
         || (settings && on_window(command))
         || on_panes(command)
         || on_notebook(command)
@@ -105,6 +106,15 @@ fn offered(command: Command, settings: bool, review: bool, setup: bool) -> bool 
                 | NextTab
                 | PreviousTab
                 | TogglePanel
+                | ShowAgents
+                | CloseDock
+                | OpenInBrowser
+                | DocumentNotes
+                | ZoomIn
+                | ZoomOut
+                | ResetZoom
+                | AcceptProposal
+                | RejectProposal
                 | ToggleComment
                 | DuplicateLine
                 | ToggleWordWrap
@@ -1150,6 +1160,30 @@ impl Window {
         if command == Command::GoToLine {
             return self.key_command(replica, command);
         }
+        if matches!(command, Command::AcceptProposal | Command::RejectProposal) {
+            return Some(self.answer_proposal(replica, command == Command::AcceptProposal));
+        }
+        if matches!(
+            command,
+            Command::ZoomIn | Command::ZoomOut | Command::ResetZoom
+        ) {
+            self.zoom(replica, command);
+            return Some(Vec::new());
+        }
+        if command == Command::OpenInBrowser {
+            return Some(
+                (self.kept_from_file(replica, command))
+                    .unwrap_or_else(|| self.open_in_browser(replica)),
+            );
+        }
+        if command == Command::CloseDock {
+            self.side.put_away();
+            return Some(Vec::new());
+        }
+        // Shows and hides the side pane, as on frames.
+        if command == Command::ShowAgents {
+            return Some(self.toggle_side(replica));
+        }
         if command == Command::ShowAgentTask {
             return Some(self.show_task(replica));
         }
@@ -1425,12 +1459,15 @@ impl Window {
             }
             _ => match id_of(command) {
                 Some(id) => {
-                    let target =
-                        if on_workspace(command) || on_window(command) || on_review(command) {
-                            SHELL
-                        } else {
-                            self.file().unwrap_or(SHELL)
-                        };
+                    let target = if on_workspace(command)
+                        || on_machine(command)
+                        || on_window(command)
+                        || on_review(command)
+                    {
+                        SHELL
+                    } else {
+                        self.file().unwrap_or(SHELL)
+                    };
                     let mut out = beside;
                     out.extend(self.act_on(replica, target, Action::Command(id.into())));
                     if crate::commands::on_setup(command) {
@@ -1461,10 +1498,26 @@ mod tests {
         {
             let itself = matches!(
                 command,
-                FindInFile | ReplaceInFile | SelectAll | NextTab | PreviousTab | TogglePanel
+                FindInFile
+                    | ReplaceInFile
+                    | SelectAll
+                    | NextTab
+                    | PreviousTab
+                    | TogglePanel
+                    | ShowAgents
+                    | CloseDock
+                    | OpenInBrowser
+                    | ZoomIn
+                    | ZoomOut
+                    | ResetZoom
             ) || on_panes(*command)
                 || on_notebook(*command);
             let runs = runs(*command);
+            // Answered on the page that shows it, never by name alone.
+            if matches!(command, AcceptProposal | RejectProposal) {
+                assert_eq!(runs, Runs::Unseen, "{title}");
+                continue;
+            }
             assert_eq!(itself, runs == Runs::Nowhere, "{title}");
             assert_ne!(runs, Runs::Unseen, "{title}");
         }

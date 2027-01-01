@@ -2592,6 +2592,8 @@ fn the_palette_runs_a_command_on_the_file_in_front() {
     assert!(lines[at + 1].contains("Edit: Undo"), "{shown}");
     assert!(lines[at + 2].contains("OTHER COMMANDS"), "{shown}");
     // Down steps over the heading to the first of the other commands.
+    // It's Accept Proposed Change, which only a server of this version takes.
+    f.replica.minor = cellix_wire::MINOR;
     f.key(Key::Down, false);
     f.key(Key::Enter, false);
     let first = commands(&f);
@@ -3440,6 +3442,25 @@ fn a_state_file_an_agent_opens_leaves_the_keyboard_with_the_agent() {
     assert_eq!(f.window.active(), Some(B));
     assert!(!f.window.side.maximized && f.window.side.focused);
     assert!(f.window.layout().panes[0].w > 0);
+}
+
+/// Close Side Pane hides it and leaves it hidden; Show Agents hides and shows it, as on frames.
+#[test]
+fn the_side_pane_is_hidden_and_shown_by_name() {
+    use cellix_input::Command;
+    let mut f = with_program();
+    f.draw();
+    assert!(f.window.layout().side.is_some());
+    for (command, shown) in [
+        (Command::CloseDock, false),
+        (Command::CloseDock, false),
+        (Command::ShowAgents, true),
+        (Command::ShowAgents, false),
+    ] {
+        assert!(f.window.run_command(&mut f.replica, command).is_some());
+        f.draw();
+        assert_eq!(f.window.layout().side.is_some(), shown, "{command:?}");
+    }
 }
 
 /// The side pane stands at the window's right, beside the editor, as the frame route's does:

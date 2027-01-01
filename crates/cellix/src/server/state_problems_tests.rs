@@ -168,3 +168,34 @@ fn a_problem_gone_since_it_was_shown_opens_nothing_else() {
     assert!(app.state_problem_press(press(1, "Missing end")).is_err());
     assert!(app.state_problem_press(press(2, "Missing end")).is_ok());
 }
+
+/// The status row says what the problem on the caret's line is, until the caret leaves it.
+#[test]
+fn a_state_windows_status_row_says_the_problem_on_its_line() {
+    let (dir, mut core) = core_with(&[("a.txt", "one\ntwo\nthree\n")]);
+    let path = dir.path().canonicalize().unwrap().join("a.txt");
+    let mut a = StateClient::attach(&mut core, (120, 30));
+    let found = vec![found(1, 1, "Undefined word"), found(1, 2, "Another")];
+    core.app_mut().put_diagnostics(path.clone(), found);
+    settle_until(&mut core, &mut [&mut a], |c| {
+        c[0].state.replica.shell.problems == (1, 1)
+    });
+    a.draw();
+    let says = |a: &StateClient| a.grid.row_text(29).contains("Undefined word");
+    assert!(!says(&a), "{}", a.grid.text());
+    a.key(Key::Down, false);
+    a.draw();
+    assert!(says(&a), "{}", a.grid.text());
+    a.key(Key::Down, false);
+    a.draw();
+    assert!(!says(&a), "{}", a.grid.text());
+    a.key(Key::Up, false);
+    a.draw();
+    assert!(says(&a), "{}", a.grid.text());
+    core.app_mut().put_diagnostics(path, Vec::new());
+    settle_until(&mut core, &mut [&mut a], |c| {
+        c[0].state.replica.shell.problems == (0, 0)
+    });
+    a.draw();
+    assert!(!says(&a), "{}", a.grid.text());
+}
