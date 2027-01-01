@@ -4,16 +4,18 @@
 //! move in; what changes the workspace goes out through the window.
 
 use std::collections::HashMap;
+use std::rc::Rc;
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
-use cellix_render::{Bounds, Grid, Rect, RegionKind, Style, region};
+use cellix_render::{Bounds, Grid, Icon, Rect, RegionKind, Rgb, Style, region};
 use cellix_wire::Key;
-use cellix_wire::state::{Edited, Lines, Match, ObjectId, Run, Token};
+use cellix_wire::state::{Edited, Fold, Lines, Match, ObjectId, Run, Token};
 
+use super::folds::{Folded, Hidden, region as fold_region};
 use super::token_colour;
 use super::wrapped::{Row, TAB, Wrapped};
-use crate::code_rows::width_of;
+use crate::code_rows::{is_closer, width_of};
 use crate::diagnostics;
 use crate::look::Look;
 use crate::margin;
@@ -92,7 +94,24 @@ pub struct Pane {
     /// Columns in a level of its document's indentation, and a tab's stop, as its server
     /// says; 0 where it doesn't.
     pub(super) indent: usize,
+    /// What's folded in each document it has shown.
+    folded: HashMap<ObjectId, Folded>,
+    /// Where a press folds or opens, in its code's columns, by the header's line: each
+    /// region's chevron and each fold's chip, as last drawn.
+    fold_spots: Vec<(Rect, u32)>,
+    /// Where its document's code folds, as it last followed it.
+    regions: Option<(ObjectId, Rc<[Fold]>)>,
+    /// The most headers kept over its top, as its server says, and those last drawn there.
+    pub(super) sticky: usize,
+    pins: Vec<u32>,
+    /// The caret was brought into view before the headers over the top were known.
+    unclear: bool,
+    /// The pointer's cell on the screen, for the chevrons it brings up beside the code.
+    pub(super) hover: Option<(u16, u16)>,
 }
+
+/// Nothing folded away.
+static OPEN: Hidden = Hidden::NONE;
 
 /// The cells `glyph` takes from display column `at`, with a tab's stops every `tab`. Grid
 /// shows any other control character as one cell.
@@ -179,6 +198,7 @@ impl Pane {
     pub fn keep(&mut self, open: &[ObjectId]) {
         self.views.retain(|id, _| open.contains(id));
         self.zooms.retain(|id, _| open.contains(id));
+        self.folded.retain(|id, _| open.contains(id));
     }
 
     /// The size `id` is asked at here, in percent of its own.
@@ -206,15 +226,226 @@ impl Pane {
         left + (x - left) / self.scale.unwrap_or(1.0)
     }
 
+    /// The lines folded away in the document it shows.
+    pub(super) fn hidden(&self) -> &Hidden {
+        (self.doc.and_then(|id| self.folded.get(&id))).map_or(&OPEN, |f| &f.hidden)
+    }
+
+    /// Folds the regions these lines of `doc` head. A caret inside one goes to the end of the
+    /// line it stands on.
+    pub(super) fn fold(&mut self, doc: &Doc, lines: impl Iterator<Item = u32>) {
+        let Some(id) = self.doc else {
+            return;
+        };
+        let folded = self.folded.entry(id).or_default();
+        folded.fold(doc, lines);
+        let hidden = folded.hidden.clone();
+        (self.additional)
+            .retain(|(a, b)| hidden.around(a.0).is_none() && hidden.around(b.0).is_none());
+        if let Some((header, _)) = hidden.around(self.view().caret.0) {
+            let end = doc.line(header).map_or(usize::MAX, |t| t.chars().count());
+            self.place((header, end), false);
+        }
+        self.clamp(doc);
+    }
+
+    /// Opens the folds of `doc` whose header and last line pass `which`.
+    pub(super) fn unfold(&mut self, doc: &Doc, which: impl Fn(u32, u32) -> bool) {
+        if let Some(folded) = self.doc.and_then(|id| self.folded.get_mut(&id)) {
+            folded.open(doc, which);
+        }
+        self.clamp(doc);
+    }
+
+    /// Folds the region `line` heads, or opens it.
+    pub(super) fn toggle_fold(&mut self, doc: &Doc, line: u32) {
+        if self.folds_at(line) {
+            self.unfold(doc, |start, _| start == line);
+        } else {
+            self.fold(doc, std::iter::once(line));
+        }
+    }
+
+    /// Whether the region `line` heads is folded.
+    pub(super) fn folds_at(&self, line: u32) -> bool {
+        (self.doc.and_then(|id| self.folded.get(&id))).is_some_and(|f| f.holds(line))
+    }
+
+    /// Folds the same as `from` does of the document they both show.
+    pub(super) fn fold_as(&mut self, from: &Pane) {
+        if let Some(id) = self.doc
+            && let Some(folded) = from.folded.get(&id)
+        {
+            self.folded.insert(id, folded.clone());
+        }
+    }
+
+    /// The header of the fold a press at this spot folds or opens, as last drawn.
+    pub(super) fn fold_spot(&self, x: f32, y: u16) -> Option<u32> {
+        if !self.area().contains(x as u16, y) {
+            return None;
+        }
+        let x = self.in_columns(x).max(0.0) as u16;
+        let spot = self.fold_spots.iter().find(|(r, _)| r.contains(x, y));
+        spot.map(|(_, line)| *line)
+    }
+
+    /// Follows its folds through what changed in `doc`, and opens any its caret or the other
+    /// end of a selection has landed in, as after a search or a jump.
+    fn follow_folds(&mut self, doc: &Doc) {
+        let view = self.view();
+        self.regions = self.doc.map(|id| (id, doc.folds.clone()));
+        let Some(folded) = self.doc.and_then(|id| self.folded.get_mut(&id)) else {
+            return;
+        };
+        folded.follow(doc);
+        let extra = self.additional.iter().flat_map(|(a, b)| [a.0, b.0]);
+        let carets = [view.caret.0].into_iter().chain(view.anchor.map(|a| a.0));
+        for line in carets.chain(extra) {
+            while folded.hidden.around(line).is_some() {
+                folded.open(doc, |start, end| start < line && line <= end);
+            }
+        }
+    }
+
+    /// Scrolls no further than it must to have `line` in view, where no line wraps.
+    fn bring(&mut self, line: u32) {
+        let (rows, hidden) = (self.rows(), self.hidden());
+        let (row, top) = (hidden.row(line), hidden.row(self.view().top));
+        if row < top {
+            self.put_line(line);
+        } else if row >= top + rows {
+            self.put_line(hidden.line(row + 1 - rows));
+        }
+        if self.wrapped.is_none() {
+            self.clear_of_pins();
+        }
+    }
+
+    fn put_line(&mut self, top: u32) {
+        if let Some(view) = self.view_mut() {
+            view.top = top;
+        }
+    }
+
+    /// The header lines of the scopes the view from row `top` has scrolled into, outermost
+    /// first, that stay over its top rows, as the frame editor's `sticky` finds them.
+    fn pinned(&self, top: u32) -> Vec<u32> {
+        let most = self.sticky.min(usize::from(self.area().h) / 3);
+        let regions = self
+            .regions
+            .as_ref()
+            .filter(|(id, _)| Some(*id) == self.doc);
+        let Some((_, regions)) = regions.filter(|_| most > 0 && top > 0) else {
+            return Vec::new();
+        };
+        let (hidden, wrapped) = (self.hidden(), self.wrapped.as_ref());
+        let first = |line| wrapped.map_or_else(|| hidden.row(line), |w| w.index((line, 0)));
+        let last = |line| wrapped.map_or_else(|| hidden.row(line), |w| w.index((line, usize::MAX)));
+        // A scope's closing bracket isn't inside it here: with only that left in view, its
+        // header would say nothing.
+        let end = |fold: &Fold| fold.end - u32::from(fold.closed);
+        let slot = |found: &[&Fold]| top + found.len() as u32;
+        let mut found: Vec<&Fold> = Vec::new();
+        for fold in regions.iter().filter(|f| last(f.end) >= top) {
+            if found.len() == most || first(fold.start) >= slot(&found) {
+                break;
+            }
+            let outside = found.last().is_some_and(|outer| end(fold) > end(outer));
+            if !outside && last(end(fold)) > slot(&found) {
+                found.push(fold);
+            }
+        }
+        // One left out because its last line would be under its own header is in view without
+        // it: its header stays while any line of it is first under them, unless that line only
+        // closes a scope.
+        while found.len() < most {
+            let under = slot(&found);
+            let line = wrapped.map_or_else(|| hidden.line(under), |w| w.row(under).line);
+            if regions.iter().any(|f| f.closed && f.end == line) {
+                break;
+            }
+            let inner = |fold: &&Fold| {
+                (found.last()).is_none_or(|o| fold.start > o.start && end(fold) <= end(o))
+            };
+            let holds = (regions.iter().filter(inner))
+                .find(|f| first(f.start) < under && last(end(f)) >= under);
+            match holds {
+                Some(fold) => found.push(fold),
+                None => break,
+            }
+        }
+        found.into_iter().map(|f| f.start).collect()
+    }
+
+    /// Scrolls up, a row at a time, until the caret is under the headers over the top rather
+    /// than behind them: each row up either shows it or puts one more header over it.
+    fn clear_of_pins(&mut self) {
+        self.unclear = (self.regions.as_ref())
+            .is_none_or(|(id, regions)| Some(*id) != self.doc || regions.is_empty());
+        for _ in 0..12 {
+            let view = self.view();
+            let (row, top) = match &self.wrapped {
+                Some(w) => (w.index(view.caret), w.first(view)),
+                None => (self.hidden().row(view.caret.0), self.hidden().row(view.top)),
+            };
+            if top == 0 || row < top || row >= top + self.pinned(top).len() as u32 {
+                return;
+            }
+            self.put_top(top - 1);
+        }
+    }
+
+    /// Puts row `top` first.
+    fn put_top(&mut self, top: u32) {
+        let line = self.hidden().line(top);
+        if let Some(id) = self.doc {
+            let view = self.views.entry(id).or_default();
+            match &self.wrapped {
+                Some(w) => w.set_top(view, top),
+                None => view.top = line,
+            }
+        }
+    }
+
+    /// The headers over its top, as last drawn.
+    pub fn pins(&self) -> &[u32] {
+        &self.pins
+    }
+
+    /// The header drawn over row `y` of the screen.
+    pub(super) fn pin_at(&self, y: u16) -> Option<u32> {
+        self.pins
+            .get(usize::from(y.checked_sub(self.area().y)?))
+            .copied()
+    }
+
+    /// Brings a header over the top back to its own line, under those outside it, with the
+    /// caret at its first word, so its scope shows from the start.
+    pub(super) fn jump_to_pin(&mut self, doc: &Doc, line: u32) {
+        let outside = self.pins.iter().position(|l| *l == line).unwrap_or(0) as u32;
+        let text = doc.line(line).unwrap_or_default();
+        let indent = text.chars().take_while(|c| c.is_whitespace()).count();
+        self.place((line, indent), false);
+        let row = match &self.wrapped {
+            Some(w) => w.index((line, 0)),
+            None => self.hidden().row(line),
+        };
+        self.put_top(row.saturating_sub(outside));
+        self.clamp(doc);
+        self.show_caret();
+    }
+
     /// Rows of text it shows.
     pub fn rows(&self) -> u32 {
         u32::from(self.area().h.max(1))
     }
 
-    /// The lines to hold about its view, a screen either side or more the way it's going,
-    /// and those within which it needn't ask again.
+    /// The rows to hold about its view, a screen either side or more the way it's going, and
+    /// those within which it needn't ask again. They're its lines while none is folded away.
     pub fn wanted(&self, lines: u32) -> (Lines, Lines) {
-        let (top, rows) = (self.view().top, self.rows());
+        let hidden = self.hidden();
+        let (top, rows, lines) = (hidden.row(self.view().top), self.rows(), hidden.rows(lines));
         let pace = self.pace_here();
         let ahead = pace.ahead.max(1) * rows;
         let (before, after) = if pace.down {
@@ -251,7 +482,15 @@ impl Pane {
     /// screen either side; so does another document, which has its own pace. Clockless: a
     /// link that answers before the next notch never comes close, and stays at a screen.
     pub fn pace(&mut self, doc: &Doc, asked: Option<&[Lines]>) -> (Lines, Lines) {
-        let (rows, top, lines) = (self.rows(), self.view().top, doc.head.lines);
+        let hidden = self.hidden().clone();
+        let (rows, top) = (self.rows(), hidden.row(self.view().top));
+        let (all, lines) = (doc.head.lines, hidden.rows(doc.head.lines));
+        // The rows in `from..to` whose lines aren't here.
+        let missing = |from, to| {
+            let lines = hidden.lines(Lines::new(from, to)).into_iter();
+            let rows = lines.flat_map(|l| doc.missing(l));
+            rows.map(|l| Lines::new(hidden.row(l.start), hidden.row(l.end - 1) + 1))
+        };
         self.pace = self.pace_here();
         let pace = &mut self.pace;
         let ahead = pace.ahead.max(1);
@@ -259,16 +498,18 @@ impl Pane {
         let margin = if pace.down {
             let from = (top + rows).min(lines);
             let to = (from + reach).min(lines);
-            (doc.missing(Lines::new(from, to)).first()).map_or(to - from, |m| m.start - from)
+            (missing(from, to).map(|m| m.start.max(from)).min()).map_or(to - from, |m| m - from)
         } else {
             let to = top.min(lines);
             let from = to.saturating_sub(reach);
-            (doc.missing(Lines::new(from, to)).last()).map_or(to - from, |m| to - m.end)
+            (missing(from, to).map(|m| m.end.min(to)).max()).map_or(to - from, |m| to - m)
         };
         pace.least = Some(pace.least.map_or(margin, |least| least.min(margin)));
-        let (wanted, comfortable) = self.wanted(lines);
+        let (wanted, comfortable) = self.wanted(all);
         let inside = |ranges: &[Lines]| {
-            (ranges.iter()).any(|r| r.start <= comfortable.start && comfortable.end <= r.end)
+            let lines = hidden.lines(comfortable).into_iter();
+            (lines.filter(|l| l.start < l.end))
+                .all(|l| (ranges.iter()).any(|r| r.start <= l.start && l.end <= r.end))
         };
         if asked.is_some_and(inside) {
             return (wanted, comfortable);
@@ -276,15 +517,18 @@ impl Pane {
         let pace = &mut self.pace;
         // Nothing asked for yet, or a view past all of it: no outrunning to learn from, and a
         // screen either side, however far it looked before.
-        let fresh = asked
-            .is_none_or(|ranges| !(ranges.iter()).any(|r| r.start < top + rows && top < r.end));
+        let shown = Lines::new(top, (top + rows).min(lines));
+        let fresh = asked.is_none_or(|ranges| {
+            let shown = hidden.lines(shown);
+            !(ranges.iter()).any(|r| shown.iter().any(|l| r.start < l.end && l.start < r.end))
+        });
         if fresh {
             *pace = Pace {
                 doc: pace.doc,
                 asked_at: Some(top),
                 ..Pace::default()
             };
-            return (self.wanted(lines).0, comfortable);
+            return (self.wanted(all).0, comfortable);
         }
         if let Some(at) = pace.asked_at
             && at != top
@@ -293,8 +537,7 @@ impl Pane {
         }
         pace.asked_at = Some(top);
         let least = pace.least.take().unwrap_or(0);
-        let shown = Lines::new(top, (top + rows).min(lines));
-        pace.ahead = if !doc.missing(shown).is_empty() {
+        pace.ahead = if missing(shown.start, shown.end).next().is_some() {
             MOST_AHEAD
         } else if least >= rows + reach / 4 {
             (ahead - 1).max(1)
@@ -304,7 +547,7 @@ impl Pane {
         // Keep the threshold that triggered this request. Rechecking it
         // with a shorter lead could cancel the request and let the next
         // notch shorten the lead again without ever fetching new lines.
-        (self.wanted(lines).0, comfortable)
+        (self.wanted(all).0, comfortable)
     }
 
     /// Its pace in the document it shows: what it noted in another doesn't count here.
@@ -327,7 +570,8 @@ impl Pane {
                 .checked_sub(w.first(v))
                 .is_some_and(|row| row < self.rows());
         }
-        v.caret.0 >= v.top && v.caret.0 < v.top + self.rows()
+        let (row, top) = (self.hidden().row(v.caret.0), self.hidden().row(v.top));
+        row >= top && row < top + self.rows()
     }
 
     pub(super) fn set_wrap(&mut self, wrap: bool, stable: bool) {
@@ -350,18 +594,18 @@ impl Pane {
 
     pub(super) fn wrapped_rows(&mut self, doc: &Doc) -> Option<&mut Wrapped> {
         let tab = self.tab_width();
+        let id = self.doc?;
         let wrap = self.wrapped.as_mut()?;
-        wrap.lay_out(
-            self.doc?,
-            doc,
-            self.text_right.saturating_sub(self.text_left),
-            tab,
-        );
+        let hidden = self.folded.get(&id).map_or(&OPEN, |f| &f.hidden);
+        let width = self.text_right.saturating_sub(self.text_left);
+        wrap.lay_out((id, doc), width, tab, hidden);
         Some(wrap)
     }
 
     /// Keeps the scroll, caret and selection inside the document.
     pub fn clamp(&mut self, doc: &Doc) {
+        self.follow_folds(doc);
+        let hidden = self.hidden().clone();
         let rows = if self.wrapped.is_some() {
             1
         } else {
@@ -371,9 +615,9 @@ impl Pane {
             return;
         };
         let last = doc.head.lines.saturating_sub(1);
-        view.top = view
-            .top
-            .min(doc.head.lines.saturating_sub(rows.min(doc.head.lines)));
+        let total = hidden.rows(doc.head.lines);
+        let top = hidden.row(view.top).min(total.saturating_sub(rows));
+        view.top = hidden.line(top);
         view.caret.0 = view.caret.0.min(last);
         if let Some(text) = doc.line(view.caret.0) {
             view.caret.1 = view.caret.1.min(text.chars().count());
@@ -383,6 +627,9 @@ impl Pane {
             if let Some(text) = doc.line(anchor.0) {
                 anchor.1 = anchor.1.min(text.chars().count());
             }
+        }
+        if self.unclear && !doc.folds.is_empty() && self.sticky > 0 {
+            self.clear_of_pins();
         }
     }
 
@@ -411,7 +658,7 @@ impl Pane {
             let index = top + u32::from(row);
             let part = self.wrapped.as_ref().map_or_else(
                 || Row {
-                    line: index,
+                    line: self.hidden().line(index),
                     end: usize::MAX,
                     ..Default::default()
                 },
@@ -582,10 +829,16 @@ impl Pane {
         let mut view = self.view();
         let (mut top, total) = if let Some(wrap) = self.wrapped_rows(doc) {
             view.left = 0;
+            let reveal = wrap.reveal;
             wrap.align(&mut view, doc.head.lines, height);
-            let rows = (wrap.first(view), wrap.total(doc.head.lines));
+            let total = wrap.total(doc.head.lines);
             self.views.insert(id, view);
-            rows
+            if reveal {
+                self.clear_of_pins();
+                view = self.view();
+            }
+            let wrap = self.wrapped.as_ref().expect("wrapped");
+            (wrap.first(view), total)
         } else {
             let width = usize::from(right.saturating_sub(self.text_left));
             if let Some(text) = doc.line(view.caret.0) {
@@ -599,7 +852,8 @@ impl Pane {
                 }
                 self.views.insert(id, view);
             }
-            (view.top, doc.head.lines)
+            let hidden = self.hidden();
+            (hidden.row(view.top), hidden.rows(doc.head.lines))
         };
         let marks = finding.map(|f| (f.matches.as_slice(), f.current));
         if let Some(m) = current.filter(|_| reveal) {
@@ -615,7 +869,7 @@ impl Pane {
                     if let Some(w) = &self.wrapped {
                         w.set_top(&mut view, top);
                     } else {
-                        view.top = top;
+                        view.top = self.hidden().line(top);
                     }
                     self.views.insert(id, view);
                 } else {
@@ -658,12 +912,24 @@ impl Pane {
             fg: theme.disabled,
             ..text_style
         };
+        // The chevrons stand between the numbers and the code: a fold's always, and every
+        // other while the pointer is over the margin. A narrow pane has no room for them.
+        let lane = (room > 0).then(|| self.text_left - 1 - room);
+        let beside = self.hover.is_some_and(|(x, y)| {
+            area.contains(x, y) && self.in_columns(f32::from(x)) < f32::from(self.text_left)
+        });
+        self.fold_spots.clear();
+        self.pins = if self.lift == 0 {
+            self.pinned(top)
+        } else {
+            Vec::new()
+        };
         let mut marked_line = None;
         let mut spans = Vec::new();
-        for row in 0..area.h {
+        for row in self.pins.len() as u16..area.h {
             let visual = top + u32::from(row);
             let part = self.wrapped.as_ref().map(|w| w.row(visual));
-            let line = part.map_or(visual, |p| p.line);
+            let line = part.map_or_else(|| self.hidden().line(visual), |p| p.line);
             let start = part.map_or(0, |p| p.start);
             let end = part.map_or(usize::MAX, |p| p.end);
             let byte = part.map_or(0, |p| p.byte);
@@ -709,6 +975,17 @@ impl Pane {
             if let Some(how) = how {
                 let x = f32::from(self.text_left) - margin::BEFORE_CODE;
                 margin::draw(grid, look.measure, (x, y), how, (number_style, theme));
+            }
+            let folds = fold_region(doc, line).is_some();
+            let folded = self.hidden().end(line);
+            if folds
+                && start == 0
+                && let Some(x) = lane
+            {
+                self.fold_spots.push((Rect::new(x, y, room, 1), line));
+                if beside || folded.is_some() {
+                    draw_chevron(grid, look, (x, y), folded.is_some(), number_style);
+                }
             }
             let hits = &mut self.hits[row as usize];
             let mut ink = self.ink.get_mut(usize::from(row));
@@ -861,6 +1138,11 @@ impl Pane {
                             }
                         }
                     }
+                    if let Some(last) = folded.filter(|_| end == usize::MAX && x + 3 <= right) {
+                        self.fold_spots.push((Rect::new(x, y, 3, 1), line));
+                        draw_chip(grid, look, (x, y), right, line_style);
+                        draw_closer(grid, (doc, last), (x + 3, y), right, (line_style, theme));
+                    }
                     hits.push(after.min(end.saturating_sub(1)));
                     // A line down each level of indentation, as on frames.
                     let level = if start > 0 {
@@ -905,11 +1187,77 @@ impl Pane {
                 grid.wash(shape, 10, tint, Some(theme.bracket_ring()));
             }
         }
+        for (row, line) in std::mem::take(&mut self.pins).into_iter().enumerate() {
+            self.pins.push(line);
+            let y = area.y + row as u16;
+            let ends = (view.left, right);
+            self.draw_pin(
+                grid,
+                theme,
+                (doc, line, tab),
+                (area, y),
+                ends,
+                usize::from(digits),
+            );
+            if let Some(x) = lane {
+                self.fold_spots.push((Rect::new(x, y, room, 1), line));
+                if beside {
+                    draw_chevron(grid, look, (x, y), false, theme.gutter);
+                }
+            }
+        }
+        if let Some(last) = self.pins.len().checked_sub(1) {
+            draw_pins_edge(grid, look, area, area.y + last as u16);
+        }
         self.caret = self.caret.filter(|(x, _)| *x < right);
         if focused && keys {
             grid.cursor = self.caret;
         }
         (total, top)
+    }
+
+    /// A header over the top, at `y`: its number, and its words in their colours.
+    fn draw_pin(
+        &self,
+        grid: &mut Grid,
+        theme: &Theme,
+        (doc, line, tab): (&Doc, u32, usize),
+        (area, y): (Rect, u16),
+        (left, right): (usize, u16),
+        digits: usize,
+    ) {
+        grid.fill(Rect::new(area.x, y, area.w, 1), theme.text);
+        let number = format!("{:>w$}", line + 1, w = digits + 1);
+        grid.put_str(area.x, y, &number, theme.gutter, self.text_left);
+        let Some(text) = doc.line(line) else {
+            let missing = Style {
+                fg: theme.disabled,
+                ..theme.text
+            };
+            grid.put_str(self.text_left, y, "…", missing, right);
+            return;
+        };
+        let (mut x, mut column) = (self.text_left, 0);
+        for (at, glyph) in text.grapheme_indices(true) {
+            let cells = glyph_width(glyph, column, tab);
+            column += cells;
+            if column <= left {
+                continue;
+            }
+            let run =
+                (doc.colours(line).iter()).find(|r| r.start as usize <= at && at < r.end as usize);
+            let fg = run.map_or(theme.text.fg, |r| token_colour(theme, r.token));
+            let style = Style { fg, ..theme.text };
+            let shown = cells.min(column - left);
+            x = if glyph == "\t" || shown < cells {
+                grid.put_str(x, y, &" ".repeat(shown), style, right)
+            } else {
+                grid.put_str(x, y, glyph, style, right)
+            };
+            if x >= right {
+                break;
+            }
+        }
     }
 
     /// The column its code starts at, as last drawn.
@@ -941,7 +1289,10 @@ impl Pane {
         let at = y - area.y;
         let view = self.view();
         let line = self.wrapped.as_ref().map_or_else(
-            || view.top + u32::from(at),
+            || {
+                let hidden = self.hidden();
+                hidden.line(hidden.row(view.top) + u32::from(at))
+            },
             |wrap| wrap.row(wrap.first(view) + u32::from(at)).line,
         );
         let hits = self.hits.get(at as usize)?;
@@ -962,18 +1313,19 @@ impl Pane {
     }
 
     pub fn visual_total(&self, lines: u32) -> u32 {
-        self.wrapped.as_ref().map_or(lines, |w| w.total(lines))
+        (self.wrapped.as_ref()).map_or_else(|| self.hidden().rows(lines), |w| w.total(lines))
     }
     pub fn scroll_to(&mut self, total: u32, first: u32) {
         self.lift = 0;
         let first = first.min(self.visual_total(total).saturating_sub(self.rows()));
         if let Some(id) = self.doc {
+            let top = self.hidden().line(first);
             let view = self.views.entry(id).or_default();
             if let Some(w) = &mut self.wrapped {
                 w.reveal = false;
                 w.set_top(view, first);
             } else {
-                view.top = first;
+                view.top = top;
             }
         }
     }
@@ -997,9 +1349,12 @@ impl Pane {
             return;
         }
         let rows = self.rows();
-        let most = total.saturating_sub(rows.min(total));
+        let most = self.visual_total(total).saturating_sub(rows);
+        let from = self.hidden().row(self.view().top);
+        let top = (i64::from(from) + lines).clamp(0, i64::from(most)) as u32;
+        let top = self.hidden().line(top);
         if let Some(view) = self.view_mut() {
-            view.top = (i64::from(view.top) + lines).clamp(0, i64::from(most)) as u32;
+            view.top = top;
         }
     }
 
@@ -1015,15 +1370,22 @@ impl Pane {
             let next = w.vertical(doc, w.index((line, column)), key);
             return doc.line(next.line).is_some();
         }
-        let last = doc.head.lines.saturating_sub(1);
         let measured = match key {
             Key::Home => return true,
             Key::Left if column == 0 => line.checked_sub(1),
-            Key::Up => Some(line.saturating_sub(1)),
-            Key::Down => Some((line + 1).min(last)),
+            Key::Up => Some(self.beside(doc, line).0),
+            Key::Down => Some(self.beside(doc, line).1),
             _ => Some(line),
         };
         measured.is_none_or(|line| doc.line(line).is_some())
+    }
+
+    /// The lines shown above and below `line`, past what's folded away.
+    pub(super) fn beside(&self, doc: &Doc, line: u32) -> (u32, u32) {
+        let hidden = self.hidden();
+        let (row, rows) = (hidden.row(line), hidden.rows(doc.head.lines));
+        let below = (row + 1).min(rows.saturating_sub(1));
+        (hidden.line(row.saturating_sub(1)), hidden.line(below))
     }
 
     pub fn step(&mut self, doc: &Doc, key: Key, extend: bool) {
@@ -1039,7 +1401,7 @@ impl Pane {
                 return;
             }
         }
-        let rows = self.rows();
+        let (above, below) = self.beside(doc, from.0);
         let Some(view) = self.view_mut() else {
             return;
         };
@@ -1057,8 +1419,8 @@ impl Pane {
                 line += 1;
                 column = 0;
             }
-            Key::Up => line = line.saturating_sub(1),
-            Key::Down => line = (line + 1).min(last),
+            Key::Up => line = above,
+            Key::Down => line = below,
             Key::Home => column = 0,
             Key::End => column = len(line),
             _ => {}
@@ -1068,11 +1430,9 @@ impl Pane {
         view.anchor = extend.then_some(anchor);
         view.caret = (line, column);
         view.whole = None;
-        if line < view.top {
-            view.top = line;
-        } else if line >= view.top + rows {
-            view.top = line + 1 - rows;
-        }
+        // Into a fold, as Left from the line after one: it opens first.
+        self.follow_folds(doc);
+        self.bring(line);
     }
 
     pub fn select_all(&mut self, doc: &Doc) {
@@ -1145,14 +1505,7 @@ impl Pane {
         if let Some(w) = &mut self.wrapped {
             w.reveal = true;
         }
-        let rows = self.rows();
-        if let Some(view) = self.view_mut() {
-            if view.caret.0 < view.top {
-                view.top = view.caret.0;
-            } else if view.caret.0 >= view.top + rows {
-                view.top = view.caret.0 + 1 - rows;
-            }
-        }
+        self.bring(self.view().caret.0);
     }
 
     /// After an edit: the caret to `at`, the selection gone, and the caret in view.
@@ -1164,14 +1517,14 @@ impl Pane {
             w.reset_goal();
             w.reveal = true;
         }
-        let rows = self.rows();
         if let Some(view) = self.view_mut() {
             view.caret = at;
             view.anchor = None;
             view.whole = None;
-            if at.0 >= view.top + rows {
-                view.top = at.0 + 1 - rows;
-            }
+        }
+        let hidden = self.hidden();
+        if hidden.row(at.0) >= hidden.row(self.view().top) + self.rows() {
+            self.bring(at.0);
         }
     }
 
@@ -1286,4 +1639,83 @@ fn pair_at(doc: &Doc, (line, column): (u32, usize)) -> [Option<(u32, u32)>; 2] {
             })
     };
     [Some((line, at)), partner]
+}
+
+/// A fold's chevron, in its own lane, in the text's colour so it doesn't read as part of the
+/// number.
+fn draw_chevron(grid: &mut Grid, look: Look, (x, y): (u16, u16), folded: bool, style: Style) {
+    let (icon, fallback) = if folded {
+        (Icon::ChevronRight, "›")
+    } else {
+        (Icon::ChevronDown, "⌄")
+    };
+    let fg = look.theme.text.fg;
+    let nudge = if look.measure.in_cells() { 0.0 } else { 0.3 };
+    let style = Style { fg, ..style };
+    grid.glyph(f32::from(x) + nudge, y, icon, fg, fallback, style);
+}
+
+/// A folded region's ⋯ after its header's text, over a row in `ground`.
+fn draw_chip(grid: &mut Grid, look: Look, (x, y): (u16, u16), right: u16, ground: Style) {
+    let (theme, cells) = (look.theme, look.measure.in_cells());
+    let chip = Style {
+        fg: theme.text.fg,
+        bg: theme.fold_chip(),
+        painted: !cells,
+        ..ground
+    };
+    grid.put_str(x, y, " ⋯ ", chip, right);
+    if !cells {
+        // One rounded shape, clear of the braces either side, and under paint the cells stay
+        // the line's colour, so only the pill shows.
+        let (x, y) = (f32::from(x), f32::from(y));
+        let pill = Bounds::cells(x + 0.2, y + 0.14, 2.6, 0.72);
+        grid.panel(pill, 22, Some(theme.fold_chip()), None);
+        grid.centred_text(x + 1.5, y, "⋯", theme.text.fg, 100);
+        let bg = ground.bg;
+        grid.set_style(Rect::new(x as u16, y as u16, 3, 1), |s| Style { bg, ..s });
+    }
+}
+
+/// The closing bracket a fold took in, line `last` of `doc`, after its chip, each in the
+/// colour it has unfolded.
+fn draw_closer(
+    grid: &mut Grid,
+    (doc, last): (&Doc, u32),
+    (mut x, y): (u16, u16),
+    right: u16,
+    (ground, theme): (Style, &Theme),
+) {
+    let Some(text) = doc.line(last).filter(|text| is_closer(text)) else {
+        return;
+    };
+    let indent = text.len() - text.trim_start().len();
+    for (at, glyph) in text.trim().grapheme_indices(true) {
+        let at = (indent + at) as u32;
+        let run = (doc.colours(last).iter()).find(|r| r.start <= at && at < r.end);
+        let fg = run.map_or(ground.fg, |r| token_colour(theme, r.token));
+        x = grid.put_str(x, y, glyph, Style { fg, ..ground }, right);
+    }
+}
+
+/// The edge under the last header over the top, at row `last`: a line on cells, and on pixels
+/// a soft shadow about 4 px deep, with a hairline on the dark sheet, where that hardly shows.
+fn draw_pins_edge(grid: &mut Grid, look: Look, area: Rect, last: u16) {
+    if look.measure.in_cells() {
+        grid.set_style(Rect::new(area.x, last, area.w, 1), |style| Style {
+            underline: true,
+            ..style
+        });
+        return;
+    }
+    let (x, below, w) = (f32::from(area.x), f32::from(last + 1), f32::from(area.w));
+    let light = look.theme.is_light();
+    let alphas = if light { [34, 18, 8] } else { [70, 40, 18] };
+    for (n, alpha) in alphas.into_iter().enumerate() {
+        let band = Bounds::cells(x, below + n as f32 * 0.04, w, 0.04);
+        grid.wash(band, 0, (Rgb(0, 0, 0), alpha), None);
+    }
+    if !light {
+        grid.hairline(Bounds::cells(x, below, w, 0.0), look.theme.border);
+    }
 }

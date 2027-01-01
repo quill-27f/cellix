@@ -37474,7 +37474,7 @@ mod todos_tests;
 #[cfg(test)]
 mod tree_select_tests;
 #[cfg(test)]
-mod view_tests;
+pub(crate) mod view_tests;
 #[cfg(test)]
 mod views_tests;
 #[cfg(test)]

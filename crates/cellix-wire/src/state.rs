@@ -308,6 +308,17 @@ pub struct EditedLines {
     pub how: Edited,
 }
 
+/// A region of code that folds (1.107): line `start` stays, and `start + 1..=end` hide.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Fold {
+    pub start: u32,
+    pub end: u32,
+    /// Its last line is only the bracket that closes it.
+    pub closed: bool,
+    /// Stands for what the first line says, so a fold is known again where that line moves.
+    pub key: u32,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Edited {
     Added,
@@ -558,6 +569,9 @@ pub struct Facts {
     /// Wrap source lines at each pane's width (1.107).
     #[serde(default, skip_serializing_if = "is_false")]
     pub wrap: bool,
+    /// The most scope headers that stay over the top of its code (1.107).
+    #[serde(default)]
+    pub sticky: u8,
 }
 
 /// The active document's word count and this window's selection, since 1.89.
@@ -765,6 +779,8 @@ pub struct Waits(pub String);
 pub const VIM_SINCE: u16 = 107;
 /// First window that wraps ordinary files on request.
 pub const WRAP_SINCE: u16 = 107;
+/// Where a file's code folds (`Change::Folds`).
+pub const FOLDS_SINCE: u16 = 107;
 
 /// First window with the card that brings a stopped program back.
 pub const REVIVE_SINCE: u16 = 107;
@@ -1088,6 +1104,13 @@ pub enum Change {
         id: ObjectId,
         revision: u64,
         words: Vec<(u32, String)>,
+    },
+    /// Where a watched file's code folds, by where each region starts, in the place of those
+    /// sent before (1.107).
+    Folds {
+        id: ObjectId,
+        revision: u64,
+        folds: Vec<Fold>,
     },
     Outline(OutlineList),
     Reviewers(Reviewers),

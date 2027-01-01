@@ -19,6 +19,7 @@ mod corner;
 mod definition;
 mod editing;
 mod finding;
+mod folds;
 mod foot;
 mod go_to_line;
 mod launch;
@@ -1199,7 +1200,23 @@ impl Window {
                 }
                 _ => pane.wanted(pane.view().top.saturating_add(2 * pane.rows())),
             };
-            let mut want = vec![range];
+            // A page's are its lines, and a pane's its rows, which leave out what's folded.
+            let mut want = match whole[i] {
+                Some(_) => vec![range],
+                None => {
+                    let (wanted, comfortable) = range;
+                    let none = Lines::new(0, 0);
+                    let lines = |rows| pane.hidden().lines(rows).into_iter();
+                    (lines(wanted).map(|l| (l, none)))
+                        .chain(lines(comfortable).map(|l| (none, l)))
+                        .collect()
+                }
+            };
+            // The headers over its top, which may be far above it.
+            want.extend(pane.pins().iter().map(|line| {
+                let line = Lines::new(*line, line + 1);
+                (line, line)
+            }));
             // The caret's line, where typing goes, though scrolled away from it, and the
             // selection's other end, which typing over it needs as much. With the line
             // either side: a move up or down measures it, and the empty line after a last
@@ -1209,6 +1226,13 @@ impl Window {
                 for line in std::iter::once(view.caret.0).chain(view.anchor.map(|a| a.0)) {
                     let end = Lines::new(line.saturating_sub(1), line.saturating_add(2));
                     want.push((end, end));
+                }
+                if let Some(doc) = replica.doc(id).filter(|_| !pane.hidden().is_empty()) {
+                    let (above, below) = pane.beside(doc, view.caret.0);
+                    for line in [above, below] {
+                        let line = Lines::new(line, line + 1);
+                        want.push((line, line));
+                    }
                 }
             }
             match shown.iter_mut().find(|(d, _)| *d == id) {
@@ -1250,7 +1274,8 @@ impl Window {
             // Keep the last request while it covers every pane's view and
             // that pane's reserve for the next round trip.
             let asked = self.watched.get(&id).is_some_and(|ranges| {
-                wants.iter().all(|(_, comfortable)| {
+                let mut wants = wants.iter().filter(|(_, c)| c.start < c.end);
+                wants.all(|(_, comfortable)| {
                     ranges
                         .iter()
                         .any(|r| r.start <= comfortable.start && comfortable.end <= r.end)
@@ -1259,7 +1284,8 @@ impl Window {
             if asked {
                 continue;
             }
-            let ranges = merged(wants.into_iter().map(|(wanted, _)| wanted).collect());
+            let wanted = wants.into_iter().map(|(wanted, _)| wanted);
+            let ranges = merged(wanted.filter(|w| w.start < w.end).collect());
             self.watched.insert(id, ranges.clone());
             out.push(Out::Send(ClientMsg::Watch(replica.watch(id, ranges))));
         }
@@ -1673,6 +1699,8 @@ impl Window {
                         && facts.is_some_and(|f| f.wrap));
                 self.panes[i].set_wrap(wrap, stable);
                 self.panes[i].indent = facts.map_or(0, |f| f.indent as usize);
+                self.panes[i].hover = hover.filter(|_| !floats);
+                self.panes[i].sticky = facts.map_or(0, |f| usize::from(f.sticky));
                 if !page {
                     self.panes[i].draw(look, &doc, *area, (focused, keys, finding), grid);
                 }
@@ -2209,6 +2237,13 @@ impl Window {
                 } else {
                     Pointer::Default
                 }
+            }
+            Some(Hit::Text { pane, .. })
+                if !self.on_page(pane)
+                    && (self.panes[pane].fold_spot(self.pointer.0, y).is_some()
+                        || self.panes[pane].pin_at(y).is_some()) =>
+            {
+                Pointer::Pointer
             }
             Some(Hit::Text { .. }) => Pointer::Text,
             // A hand over what a press on the page does, the arrow elsewhere on it.
@@ -3871,6 +3906,22 @@ impl Window {
                 Some(Hit::Text { pane, line, column }) => {
                     self.focus = pane;
                     let count = if mods.shift { 1 } else { self.count_press(at) };
+                    if !self.on_page(pane)
+                        && let Some(header) = self.panes[pane].fold_spot(x, at.1)
+                    {
+                        // A second press soon after is the same chevron's, and folds again.
+                        self.toggle_fold(replica, pane, header);
+                        return Vec::new();
+                    }
+                    if !self.on_page(pane)
+                        && let Some(header) = self.panes[pane].pin_at(at.1)
+                    {
+                        if let Some(doc) = self.panes[pane].doc.and_then(|d| self.shown(replica, d))
+                        {
+                            self.panes[pane].jump_to_pin(&doc, header);
+                        }
+                        return Vec::new();
+                    }
                     match count {
                         2 => self.select_word(replica, pane, (line, column)),
                         3 => self.select_line(replica, pane, line),

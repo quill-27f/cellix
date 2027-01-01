@@ -121,6 +121,8 @@ pub struct Doc {
     problem_words: Vec<(u32, String)>,
     /// How watched lines differ from the last commit (1.107).
     edited: BTreeMap<u32, Edited>,
+    /// Where its code folds, by where each region starts (1.107).
+    pub folds: Rc<[cellix_wire::state::Fold]>,
     /// Where Find found its words, as the server last said (1.33).
     pub searched: Option<Searched>,
     /// A notebook's kernel, and what its cells printed (1.107). None for any other file.
@@ -149,6 +151,7 @@ impl Doc {
             colours: BTreeMap::new(),
             diagnostics: Vec::new(),
             problem_words: Vec::new(),
+            folds: Rc::new([]),
             edited: BTreeMap::new(),
             searched: None,
             notebook: None,
@@ -230,6 +233,41 @@ impl Doc {
         for (line, how) in after {
             self.edited.insert((i64::from(line) + moved) as u32, how);
         }
+    }
+
+    /// Keeps the regions that fold with their lines until the server says where they are now:
+    /// those after the edit move, and one whose first line it took away goes.
+    fn move_folds(&mut self, at: u64, lines: u32, insert: &str) {
+        let moved = i64::from(lines.max(1)) - i64::from(self.head.lines);
+        if moved == 0 || self.folds.is_empty() {
+            return;
+        }
+        let Some((first, column)) = self.position_of(at) else {
+            return;
+        };
+        let removed = (break_ends(insert).count() as i64 - moved).max(0) as u32;
+        // Whole lines put in or taken out leave the line after them as it was.
+        let whole = column == 0 && (insert.is_empty() || ends_with_break(insert));
+        let after = first + removed + u32::from(!whole);
+        let kept = first + u32::from(!whole);
+        let moves = |line: u32| (i64::from(line) + moved).max(0) as u32;
+        let folds = (self.folds.iter()).filter_map(|fold| {
+            let start = match fold.start {
+                start if start >= after => moves(start),
+                start if start < kept => start,
+                _ => return None,
+            };
+            let end = match fold.end {
+                end if end >= after => moves(end),
+                end => end.min(first),
+            };
+            (start < end).then_some(cellix_wire::state::Fold {
+                start,
+                end,
+                ..*fold
+            })
+        });
+        self.folds = folds.collect();
     }
 
     /// Takes the colours of lines read at `revision`; ones of another revision are of lines
@@ -545,6 +583,7 @@ impl Doc {
         self.diagnostics.clear();
         self.problem_words.clear();
         self.move_edited(at, lines, insert);
+        self.move_folds(at, lines, insert);
         self.move_colours(at, remove, lines, insert);
         if at == 0 && end == self.head.bytes {
             // The whole document replaced: all of it is known again, as what was put in.
@@ -1493,6 +1532,21 @@ impl Replica {
                         && doc.head.revision == revision
                     {
                         doc.problem_words = words;
+                        if !applied.docs.contains(&id) {
+                            applied.docs.push(id);
+                        }
+                    }
+                }
+                Change::Folds {
+                    id,
+                    revision,
+                    mut folds,
+                } => {
+                    if let Some(doc) = staged(&mut work, &self.docs, id)
+                        && doc.head.revision == revision
+                    {
+                        folds.sort_by_key(|f| (f.start, std::cmp::Reverse(f.end)));
+                        doc.folds = folds.into();
                         if !applied.docs.contains(&id) {
                             applied.docs.push(id);
                         }

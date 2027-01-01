@@ -232,6 +232,9 @@ pub struct Palette {
     layer: bool,
     /// Review shows an agent's work in its worktree.
     branch_work: bool,
+    /// Code folds in the file in front, and some of it is folded here.
+    folds: bool,
+    folded: bool,
     task: bool,
     /// The file in front is a LaTeX one, or one written as Markdown.
     latex: bool,
@@ -362,6 +365,8 @@ impl Palette {
                 || (self.layer && layered(command))
                 || (self.branch_work
                     && matches!(command, Command::MergeAgentWork | Command::DiscardAgentWork))
+                || (self.folds && matches!(command, Command::Fold | Command::FoldAll))
+                || (self.folded && matches!(command, Command::Unfold | Command::UnfoldAll))
                 || (self.source
                     && matches!(
                         command,
@@ -881,6 +886,7 @@ impl Window {
         self.palette.recent = replica.minor >= RECENT_SINCE;
         self.palette.layer = self.foot.framed && replica.minor >= cellix_wire::LAYER_SINCE;
         self.palette.branch_work = self.branch_work().is_some();
+        (self.palette.folds, self.palette.folded) = self.can_fold(replica);
         let facts = self.file().and_then(|id| {
             let tab = replica.shell.tabs.iter().find(|tab| tab.id == id)?;
             tab.facts.as_ref()
@@ -1190,6 +1196,12 @@ impl Window {
         }
         if matches!(command, Command::MergeAgentWork | Command::DiscardAgentWork) {
             return Some(self.settle_branch_work(replica, command == Command::MergeAgentWork));
+        }
+        if super::folds::command(command) {
+            return Some((self.kept_from_file(replica, command)).unwrap_or_else(|| {
+                self.run_fold(replica, command);
+                Vec::new()
+            }));
         }
         if matches!(command, Command::AcceptProposal | Command::RejectProposal) {
             return Some(self.answer_proposal(replica, command == Command::AcceptProposal));

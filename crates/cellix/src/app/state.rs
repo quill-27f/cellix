@@ -368,6 +368,7 @@ impl App {
                         tracking: editor.tracking,
                         writing: editor.rendered,
                         wrap: editor.wrap || editor.rendered,
+                        sticky: editor.sticky_lines.min(usize::from(u8::MAX)) as u8,
                     }),
                 }
             })
@@ -972,6 +973,11 @@ impl App {
         line: usize,
     ) -> Option<cellix_review::LineChange> {
         self.editors[self.state_index(id)?].line_change(line)
+    }
+
+    /// Where the code of document `id` folds, for a window that shows it as it's written.
+    pub(crate) fn state_folds(&self, id: ObjectId) -> std::rc::Rc<[cellix_wire::state::Fold]> {
+        (self.state_index(id)).map_or_else(Default::default, |i| self.editors[i].wire_folds())
     }
 
     pub(super) fn state_index(&self, id: ObjectId) -> Option<usize> {

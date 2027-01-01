@@ -30102,6 +30102,48 @@
     "passes": true
   },
   {
+    "id": "state-folding",
+    "milestone": 17,
+    "title": "Code folds in a state window by key, chevron, chip and palette, each window its own (#528)",
+    "test": "a_state_window_folds_code_by_key_and_by_press",
+    "passes": true
+  },
+  {
+    "id": "state-folding-follows",
+    "milestone": 17,
+    "title": "A state window's folds stay on their lines through anyone's edits, and open for Find (#528)",
+    "test": "a_state_windows_folds_follow_their_lines_and_open_for_the_caret",
+    "passes": true
+  },
+  {
+    "id": "state-folding-wrapped",
+    "milestone": 17,
+    "title": "Folded and wrapped code in a state window asks the server only for the lines that show (#528)",
+    "test": "a_state_window_folds_wrapped_code_and_asks_only_for_what_shows",
+    "passes": true
+  },
+  {
+    "id": "state-folding-none",
+    "milestone": 17,
+    "title": "A page and an older server fold nothing in a state window (#528)",
+    "test": "a_page_and_an_older_server_fold_nothing",
+    "passes": true
+  },
+  {
+    "id": "state-sticky-scroll",
+    "milestone": 17,
+    "title": "Scope headers stay over the top of code in a state window exactly as in the editor (#528)",
+    "test": "a_state_window_pins_the_scopes_headers_as_the_editor_does",
+    "passes": true
+  },
+  {
+    "id": "state-sticky-press",
+    "milestone": 17,
+    "title": "A header over the top takes a press and folds, and a jump's line stands under it (#528)",
+    "test": "a_pinned_header_takes_a_press_and_keeps_clear_of_the_caret",
+    "passes": true
+  },
+  {
     "id": "pdf-find-note",
     "milestone": 17,
     "title": "Explain that Find does not yet search PDF text on either route (#486)",

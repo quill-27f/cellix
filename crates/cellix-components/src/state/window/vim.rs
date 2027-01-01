@@ -343,11 +343,14 @@ impl Window {
                 let count = count as u32;
                 let col = *goal.get_or_insert(view.caret.1);
                 let line = view.caret.0;
+                let hidden = pane.hidden();
                 Some(match direction {
-                    Direction::Up if count > line => (0, 0),
-                    Direction::Up => (line - count, col),
-                    _ if count > last.saturating_sub(line) => (last, usize::MAX),
-                    _ => (line + count, col),
+                    Direction::Up if count > hidden.row(line) => (0, 0),
+                    Direction::Up => (hidden.line(hidden.row(line) - count), col),
+                    _ if count > hidden.row(last).saturating_sub(hidden.row(line)) => {
+                        (hidden.line(hidden.row(last)), usize::MAX)
+                    }
+                    _ => (hidden.line(hidden.row(line) + count), col),
                 })
             } else {
                 None

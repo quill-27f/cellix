@@ -3189,6 +3189,16 @@ fn golden_paper() -> Vec<Either> {
                     revision: 6,
                     words: vec![(3, "Undefined control sequence".into())],
                 },
+                Change::Folds {
+                    id: 33,
+                    revision: 6,
+                    folds: vec![cellix_wire::state::Fold {
+                        start: 4,
+                        end: 9,
+                        closed: true,
+                        key: 77,
+                    }],
+                },
             ],
         })),
         Either::Client(ClientMsg::WatchFigures(Watch {
@@ -4165,6 +4175,7 @@ fn golden_facts() -> Vec<Either> {
                             tracking: true,
                             writing: true,
                             wrap: true,
+                            sticky: 5,
                         }),
                         ..Tab::default()
                     }],
@@ -4691,6 +4702,7 @@ fn a_shell_reads_across_1_13_and_1_16_both_ways() {
                 tracking: false,
                 writing: false,
                 wrap: false,
+                sticky: 0,
             }),
         }],
         active: Some(7),

@@ -184,6 +184,9 @@ type Pairs = ((u64, bool), Rc<Vec<Bracket>>);
 /// Where code folds, with the revision and the server's answer it was worked out for.
 type Regions = ((u64, usize), Rc<Vec<fold::Range>>);
 
+/// Regions as a state window is sent them, and those they were made from.
+type WireFolds = (Rc<Vec<fold::Range>>, Rc<[cellix_wire::state::Fold]>);
+
 /// What a code view's rows were laid out for: the revision, the wrap width, and the folds.
 type RowsKey = (u64, Option<usize>, u64);
 
@@ -340,6 +343,8 @@ pub struct Editor {
     server_folds: Option<(usize, Vec<(usize, usize)>)>,
     /// Where the code can fold, for the revision and server answer it was worked out for.
     fold_ranges: RefCell<Option<Regions>>,
+    /// The same for state windows, and the regions they were made from.
+    wire_folds: RefCell<Option<WireFolds>>,
     /// How many header lines of the scopes scrolled into may stay at the top: 0 for none.
     pub sticky_lines: usize,
     /// What a level of indentation is here, from `.editorconfig` or the default.
@@ -736,6 +741,7 @@ impl Editor {
             folded: RefCell::default(),
             server_folds: None,
             fold_ranges: RefCell::new(None),
+            wire_folds: RefCell::new(None),
             sticky_lines: STICKY_LINES,
             indentation,
             rules,
@@ -3084,6 +3090,14 @@ impl Editor {
 
     /// Where the code can fold: the server's regions once it has said, else the indent's.
     pub fn fold_ranges(&self) -> Rc<Vec<fold::Range>> {
+        if self.rendered {
+            return Rc::default();
+        }
+        self.code_folds()
+    }
+
+    /// Those of its code, whether or not it's shown as a page here.
+    fn code_folds(&self) -> Rc<Vec<fold::Range>> {
         let answers = self
             .server_folds
             .as_ref()
@@ -3096,13 +3110,36 @@ impl Editor {
         }
         let rope = self.buffer.rope();
         let ranges = match &self.server_folds {
-            _ if self.rendered || rope.len_bytes() > brackets::MAX_BYTES => Vec::new(),
+            _ if rope.len_bytes() > brackets::MAX_BYTES => Vec::new(),
             Some((_, server)) if !server.is_empty() => fold::from_server(rope, server),
             _ => fold::by_indent(rope, self.indentation.size),
         };
         let ranges = Rc::new(ranges);
         *self.fold_ranges.borrow_mut() = Some((key, ranges.clone()));
         ranges
+    }
+
+    /// Where its code folds, as a state window is sent it.
+    pub fn wire_folds(&self) -> Rc<[cellix_wire::state::Fold]> {
+        let ranges = self.code_folds();
+        if let Some((from, folds)) = self.wire_folds.borrow().as_ref()
+            && Rc::ptr_eq(from, &ranges)
+        {
+            return folds.clone();
+        }
+        let folds = ranges.iter().map(|range| {
+            let mut hasher = std::hash::DefaultHasher::new();
+            std::hash::Hash::hash(&self.line_text(range.start), &mut hasher);
+            cellix_wire::state::Fold {
+                start: range.start as u32,
+                end: range.end as u32,
+                closed: fold::closer(self.buffer.rope(), *range).is_some(),
+                key: std::hash::Hasher::finish(&hasher) as u32,
+            }
+        });
+        let folds: Rc<[_]> = folds.collect();
+        *self.wire_folds.borrow_mut() = Some((ranges, folds.clone()));
+        folds
     }
 
     /// Takes the language server's regions, in place of the indent's.

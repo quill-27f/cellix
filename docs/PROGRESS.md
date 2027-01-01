@@ -12303,3 +12303,15 @@ Reviewed 68 pictures in target/tour-askb-{frame,state}-{cells,pixels}. Both rout
 - Spell Check isn't listed: pages in a state window don't mark spelling yet, so nothing would show that it changed.
 - Ctrl+P did nothing over Review, Settings or Compass in a state window but say the page covered the file. It opens now,
   and a file picked there comes in front with the page closed, as one pressed in the tree does.
+
+## 2027-01-01: Folding and pinned scope headers in a state window (#528)
+
+- Code folds in a state window as in the editor: Ctrl+Shift+[ and ], Fold All and Unfold All in the palette, the chevron
+  beside a line and the chip after a fold. The server says where each watched file folds (`Change::Folds`, 1.107), and
+  which of it is folded is each pane's own, so folding in one window changes nothing in another.
+- A fold hides its lines from what the window asks for too: with 3,000 lines folded, only their closing bracket is sent.
+- Running the code view's tests on the state route showed that state windows never pinned scope headers over the top
+  (sticky scroll), a gap not on the list. They do now. A test compares every row with the editor at each scroll position
+  of a file, wrapped and not.
+- A Markdown file open as a page on the server still sends the folds of its source, since a window may show that.
+- Unverified: real use over SSH.

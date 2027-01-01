@@ -5,6 +5,7 @@
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
 
+use std::rc::Rc;
 use std::time::Instant;
 
 use cellix_core::Buffer;
@@ -100,6 +101,9 @@ struct Watched {
     problem_words: Option<(u64, Vec<(u32, String)>)>,
     /// The changed lines it holds, and the revision they're of (1.107).
     edited: Option<(u64, Vec<EditedLines>)>,
+    /// Where it holds that its code folds, and whether an edit has since moved those lines
+    /// there, which it only guesses at (1.107).
+    folds: (Rc<[cellix_wire::state::Fold]>, bool),
     /// What the client looks for in it (1.33).
     search: Option<Searching>,
     /// What it holds of a notebook's cells (1.107).
@@ -969,6 +973,7 @@ impl Link {
                     diagnostics: None,
                     problem_words: None,
                     edited: None,
+                    folds: Default::default(),
                     search: None,
                     cells: None,
                     paper: None,
@@ -1065,6 +1070,7 @@ impl Link {
             watched.diagnostics = None;
             watched.problem_words = None;
             watched.edited = None;
+            watched.folds = Default::default();
             watched.need.clear();
             // A snapshot carries no matches: they go in the batch after it.
             if let Some(search) = &mut watched.search {
@@ -1190,6 +1196,7 @@ impl Link {
             diagnostics: None,
             problem_words: None,
             edited: None,
+            folds: Default::default(),
             search: None,
             cells: None,
             paper: None,
@@ -1575,7 +1582,10 @@ impl Link {
                             (None, _) => None,
                         };
                         let mut from = held;
+                        let mut lines = watched.lines;
                         for s in splices {
+                            watched.folds.1 |= lines != s.lines as u32;
+                            lines = s.lines as u32;
                             let by = match origins.of(*id, s.revision) {
                                 Some((key, serial)) if key == self.key => serial,
                                 _ => 0,
@@ -1604,6 +1614,7 @@ impl Link {
                 });
                 watched.need = watched.interest.clone();
                 watched.coloured = None;
+                watched.folds = Default::default();
                 watched.cells = None;
                 watched.paper = None;
             }
@@ -1688,6 +1699,18 @@ impl Link {
                         words,
                     });
                 }
+            }
+            if self.margin {
+                let folds = app.state_folds(*id);
+                let (sent, moved) = &watched.folds;
+                if *moved || (!Rc::ptr_eq(sent, &folds) && *sent != folds) {
+                    changes.push(Change::Folds {
+                        id: *id,
+                        revision: now,
+                        folds: folds.to_vec(),
+                    });
+                }
+                watched.folds = (folds, false);
             }
             // A commit changes them with no edit, so they're compared each time.
             if self.margin {
