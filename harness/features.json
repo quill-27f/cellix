@@ -30088,6 +30088,20 @@
     "passes": true
   },
   {
+    "id": "state-next-workspace",
+    "milestone": 17,
+    "title": "Next and Previous Workspace work from a state window's palette (#134, #527)",
+    "test": "a_state_window_moves_between_its_clients_workspaces",
+    "passes": true
+  },
+  {
+    "id": "state-find-over-page",
+    "milestone": 17,
+    "title": "Ctrl+P finds a file or a command over Review and Settings in a state window, and the file comes in front (#134)",
+    "test": "a_state_window_finds_a_file_from_a_page_over_the_files",
+    "passes": true
+  },
+  {
     "id": "pdf-find-note",
     "milestone": 17,
     "title": "Explain that Find does not yet search PDF text on either route (#486)",

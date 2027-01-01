@@ -12293,3 +12293,13 @@ Reviewed 68 pictures in target/tour-askb-{frame,state}-{cells,pixels}. Both rout
   stood up to four letters along. They stay by their letters now, on both routes.
 - `a_command_a_state_window_lacks_fails_an_app_test_on_the_state_route` ran Insert Line Above, which now works. It runs
   Rename Symbol.
+
+## 2027-01-01: Workspaces and an agent's worktree by name in a state window (#527)
+
+- Next and Previous Workspace are in a state window's palette. The client moves between its workspaces, so the server
+  asks it to, as it does for Notifications.
+- Merge Agent's Work and Discard Agent's Worktree are listed while Review shows an agent's work, and do what its two
+  buttons do. Merge says so if a file of it hasn't been read.
+- Spell Check isn't listed: pages in a state window don't mark spelling yet, so nothing would show that it changed.
+- Ctrl+P did nothing over Review, Settings or Compass in a state window but say the page covered the file. It opens now,
+  and a file picked there comes in front with the page closed, as one pressed in the tree does.

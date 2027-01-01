@@ -85,6 +85,17 @@ fn on_layout(command: Command) -> bool {
     matches!(command, Command::ToggleWordWrap | Command::MarkdownPreview)
 }
 
+/// What the client does around its workspaces: the layer above them, and moving between them.
+fn layered(command: Command) -> bool {
+    matches!(
+        command,
+        Command::ShowInbox
+            | Command::ShowWorkspaces
+            | Command::NextWorkspace
+            | Command::PreviousWorkspace
+    )
+}
+
 /// The commands a state window lists.
 fn offered(command: Command, settings: bool, review: bool, setup: bool) -> bool {
     use Command::*;
@@ -219,6 +230,8 @@ pub struct Palette {
     branches: bool,
     /// The bar's own pages open over the workspaces: Desktop has them in its window.
     layer: bool,
+    /// Review shows an agent's work in its worktree.
+    branch_work: bool,
     task: bool,
     /// The file in front is a LaTeX one, or one written as Markdown.
     latex: bool,
@@ -346,7 +359,9 @@ impl Palette {
                 || (self.compass_side && super::compass::command(command))
                 || (self.outline && command == Command::ShowOutline)
                 || (self.machine && command == Command::ShowMachine)
-                || (self.layer && matches!(command, Command::ShowInbox | Command::ShowWorkspaces))
+                || (self.layer && layered(command))
+                || (self.branch_work
+                    && matches!(command, Command::MergeAgentWork | Command::DiscardAgentWork))
                 || (self.source
                     && matches!(
                         command,
@@ -865,6 +880,7 @@ impl Window {
     pub(super) fn open_commands(&mut self, replica: &Replica) {
         self.palette.recent = replica.minor >= RECENT_SINCE;
         self.palette.layer = self.foot.framed && replica.minor >= cellix_wire::LAYER_SINCE;
+        self.palette.branch_work = self.branch_work().is_some();
         let facts = self.file().and_then(|id| {
             let tab = replica.shell.tabs.iter().find(|tab| tab.id == id)?;
             tab.facts.as_ref()
@@ -1172,6 +1188,9 @@ impl Window {
         if command == Command::GoToLine {
             return self.key_command(replica, command);
         }
+        if matches!(command, Command::MergeAgentWork | Command::DiscardAgentWork) {
+            return Some(self.settle_branch_work(replica, command == Command::MergeAgentWork));
+        }
         if matches!(command, Command::AcceptProposal | Command::RejectProposal) {
             return Some(self.answer_proposal(replica, command == Command::AcceptProposal));
         }
@@ -1205,10 +1224,7 @@ impl Window {
         {
             return Some(self.show_machine(replica));
         }
-        if matches!(command, Command::ShowInbox | Command::ShowWorkspaces)
-            && self.foot.framed
-            && replica.minor >= cellix_wire::LAYER_SINCE
-        {
+        if layered(command) && self.foot.framed && replica.minor >= cellix_wire::LAYER_SINCE {
             let name = crate::commands::id_of(command).unwrap_or_default();
             let action = Action::Command(name.into());
             return Some(self.act_on(replica, SHELL, action));

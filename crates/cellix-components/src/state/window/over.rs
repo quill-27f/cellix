@@ -56,6 +56,17 @@ impl Window {
         self.active().filter(|_| self.over().is_none())
     }
 
+    /// Closes whichever page stands over the files, for one that opens in front of it.
+    pub(super) fn leave_page(&mut self, replica: &Replica) -> Vec<Out> {
+        match self.over() {
+            Some(Over::Compass) => self.close_compass(replica),
+            Some(Over::Setup) => self.close_setup(replica),
+            Some(Over::Settings) => self.close_settings(replica),
+            Some(Over::Review) => self.close_review(replica),
+            Some(Over::Task) | None => Vec::new(),
+        }
+    }
+
     /// What `command` does instead while a page hides the file it would act on: closing the
     /// tab closes the page, as on frames, and the rest does nothing and says why. None for one
     /// that goes on: the window's own and the workspace's, or any with no page up.

@@ -2386,28 +2386,52 @@ impl Link {
             Action::Command(command)
                 if matches!(
                     command.as_str(),
-                    "show_machine" | "show_inbox" | "show_workspaces"
+                    "show_machine"
+                        | "show_inbox"
+                        | "show_workspaces"
+                        | "next_workspace"
+                        | "previous_workspace"
                 ) =>
             {
                 use cellix_input::Command;
                 use cellix_wire::AboveTab;
-                let (does, tab, name) = match command.as_str() {
-                    "show_machine" => (Command::ShowMachine, AboveTab::Machine, "Machine"),
-                    "show_inbox" => (Command::ShowInbox, AboveTab::Notifications, "Notifications"),
-                    _ => (Command::ShowWorkspaces, AboveTab::Workspaces, "Workspaces"),
+                use cellix_wire::WorkspaceAsk::{Above, Next, Previous};
+                let (does, ask, why) = match command.as_str() {
+                    "show_machine" => (
+                        Command::ShowMachine,
+                        Above(AboveTab::Machine),
+                        "Machine isn't available in this window",
+                    ),
+                    "show_inbox" => (
+                        Command::ShowInbox,
+                        Above(AboveTab::Notifications),
+                        "Notifications isn't available in this window",
+                    ),
+                    "show_workspaces" => (
+                        Command::ShowWorkspaces,
+                        Above(AboveTab::Workspaces),
+                        "Workspaces isn't available in this window",
+                    ),
+                    "next_workspace" => (
+                        Command::NextWorkspace,
+                        Next,
+                        "This is the only workspace open",
+                    ),
+                    _ => (
+                        Command::PreviousWorkspace,
+                        Previous,
+                        "This is the only workspace open",
+                    ),
                 };
                 if (does != Command::ShowMachine || self.machine.is_some())
                     && id == SHELL
                     && app.can_run(does)
                     && self.opened_workspace.is_none()
                 {
-                    self.opened_workspace = Some(cellix_wire::WorkspaceAsk::Above(tab));
+                    self.opened_workspace = Some(ask);
                     Ok(())
                 } else {
-                    Err((
-                        Outcome::Rejected,
-                        format!("{name} isn't available in this window"),
-                    ))
+                    Err((Outcome::Rejected, why.into()))
                 }
             }
             Action::Ask(ask) if self.bitmap_minor >= cellix_wire::ask::SINCE => {

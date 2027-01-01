@@ -1057,7 +1057,7 @@ impl Window {
         self.todos.take(applied);
         self.take_todo_dialog(applied);
         self.take_picker_list(replica, applied);
-        self.take_quick(replica, applied);
+        let picked = self.take_quick(replica, applied);
         self.take_folders(replica, applied);
         self.go(replica);
         self.found(replica, applied);
@@ -1072,6 +1072,7 @@ impl Window {
         }
         self.clamp(replica);
         let mut out: Vec<Out> = self.copied(replica).into_iter().collect();
+        out.extend(picked);
         out.extend(self.take_task(replica, applied));
         if applied.brought.is_some() {
             // Out from behind a page, as on frames. The server settles whether Review goes: a
