@@ -1,5 +1,6 @@
 //! The menu at the caret of a page, shared by frames and state windows.
 
+use crate::links::Kind;
 use cellix_core::cells::{CellBlock, CellEdit, Shade};
 use cellix_core::table::{Align, Edit as TableEdit};
 use cellix_input::{Command, Format};
@@ -40,12 +41,13 @@ pub struct About {
     pub latex: bool,
 }
 
-/// The two rows that come first when the page names a file or an address.
-pub fn link<A: Choice>(file: bool, open: A, copy: A) -> Vec<Item<A>> {
-    let (go, take) = if file {
-        ("Open File", "Copy Path")
-    } else {
-        ("Open Link", "Copy Link")
+/// The two rows that come first when the page names a file, an address or a paper's key.
+pub fn link<A: Choice>(kind: Kind, open: A, copy: A) -> Vec<Item<A>> {
+    let (go, take) = match kind {
+        Kind::File => ("Open File", "Copy Path"),
+        Kind::Web => ("Open Link", "Copy Link"),
+        Kind::Reference => ("Go to Reference", "Copy Key"),
+        Kind::Label => ("Go to Label", "Copy Key"),
     };
     vec![Item::new(go, open), Item::new(take, copy)]
 }

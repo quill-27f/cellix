@@ -12243,6 +12243,20 @@ Reviewed 68 pictures in target/tour-askb-{frame,state}-{cells,pixels}. Both rout
 - The button's place, the stepping and its words are one piece of code for both routes (`cellix_components::preview`).
 - `a_pdf_comment_says_which_window_lacks_it` proved the old refusal; its ledger row now proves the comment on a page.
 - A click on a PDF's word no longer selects it, as on frames; only a drag does. Going from a PDF to its source is next.
+## 2027-01-01: LaTeX papers as pages in a state window (#523)
+
+- A paper is laid out in a state window as on frames. The host reads the project and sends its macros, theorems,
+  counters, labels and references (1.107); the window lays the page out from those and the text it holds.
+- Its pictures are found on the host from the paper's own folders. TikZ and other pieces only LaTeX can draw are built
+  there too, and only from lines the file itself has; one LaTeX refuses stays its source, with why.
+- The toolbar has Build PDF and Export. Cite's picker and the build's Log aren't in a state window yet.
+- `markdown_notebooks_and_delimited_data_are_held_pages` said a .tex file wasn't a held page; now it is.
+- Source Control beside Review marks the file Review shows only while its panel is beside it.
+- A citation or reference in a paper goes to its entry or label by Ctrl+press or its menu, in a state window too, and
+  a LaTeX command no longer reads as a file there.
+- The status row says the problem on the caret's line in a state window; its words come with the watched lines (1.107).
+- Suggestions for a citation, a label or a notebook's code stand at the page's caret, and Tab takes one. The list looked
+  for its caret in the source, so on a page it never showed and Tab typed spaces.
 
 ## 2027-01-01: Proposals and the side pane by name in a state window (#522)
 

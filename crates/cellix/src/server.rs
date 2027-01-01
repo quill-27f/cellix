@@ -39,7 +39,9 @@ mod state_comments;
 mod state_compass;
 mod state_machine;
 mod state_notebook;
+mod state_paper;
 pub(crate) use state_notebook::Book;
+pub(crate) use state_paper::Read as PaperRead;
 mod state_preview;
 mod state_program;
 mod state_review;
@@ -3733,6 +3735,8 @@ mod state_outline_tests;
 mod state_page_tests;
 #[cfg(test)]
 mod state_palette_tests;
+#[cfg(test)]
+mod state_paper_tests;
 #[cfg(test)]
 mod state_plan_tests;
 #[cfg(test)]

@@ -807,6 +807,27 @@ impl App {
         })
     }
 
+    /// The paper `id` is, with its project as it was read at the last save.
+    pub(crate) fn state_paper(&self, id: ObjectId) -> Option<crate::server::PaperRead<'_>> {
+        let editor = &self.editors[self.state_index(id)?];
+        Some(crate::server::PaperRead {
+            path: editor.buffer.path(),
+            project: editor.paper()?,
+        })
+    }
+
+    /// Lines `first` to `last` of document `id`, where they're a piece only LaTeX can draw and
+    /// `digest` is of their words: where its picture is kept. One that isn't built is asked for.
+    pub(crate) fn state_drawn(
+        &self,
+        id: ObjectId,
+        (first, last): (u32, u32),
+        digest: u64,
+    ) -> Option<(PathBuf, u64)> {
+        let editor = &self.editors[self.state_index(id)?];
+        editor.drawn_piece((first as usize, last as usize), digest)
+    }
+
     /// A press on the notebook `target`, from a window that showed its page.
     pub(crate) fn state_cells(
         &mut self,
@@ -847,7 +868,15 @@ impl App {
         let link = editor
             .page_link(rope.byte_to_char(at as usize))
             .ok_or("There's no link here")?;
-        match self.resolve_page_link(editor, link)? {
+        let linked = match self.resolve_page_link(editor, link)? {
+            links::Linked::Reference(_, _, key, _) if copy => {
+                self.say("Copied the link");
+                return Ok(Some(Change::Copy { id, text: key }));
+            }
+            links::Linked::Reference(path, line, ..) => links::Linked::File(path, Some(line)),
+            linked => linked,
+        };
+        match linked {
             links::Linked::Web(address) => {
                 if copy {
                     self.say("Copied the link");

@@ -95,6 +95,10 @@ impl Window {
 
     /// Which bar the page in use has.
     fn tools_bar(&self, replica: &Replica) -> Bar {
+        let doc = self.page_in_use(replica).and_then(|id| replica.doc(id));
+        if doc.is_some_and(|doc| doc.paper.is_some()) {
+            return Bar::Latex;
+        }
         self.kernel(replica).map_or(Bar::Page, |kernel| {
             let width = self.page_measure(|m| toolbar::kernel_words_width(&kernel.name, m));
             Bar::Notebook(width)
@@ -318,6 +322,12 @@ impl Window {
                     Item::new("Type a Path…", LinkPick::PagePicturePath),
                 ];
                 (3, items)
+            }
+            Tool::Build => {
+                let id = crate::commands::id_of(Command::BuildPdf);
+                return id.map_or_else(Vec::new, |id| {
+                    self.act(replica, cellix_wire::state::Action::Command(id.into()))
+                });
             }
             // The server has the file, so it makes the export beside it, as for a frame window.
             Tool::Export => {

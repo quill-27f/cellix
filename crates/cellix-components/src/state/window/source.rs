@@ -248,9 +248,12 @@ impl Window {
             grid.label(area.x + 1, area.y, text, look.theme.sidebar, area.right());
             return;
         }
+        // Only while the panel is Review's list, as on frames: beside a list of its own, that
+        // one marks it.
         s.view.shown = self
             .review
             .id
+            .filter(|_| self.review.view.beside_panel)
             .and_then(|_| self.review.view.current_path())
             .map(ToOwned::to_owned);
         s.view.draw(

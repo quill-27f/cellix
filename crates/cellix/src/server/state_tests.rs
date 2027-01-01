@@ -1185,7 +1185,10 @@ fn suggestions_are_ranked_by_the_server_from_every_open_file_and_a_papers_keys()
     )]);
     let mut client = StateClient::attach(&mut core, (80, 12));
     settle(&mut core, &mut [&mut client]);
-    press(&mut client, 2, 4);
+    // Its page is in front (#523), whose rows aren't the file's lines: to the end of "See ".
+    client.key(Key::End, true);
+    client.key(Key::Up, false);
+    client.key(Key::End, false);
     client.typed("\\ref{sec:i");
     settle_until(&mut core, &mut [&mut client], |c| {
         shown(c[0]).is_some_and(|s| !s.is_empty())
@@ -1193,6 +1196,14 @@ fn suggestions_are_ranked_by_the_server_from_every_open_file_and_a_papers_keys()
     assert_eq!(
         shown(&client).unwrap()[0],
         ("sec:intro".to_string(), SuggestionKind::Key)
+    );
+    client.draw();
+    let kind = SuggestionKind::Key.label();
+    let listed = |row: &str| row.contains("sec:intro") && row.trim_end().ends_with(kind);
+    let grid = text_of(&client.grid);
+    assert!(
+        grid.lines().any(listed),
+        "the list is at the page's caret: {grid}"
     );
     // A paper's brace is typed as itself, as on frames
     // (`references_and_citations_complete_inside_their_braces`): none closed while the

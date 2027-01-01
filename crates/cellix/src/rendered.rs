@@ -23,6 +23,7 @@ use crate::snippets::{Snippet, State};
 
 mod data;
 mod tex;
+pub(crate) use tex::graphic_named;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tone {
@@ -562,6 +563,8 @@ pub struct Library {
     /// Dimensions and ledger references only. Retain the shape of a picture
     /// above the viewport when its pixels are released.
     pub(crate) held: HashMap<Slot, figures::Picture>,
+    /// Why a slot has none, where the host said.
+    pub(crate) notes: HashMap<Slot, figures::Note>,
     formulas: HashMap<(String, bool), Option<Figure>>,
     /// The last formula that typeset at each place, to hold while its source is half typed.
     last_good: HashMap<usize, Figure>,
@@ -572,6 +575,24 @@ pub struct Library {
     built: HashMap<(u64, u32), Option<Figure>>,
     /// Where each row of a display stands, by its source.
     rows: HashMap<String, Option<Vec<f32>>>,
+}
+
+/// The piece these lines of a paper are, where only LaTeX can draw it.
+pub(crate) fn paper_piece(lines: &[String]) -> Option<String> {
+    let name = tex::env_begin(lines.first()?)?;
+    (cellix_doc::latex::DRAWN.contains(&name)).then(|| lines.join("\n"))
+}
+
+/// The same of a page's fenced block, its fences among `lines`.
+pub(crate) fn fenced_piece(lines: &[String]) -> Option<String> {
+    let (first, rest) = lines.split_first()?;
+    let (fence, language) = cellix_doc::fence::Fence::open(first)?;
+    let inside = match rest.split_last() {
+        Some((last, inside)) if fence.closes(last) => inside,
+        _ => rest,
+    };
+    cellix_doc::diagram::is_tikz(language)
+        .then(|| cellix_doc::diagram::fenced_tikz(language, &inside.join("\n")))
 }
 
 /// How a piece of LaTeX stands on the page.
@@ -683,6 +704,21 @@ fn figure_of(formula: &cellix_doc::math::Formula, cell: (u32, u32)) -> Figure {
 
 /// Turns black lines on white paper into ink, so a drawing takes the sheet's colours. One with
 /// colours of its own stays as it is, on its paper.
+/// A built piece as a picture at most `wanted` pixels wide, for a window elsewhere.
+pub(crate) fn built_bitmap(
+    bytes: Vec<u8>,
+    key: u64,
+    cell: (u32, u32),
+    wanted: u32,
+) -> Option<Bitmap> {
+    let document = cellix_doc::pdf::Document::open(bytes).ok()?;
+    let page = document.render_at(0, cell.1 as f32 / BUILT_POINTS, wanted)?;
+    Some(figure_of_built(&page, key, cell).bitmap)
+}
+
+/// Points of a built piece to a row of text: a point is about a thirteenth of one.
+const BUILT_POINTS: f32 = 13.5;
+
 fn figure_of_built(page: &cellix_doc::pdf::Page, key: u64, cell: (u32, u32)) -> Figure {
     let grey = page
         .rgba
@@ -2142,7 +2178,11 @@ impl Context<'_> {
                 id: picture.bitmap,
                 width: picture.width,
                 height: picture.height,
-                kind: Pixels::Rgba,
+                kind: if picture.ink {
+                    Pixels::Coverage
+                } else {
+                    Pixels::Rgba
+                },
                 pixels: Arc::default(),
             },
             width: picture.width as f32 / cell.0 as f32,
@@ -2152,6 +2192,52 @@ impl Context<'_> {
         let figure = sized(figure, fit);
         // Even a very narrow original may be asked to fill the page.
         (figure.height <= 4096.).then(|| self.keep(figure))
+    }
+
+    /// What the host said of the slot just asked for, where it sent no picture.
+    fn host_note(&self) -> Option<figures::Note> {
+        let slots = self.extras.slots.borrow();
+        let (_, slot) = slots.last()?;
+        self.extras.library?.borrow().notes.get(slot).cloned()
+    }
+
+    /// The piece of LaTeX on `lines`, from line `first`: built here from `body`, or by the host,
+    /// which reads it from those lines itself. Its source starts on row `row`.
+    fn piece(
+        &self,
+        body: &str,
+        (first, lines): (usize, &[(usize, &str)]),
+        (width, row): (f32, usize),
+    ) -> Built {
+        if !self.extras.held {
+            return self.built(body, width);
+        }
+        if self.measure.in_cells() || self.cell().is_none() {
+            return Built::Never;
+        }
+        let words = lines.iter().map(|(_, line)| line.trim_end_matches('\r'));
+        let source = Source::Drawn {
+            first: first as u32,
+            last: (first + lines.len().saturating_sub(1)) as u32,
+            digest: cellix_wire::notebook::digest(words),
+        };
+        match self.host_picture(source, Fit::AtMost(width), row) {
+            Some(figure) => Built::Shown(figure),
+            None => match self.host_note() {
+                Some(figures::Note::Failed(why)) => Built::Failed(why),
+                Some(figures::Note::Missing | figures::Note::Unknown) => Built::Never,
+                Some(figures::Note::Drawing) | None => Built::Waiting,
+            },
+        }
+    }
+
+    /// Where the picture just asked for stands: under its source, while that's open.
+    fn slot_at(&self, row: usize) {
+        if self.extras.held
+            && let Some((at, _)) = self.extras.slots.borrow_mut().last_mut()
+        {
+            *at = row;
+        }
     }
 
     /// A picture a notebook cell drew.
@@ -2214,8 +2300,7 @@ impl Context<'_> {
             State::Ready(path) => {
                 let make = || {
                     let document = cellix_doc::pdf::Document::open(std::fs::read(&path).ok()?);
-                    // A point is about a thirteenth of a row of text.
-                    let scale = cell.1 as f32 / 13.5;
+                    let scale = cell.1 as f32 / BUILT_POINTS;
                     let page = document.ok()?.render_at(0, scale, wanted)?;
                     Some(figure_of_built(&page, key, cell))
                 };
@@ -2775,13 +2860,15 @@ fn lay_out_text(
                 extras.spans.borrow_mut().push((offset, end + 1));
                 let open = extras.open == Some((offset, end + 1));
                 let inside = lines.get(i + 1).map_or(offset + 3, |(start, _)| *start);
-                let built = context.built(&body, width);
+                let piece = (i, &lines[i..=last]);
+                let built = context.piece(&body, piece, (width, rows.len()));
                 let shown = matches!(built, Built::Shown(_));
                 if !shown || open {
                     code_rows(&lines[i..=last], i, "", &context, None, &mut rows);
                 }
                 match built {
                     Built::Shown(figure) => {
+                        context.slot_at(rows.len());
                         figure_rows(figure, &context, (i, inside, end), width, &mut rows);
                         if open && let Some(row) = rows.iter_mut().rfind(|r| r.figure.is_some()) {
                             row.stop = false;

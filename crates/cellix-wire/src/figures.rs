@@ -14,6 +14,10 @@ pub enum Source {
     Project { line: u32, digest: u64 },
     /// The output's position in the notebook and the reading that named it.
     Printed { cell: u32, output: u32, stamp: u64 },
+    /// The picture a paper's line names with `\\includegraphics`, by its words there.
+    Graphic { line: u32, digest: u64 },
+    /// Lines only LaTeX can draw, from `first` to `last`, by their words.
+    Drawn { first: u32, last: u32, digest: u64 },
     #[serde(other)]
     Unknown,
 }
@@ -44,6 +48,22 @@ pub struct Picture {
     /// Size at the width requested, before reduction for the ledger.
     pub width: u32,
     pub height: u32,
+    /// Ink alone, drawn in the page's own colour.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub ink: bool,
+}
+
+/// Why a slot has no picture.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Note {
+    /// LaTeX is on it.
+    Drawing,
+    /// It can't be drawn, for this reason.
+    Failed(String),
+    /// No such file in the project.
+    Missing,
+    #[serde(other)]
+    Unknown,
 }
 
 /// One entry per slot in this watch, in order. None leaves the text alternative.
@@ -51,4 +71,7 @@ pub struct Picture {
 pub struct Shown {
     pub generation: u64,
     pub pictures: Vec<Option<Picture>>,
+    /// Why some have none, by their place in `pictures`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub notes: Vec<(u32, Note)>,
 }

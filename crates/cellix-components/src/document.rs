@@ -90,7 +90,17 @@ pub trait Document: Debug {
         &mut self,
         _slot: cellix_wire::figures::Slot,
         _picture: Option<cellix_wire::figures::Picture>,
+        _note: Option<cellix_wire::figures::Note>,
     ) {
+    }
+
+    /// What a paper's page needs beside its text. None for any other file.
+    fn set_paper(&mut self, _paper: Option<&Rc<cellix_wire::paper::Paper>>) {}
+
+    /// A press on row `y`, where the whole row is one: the file it names, by its path from
+    /// this one's folder, or None once the page has done it, as a paper's preamble opens.
+    fn press_row(&mut self, _area: Rect, _y: u16) -> Option<Option<String>> {
+        None
     }
     /// The line of the code cell the caret is in, and its code (`cellix_wire::notebook::digest`).
     fn cell(&self) -> Option<(u32, u64)>;
@@ -119,8 +129,8 @@ pub trait Document: Debug {
     fn ask_cell(&self, area: Rect, byte: u64, last: bool) -> Option<(f32, u16)>;
     fn caret_cell(&self, area: Rect) -> Option<(f32, u16)>;
     /// The menu at the caret and whether a press keeps the selection.
-    /// A link at a byte, true for a file and false for a browser address.
-    fn file_link(&self, byte: u64) -> Option<bool>;
+    /// What the link at a byte goes to, if one is there.
+    fn link_kind(&self, byte: u64) -> Option<crate::links::Kind>;
     fn checkbox(&self, area: Rect, x: f32, y: u16) -> Option<u64>;
     fn tick(&mut self, area: Rect, x: f32, y: u16, mark: u64) -> Option<Edit>;
     fn menu_about(&self) -> crate::page_menu::About;
