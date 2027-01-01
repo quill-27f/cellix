@@ -597,6 +597,7 @@ pub fn runs(command: Command) -> Runs {
         | DuplicateLine
         | ToggleWordWrap
         | MarkdownPreview
+        | BuildPdf
         | ExportPdf
         | ExportWord
         | MoveLineUp
@@ -610,7 +611,7 @@ pub fn runs(command: Command) -> Runs {
         | AcceptBoth
         | Command::Format(_) => Runs::File,
         OpenClaude | OpenCodex | OpenGemini | NewTerminal | ToggleTerminal | ImportVsCode
-        | ShowBrowser | Quit => Runs::Workspace,
+        | ShowBrowser | UndoTurn | Quit => Runs::Workspace,
         AcceptProposal | RejectProposal | ApprovePlan | SendBackPlan | MergeAgentWork
         | DiscardAgentWork => Runs::Unseen,
         // Each opens a page, a list or a picker only frames can draw.
@@ -646,7 +647,6 @@ pub fn runs(command: Command) -> Runs {
         | ReplaceInProject
         | OpenInBrowser
         | FocusAgent
-        | BuildPdf
         | ComparePlanVersions
         | ShowInPdf
         | MaximizePane
@@ -734,7 +734,6 @@ pub fn runs(command: Command) -> Runs {
         | ReviewPass
         | ReviewWaiting
         | ReviewRemoteDoc
-        | UndoTurn
         | ShowAgentTask
         | Commit
         | NextWorkspace

@@ -245,6 +245,8 @@ pub(super) struct Link {
     /// The window shows what an agent opens (1.107), and how many it was told of.
     brings: bool,
     brought: u64,
+    /// The last build it was told of (`App::state_built`).
+    built: u64,
     /// Its client finds in a document here (1.33).
     pub searches: bool,
     /// Its client asks what completes a word (1.33).
@@ -779,6 +781,7 @@ impl Link {
         new.setup.on = minor >= cellix_wire::state::SETUP_SINCE;
         new.review = ReviewLink::new(minor >= cellix_wire::state::REVIEW_SINCE);
         new.review.lists = minor >= cellix_wire::state::REVIEW_FILES_SINCE;
+        new.review.around = minor >= cellix_wire::review::AROUND_SINCE;
         new.review.presses = minor >= cellix_wire::state::REVIEW_PRESS_SINCE;
         new.review.discards = minor >= cellix_wire::state::REVIEW_DISCARD_SINCE;
         new.review.decisions = minor >= cellix_wire::state::REVIEW_DECIDE_SINCE;
@@ -864,6 +867,7 @@ impl Link {
             opens_from: false,
             brings: false,
             brought: 0,
+            built: 0,
             searches: false,
             suggests: false,
             compass_opens: false,
@@ -914,6 +918,7 @@ impl Link {
     pub fn first(&mut self, app: &App, shared: &mut Shared, rows: u16) -> Snapshot {
         let shell = self.shell_of(app, app.state_shell());
         self.brought = app.state_brought().0;
+        self.built = app.state_built().0;
         if let Some(id) = shell.active
             && !shell.tabs.iter().any(|t| t.id == id && t.preview.is_some())
             && let Some(buffer) = app.state_buffer(id)
@@ -1381,6 +1386,11 @@ impl Link {
             if self.brings {
                 self.programs.pending.push(Change::Brought { id, line });
             }
+        }
+        let (count, words) = app.state_built();
+        if count > self.built {
+            self.built = count;
+            self.tell(words.to_string());
         }
         let mut out = Vec::new();
         if self.resync {
@@ -1931,6 +1941,20 @@ impl Link {
                 self.review
                     .select(app, id, act.revision, list, index)
                     .map_err(|why| (Outcome::Conflict, why))
+            }
+            Action::ReviewList { list, press }
+                if self.review.around && matches!(self.shows.over(), Some(Over::Review)) =>
+            {
+                let before = app.take_said();
+                let done = (self.review.listed(app, id, list))
+                    .and_then(|()| app.state_review_list(press))
+                    .map_err(|why| (Outcome::Conflict, why));
+                let said = app.take_said();
+                app.say(before);
+                if !said.is_empty() {
+                    self.tell(said);
+                }
+                done
             }
             Action::Comment {
                 thread,
@@ -3025,6 +3049,7 @@ impl Link {
             | Action::Search { .. }
             | Action::Suggest { .. }
             | Action::ReviewFile { .. }
+            | Action::ReviewList { .. }
             | Action::Comment { .. }
             | Action::WatchPorts(_)
             | Action::WatchAgents(_)

@@ -201,6 +201,9 @@ pub struct Palette {
     /// The bar's own pages open over the workspaces: Desktop has them in its window.
     layer: bool,
     task: bool,
+    /// The file in front is a LaTeX one, or one written as Markdown.
+    latex: bool,
+    markdown: bool,
     walking: bool,
     preview: Option<quick::Origin>,
     pub(super) loading: Option<(cellix_wire::state::ObjectId, super::Place)>,
@@ -308,7 +311,9 @@ impl Palette {
                 || (self.start && super::start_page::command(command))
                 || (self.start && self.framed && command == Command::OpenWorkspace)
                 || (self.branches && command == Command::SwitchBranch)
-                || (self.task && command == Command::ShowAgentTask)
+                || (self.task && matches!(command, Command::ShowAgentTask | Command::UndoTurn))
+                || (self.latex && matches!(command, Command::BuildPdf | Command::ExportPdf))
+                || (self.markdown && matches!(command, Command::ExportPdf | Command::ExportWord))
                 || (self.recent && command == Command::OpenRecent)
                 || (self.tasks
                     && matches!(
@@ -838,6 +843,14 @@ impl Window {
     pub(super) fn open_commands(&mut self, replica: &Replica) {
         self.palette.recent = replica.minor >= RECENT_SINCE;
         self.palette.layer = self.foot.framed && replica.minor >= cellix_wire::LAYER_SINCE;
+        let facts = self.file().and_then(|id| {
+            let tab = replica.shell.tabs.iter().find(|tab| tab.id == id)?;
+            tab.facts.as_ref()
+        });
+        // An older server builds for the windows it draws alone.
+        let builds = replica.minor >= cellix_wire::task::SINCE;
+        let is = |language| builds && facts.is_some_and(|facts| facts.language == language);
+        (self.palette.latex, self.palette.markdown) = (is("LaTeX"), is("Markdown"));
         self.palette.task = replica.minor >= cellix_wire::task::SINCE;
         self.palette.branches = replica.minor >= cellix_wire::branches::SINCE;
         self.palette.framed = self.foot.framed;
@@ -1356,6 +1369,21 @@ impl Window {
             && replica.minor >= cellix_wire::state::PLAN_SINCE
         {
             return Some(self.plan_command(replica, command == Command::ApprovePlan));
+        }
+        if command == Command::UndoTurn && replica.minor >= cellix_wire::task::SINCE {
+            let act = Action::Command(id_of(command)?.into());
+            return Some(self.act_on(replica, SHELL, act));
+        }
+        if matches!(
+            command,
+            Command::BuildPdf | Command::ExportPdf | Command::ExportWord
+        ) && replica.minor >= cellix_wire::task::SINCE
+        {
+            if let Some(out) = self.kept_from_file(replica, command) {
+                return Some(out);
+            }
+            let file = self.file()?;
+            return Some(self.act_on(replica, file, Action::Command(id_of(command)?.into())));
         }
         if on_layout(command) && replica.minor < cellix_wire::state::WRAP_SINCE {
             return None;

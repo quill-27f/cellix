@@ -1326,6 +1326,11 @@ pub enum Action {
         list: u64,
         index: u32,
     },
+    /// A row of Review's list, in the `Around` of this revision, on the page (1.107).
+    ReviewList {
+        list: u64,
+        press: crate::review::ListPress,
+    },
     /// A press on Review's page that decides something, on the page (1.52).
     Review(crate::review::Press),
     /// Follow the word count of a watched document. None selects the entire file,

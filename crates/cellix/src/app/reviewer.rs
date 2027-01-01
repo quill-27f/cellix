@@ -180,8 +180,7 @@ impl App {
     /// the queue: it's been looked at.
     pub(super) fn open_waiting(&mut self, index: usize) {
         let Some(turn) = self
-            .review
-            .as_ref()
+            .review_here()
             .and_then(|r| r.waiting.get(index).cloned())
         else {
             return;
@@ -189,8 +188,7 @@ impl App {
         let root = self.workspace.root().to_path_buf();
         mark_reviewed(&root, &turn.commit);
         let shown = self
-            .review
-            .as_mut()
+            .review_here_mut()
             .and_then(|r| r.show_waiting_turn(&turn));
         if shown.is_none() {
             self.say("That turn's checkpoint is gone");
@@ -201,8 +199,7 @@ impl App {
     /// as a picture, a test's output as text.
     pub(super) fn open_evidence(&mut self, index: usize) {
         let Some(proof) = self
-            .review
-            .as_ref()
+            .review_here()
             .and_then(|r| r.evidence.get(index).cloned())
         else {
             return;

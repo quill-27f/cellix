@@ -44,6 +44,12 @@ impl Window {
         }
     }
 
+    /// Whether a page covers the files' row too. An agent's task is a tab on it, so what else
+    /// stands there stays.
+    pub(super) fn covered(&self) -> bool {
+        self.over().is_some_and(|over| over != Over::Task)
+    }
+
     /// The document input may act on: the one in the pane with the keyboard, while that pane
     /// shows. None where a page stands over it.
     pub fn file(&self) -> Option<ObjectId> {

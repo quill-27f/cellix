@@ -222,12 +222,14 @@ struct Asking {
 #[derive(Debug, Default)]
 pub(crate) struct ReviewLink {
     pub lists: bool,
+    pub around: bool,
     pub presses: bool,
     pub discards: bool,
     pub decisions: bool,
     asking: Option<Asking>,
     undo: Option<u64>,
     list_revision: u64,
+    around_revision: u64,
     // Preserve the exact names when any had to be made printable for the wire.
     originals: Option<Vec<cellix_wire::review::Change>>,
     on: bool,
@@ -293,6 +295,21 @@ impl ReviewLink {
             app.state_review_select(index as usize);
         }
         Ok(())
+    }
+
+    /// Whether the list beside page `id` is still as the window drew it, at revision `list`.
+    pub fn listed(&self, app: &App, id: ObjectId, list: u64) -> Result<(), String> {
+        let sent = (self.sent.as_ref().filter(|s| s.id == id))
+            .and_then(|s| s.head.around.as_deref())
+            .filter(|around| around.revision == list);
+        let now = app.state_review_around().map(|mut now| {
+            now.revision = list;
+            now
+        });
+        match sent.is_some() && sent == now.as_ref() {
+            true => Ok(()),
+            false => Err("Review changed. Pick it again".into()),
+        }
     }
 
     /// Whether `id` is a page of the Review open in this window.
@@ -563,6 +580,18 @@ impl ReviewLink {
             });
         } else {
             self.originals = None;
+        }
+        if self.around
+            && let Some((head, _)) = &mut current
+            && let Some(mut around) = app.state_review_around()
+        {
+            around.revision = self.around_revision;
+            let held = self.sent.as_ref().and_then(|s| s.head.around.as_deref());
+            if held != Some(&around) {
+                self.around_revision += 1;
+                around.revision = self.around_revision;
+            }
+            head.around = Some(Box::new(around));
         }
         if let Some((head, _)) = &mut current {
             if let Some(ask) = &self.asking

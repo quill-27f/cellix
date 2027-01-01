@@ -157,6 +157,7 @@ impl App {
             // and Settings opens in the window.
             if !cellix_components::commands::on_workspace(command)
                 && !cellix_components::commands::on_window(command)
+                && command != Command::UndoTurn
             {
                 return Err(format!("{title} works on a file: send it to the file"));
             }

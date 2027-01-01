@@ -1893,7 +1893,8 @@ impl Window {
             said = format!("An agent needs you ({})", self.foot.waiting);
         }
         // Hints only help a window with nothing in it yet.
-        if said.is_empty() && !inspecting && !page && replica.shell.start.is_some() {
+        let empty = replica.shell.start.is_some() && !agents && !self.covered();
+        if said.is_empty() && !inspecting && empty {
             said = self.start_hints();
         }
         // As the frame route's foot: the branch and the count of problems at its start, and

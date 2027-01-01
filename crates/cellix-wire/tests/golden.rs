@@ -2513,6 +2513,48 @@ fn golden_review() -> Vec<Either> {
         revision,
         rows,
         of: DiffHead {
+            around: Some(Box::new(cellix_wire::review::Around {
+                revision: 2,
+                turns: vec![cellix_wire::review::Turn {
+                    commit: "abc123".into(),
+                    number: 1,
+                    label: "Bound the queue".into(),
+                }],
+                base: Some("abc123".into()),
+                until: None,
+                waiting: vec![cellix_wire::review::Waiting {
+                    at: 5,
+                    agent: "Codex".into(),
+                    text: "Add a test".into(),
+                    commit: "abc123".into(),
+                    until: Some("def456".into()),
+                    files: 2,
+                }],
+                tests: vec![cellix_wire::review::Ran {
+                    command: "cargo test".into(),
+                    passed: true,
+                }],
+                evidence: vec![cellix_wire::review::Evidence {
+                    at: 6,
+                    agent: "Codex".into(),
+                    file: ".cellix/evidence/6-shot.png".into(),
+                    note: "The list".into(),
+                }],
+                agents: vec!["Codex".into(), "Claude Code".into()],
+                authors: vec![(0, vec![0, 1])],
+                stats: vec![(0, 3, 1)],
+                staged: 1,
+                worktrees: vec![cellix_wire::review::Worktree {
+                    agent: "Codex".into(),
+                    branch: "agent/codex".into(),
+                    changes: Vec::new(),
+                }],
+                work: Some(cellix_wire::review::Work {
+                    agent: "Codex".into(),
+                    into: "main".into(),
+                    unread: vec![1],
+                }),
+            })),
             asking: Some(cellix_wire::review::DiscardAsk {
                 number: 17,
                 with_reason: true,

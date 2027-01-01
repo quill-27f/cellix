@@ -3712,6 +3712,8 @@ mod state_ask_tests;
 #[cfg(test)]
 mod state_branches_tests;
 #[cfg(test)]
+mod state_build_tests;
+#[cfg(test)]
 mod state_comments_tests;
 #[cfg(test)]
 mod state_compass_tests;
@@ -3741,6 +3743,8 @@ mod state_problems_tests;
 mod state_program_tests;
 #[cfg(test)]
 mod state_question_tests;
+#[cfg(test)]
+mod state_review_list_tests;
 #[cfg(test)]
 mod state_review_tests;
 #[cfg(test)]

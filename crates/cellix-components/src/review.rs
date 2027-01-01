@@ -279,6 +279,8 @@ pub struct Page<K> {
     pub compared: String,
     /// What can be done with it.
     pub offers: Offers,
+    /// What its list is headed where it's only to read.
+    pub heading: &'static str,
     /// Rows the page has, come or not.
     pub len: usize,
     pub rows: BTreeMap<usize, Row>,
@@ -500,8 +502,10 @@ pub struct View<K> {
     pub root: PathBuf,
     pub changes: Vec<Change>,
     pub selected: usize,
-    /// First file shown below the list heading in a state window.
+    /// How many of the rows under the list's heading for files a state window has scrolled past.
     pub first_file: usize,
+    /// A page whose server says what the list has beside the files (1.107).
+    pub around: bool,
     /// External changes to the staged file invalidate buttons still in flight.
     pub keep_generation: u64,
     pub kept_file: Option<(PathBuf, cellix_wire::staging::Kept)>,
@@ -695,6 +699,7 @@ impl<K> View<K> {
             changes: Vec::new(),
             selected: 0,
             first_file: 0,
+            around: false,
             keep_generation: 0,
             kept_file: None,
             presence: None,
@@ -1001,16 +1006,53 @@ impl<K: Copy> View<K> {
         (self.current_path()? == file).then_some(kept)
     }
 
+    /// The list's rows as they're drawn: in a state window, with the files scrolled.
     pub fn list_rows(&self) -> Vec<ListRow> {
+        let mut rows = self.all_rows();
+        if self.first_file > 0 {
+            let files = self.files_in(&rows);
+            let past = self.first_file.min(files.len().saturating_sub(1));
+            rows.drain(files.start..files.start + past);
+        }
+        rows
+    }
+
+    /// The rows from the first file's to the last's, which scroll under what stands over them.
+    fn files_in(&self, rows: &[ListRow]) -> std::ops::Range<usize> {
+        let of = |row: &ListRow| {
+            matches!(
+                row,
+                ListRow::File(_)
+                    | ListRow::Group(_)
+                    | ListRow::BranchGroup(_)
+                    | ListRow::BranchFile(..)
+            )
+        };
+        let start = rows.iter().position(of).unwrap_or(0);
+        let end = rows.iter().rposition(of).map_or(start, |last| last + 1);
+        start..end
+    }
+
+    /// For a list `height` rows tall: where the file shown is among the rows that scroll, how
+    /// many those are, and how many of them it has room for.
+    pub fn files_room(&self, height: u16) -> (usize, usize, usize) {
+        let rows = self.all_rows();
+        let files = self.files_in(&rows);
+        let shown = ListRow::File(self.selected);
+        let at = rows[files.clone()].iter().position(|row| *row == shown);
+        let room = usize::from(height).saturating_sub(rows.len() - files.len());
+        (at.unwrap_or(0), files.len(), room.max(1))
+    }
+
+    fn all_rows(&self) -> Vec<ListRow> {
         let mut rows = Vec::new();
-        if self.page.is_some() && !self.proposes() {
-            let heading = if self.offers(Offers::Nothing) {
-                "COMPARED"
-            } else {
-                "CHANGES"
+        if self.page.is_some() && !self.proposes() && !self.around {
+            let heading = match &self.page {
+                Some(page) if page.offers == Offers::Nothing => page.heading,
+                _ => "CHANGES",
             };
             rows.extend([ListRow::Heading(heading), ListRow::Space]);
-            rows.extend((self.first_file..self.changes.len()).map(ListRow::File));
+            rows.extend((0..self.changes.len()).map(ListRow::File));
             if self.state_review_with {
                 rows.extend([ListRow::Space, ListRow::Actions(false, true)]);
             }
@@ -1021,7 +1063,7 @@ impl<K: Copy> View<K> {
             rows.extend((0..self.changes.len()).map(ListRow::File));
             return rows;
         }
-        if self.offers(Offers::Nothing) {
+        if self.offers(Offers::Nothing) && !self.around {
             rows.extend([ListRow::Heading("COMPARED"), ListRow::Space]);
             rows.extend((0..self.changes.len()).map(ListRow::File));
             return rows;
@@ -1105,7 +1147,8 @@ impl<K: Copy> View<K> {
             rows.push(ListRow::BranchGroup(index));
             rows.extend((0..work.changes.len()).map(|file| ListRow::BranchFile(index, file)));
         }
-        let (commit, review) = (self.staged > 0, !self.changes.is_empty());
+        let with = self.page.is_none() || self.state_review_with;
+        let (commit, review) = (self.staged > 0, !self.changes.is_empty() && with);
         if commit || review {
             rows.push(ListRow::Space);
             if commit && review && self.actions_fit() {
@@ -1549,7 +1592,7 @@ impl<K: Copy> View<K> {
     /// Where the list and the cards go. The list makes way in a narrow pane, and in a state
     /// window's page with no files to list.
     pub fn layout(&self, area: Rect) -> (Option<Rect>, Rect) {
-        let no_files = self.page.is_some() && self.changes.is_empty();
+        let no_files = self.page.is_some() && self.changes.is_empty() && !self.around;
         if area.w < MIN_SIDE_BY_SIDE || self.beside_panel || no_files {
             return (None, area);
         }
@@ -2274,7 +2317,7 @@ impl<K: Copy> View<K> {
     /// Why there's nothing to show, and when there will be, by what Review compares with.
     fn nothing(&self) -> (&'static str, String) {
         // Nothing changed here, but an agent's worktree has work: the list has it.
-        if self.page.is_none() && !self.branches.is_empty() {
+        if (self.page.is_none() || self.around) && !self.branches.is_empty() {
             let work = "An agent's work is in the list";
             return ("No changes in the project", work.into());
         }
@@ -3249,6 +3292,7 @@ mod tests {
                 .collect()
         };
         view.page = Some(Page {
+            heading: "COMPARED",
             compared: framed.compared(),
             offers: Offers::Keep,
             len: framed.diff.rows.len(),

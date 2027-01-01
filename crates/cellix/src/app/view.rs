@@ -62,6 +62,8 @@ pub struct View {
     /// The last file opened here other than by a state window's own act: how many there have
     /// been, the document and the line pointed at, for that window to show.
     pub(super) brought: (u64, cellix_wire::state::ObjectId, Option<u32>),
+    /// What a build it asked for came to, in words, counted so a state window is told once.
+    pub(super) built: (u64, String),
     // The display.
     appearance: Appearance,
     keyboard: Keyboard,
@@ -398,6 +400,7 @@ impl View {
     pub(super) fn new(size: (u16, u16), theme: Theme) -> View {
         View {
             stop_refused: None,
+            built: (0, String::new()),
             brought: (0, 0, None),
             size,
             measure: Rc::new(CellMeasure),

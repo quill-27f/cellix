@@ -2137,6 +2137,16 @@ struct AllTurns {
     done: std::sync::mpsc::Receiver<Result<(PathBuf, Buffer), String>>,
 }
 
+/// What a finished build has to show.
+struct BuildShown {
+    pdf: Option<PathBuf>,
+    /// Its first error, in a file of the project's.
+    first: Option<cellix_doc::latex::Problem>,
+    /// Its first error where that's in an export's own LaTeX, which is gone.
+    hidden: Option<String>,
+    warned: usize,
+}
+
 /// How a build of a paper went.
 struct Build {
     file: PathBuf,
@@ -2516,6 +2526,8 @@ pub struct App {
     build: Option<std::sync::mpsc::Receiver<Build>>,
     /// The file the build under way builds, as the status bar names it.
     building: String,
+    /// The state window the build under way is for, which shows what came of it.
+    build_for: Option<view::ViewId>,
     /// A file made only for a build, to remove once it's done.
     remove_after_build: Vec<PathBuf>,
     /// The comments on this project, kept with it.
@@ -3244,6 +3256,7 @@ impl App {
             windows_here: None,
             build: None,
             building: String::new(),
+            build_for: None,
             remove_after_build: Vec::new(),
             threads,
             threads_seen: None,
@@ -21139,7 +21152,7 @@ impl App {
         let root = self.workspace.root();
         let events = cellix_review::tasks::load(root);
         let history = cellix_review::tasks::identity(&events);
-        let target = match self.review.as_ref() {
+        let target = match self.review_here() {
             Some(review) => review.undo_target(),
             None => turns(root).last().cloned(),
         };
@@ -21426,6 +21439,21 @@ impl App {
     }
 
     /// Opens a test run's output in a tab of its own.
+    /// The Review of the window that acts: a state window's own, or the one frames share.
+    fn review_here(&self) -> Option<&Review> {
+        match self.view.behalf {
+            Some(_) => self.view.state_review.as_ref(),
+            None => self.review.as_ref(),
+        }
+    }
+
+    fn review_here_mut(&mut self) -> Option<&mut Review> {
+        match self.view.behalf {
+            Some(_) => self.view.state_review.as_mut(),
+            None => self.review.as_mut(),
+        }
+    }
+
     fn show_test_output(&mut self, index: usize) {
         let Some(run) = self.tests.get(index) else {
             return;
@@ -24377,6 +24405,7 @@ impl App {
                 if let Some(review) = self.review.as_mut() {
                     review.tests = crate::review::test_runs(&self.tests);
                 }
+                self.tell_state_reviews_tests();
             }
             // Another agent's plan waits its turn; a new version of the open one replaces it,
             // since its agent has stopped waiting on the old.
@@ -34229,6 +34258,11 @@ impl App {
         self.view.overlay = Overlay::Palette(Palette::asking(items, "Cite"));
     }
 
+    #[cfg(test)]
+    pub(crate) fn set_latex_engine(&mut self, engine: Vec<String>) {
+        self.settings.latex_engine = Some(engine);
+    }
+
     /// What builds papers here, ready to take a file.
     fn latex_engine(&self) -> Option<Vec<String>> {
         if let Some(engine) = &self.settings.latex_engine {
@@ -34342,11 +34376,17 @@ impl App {
                 bibliography,
             });
         });
+        self.build_for = self.view.behalf.is_some().then_some(self.views.current);
         self.build = Some(result);
     }
 
     fn rebuild_on_save(&mut self) {
-        let showing = self.dock.pdf.is_some() && self.build.is_none();
+        let shown = match &self.view.behalf {
+            Some(_) => (self.view.state_image.as_ref())
+                .is_some_and(|(_, path)| path.extension().is_some_and(|e| e == "pdf")),
+            None => self.dock.pdf.is_some(),
+        };
+        let showing = shown && self.build.is_none();
         let editor = self.editors.get(self.active());
         let Some(editor) = editor.filter(|e| showing && e.dialect() == Dialect::Latex) else {
             return;
@@ -34697,8 +34737,54 @@ impl App {
             }
             None => pdf,
         };
-        if build.worked && pdf.exists() {
-            self.show_pdf(&pdf);
+        let shows = BuildShown {
+            pdf: (build.worked && pdf.exists()).then_some(pdf),
+            first: problems.into_iter().next(),
+            hidden: hidden.into_iter().next(),
+            warned,
+        };
+        match self.build_for.take() {
+            Some(view) if !self.views_where(|_| true).contains(&view) => {}
+            Some(view) => {
+                // Its words are for the window that asked, not the bar frame windows share.
+                let before = self.take_said();
+                let was = self.stand_for(
+                    view,
+                    Some(state::Behalf {
+                        running: true,
+                        ..Default::default()
+                    }),
+                );
+                self.with_view(view, |app| {
+                    app.show_build(&build, shows, true);
+                    app.view.built = (app.view.built.0 + 1, app.take_said());
+                });
+                self.stand_for(view, was);
+                self.say(before);
+            }
+            None => self.show_build(&build, shows, false),
+        }
+        true
+    }
+
+    /// Shows what came of a build where it was asked for: in a `state` window its own side
+    /// pane, with the count of problems at its foot in place of the log.
+    fn show_build(&mut self, build: &Build, shows: BuildShown, state: bool) {
+        let BuildShown {
+            pdf,
+            first: problem,
+            hidden,
+            warned,
+        } = shows;
+        if let Some(pdf) = pdf {
+            if state {
+                self.state_show_image(&pdf);
+                if let Some(id) = self.state_image_id() {
+                    self.view.brought = (self.view.brought.0 + 1, id, None);
+                }
+            } else {
+                self.show_pdf(&pdf);
+            }
             let seconds = build.took.as_secs_f32();
             self.say(match (&build.bibliography, warned) {
                 (Some((tool, why)), _) => {
@@ -34708,20 +34794,26 @@ impl App {
                 (None, 1) => format!("Built in {seconds:.1} s, with a warning"),
                 (None, many) => format!("Built in {seconds:.1} s, with {many} warnings"),
             });
-        } else if let Some(first) = problems.first() {
+            return;
+        }
+        if !state {
             self.dock.open = true;
             self.dock.front = Front::Log;
             self.dock.focused = false;
-            self.go_to_problem(first);
-        } else if let Some(message) = hidden.first() {
-            self.dock.open = true;
-            self.dock.front = Front::Log;
-            self.dock.focused = false;
+        }
+        if let Some(first) = problem {
+            self.go_to_problem(&first);
+            if state {
+                let shown = (self.editors.get(self.active()))
+                    .filter(|e| e.buffer.path() == Some(first.file.as_path()));
+                if let Some(id) = shown.map(|e| e.object) {
+                    let line = Some(first.line.max(1) as u32);
+                    self.view.brought = (self.view.brought.0 + 1, id, line);
+                }
+            }
+        } else if let Some(message) = hidden {
             self.say(format!("The PDF wasn't made: {message}"));
         } else {
-            self.dock.open = true;
-            self.dock.front = Front::Log;
-            self.dock.focused = false;
             // The first error is the cause. What follows is the engine giving up.
             let first = build.said.lines().find(|l| l.starts_with("error:"));
             let last = build.said.lines().rfind(|l| !l.trim().is_empty());
@@ -34729,7 +34821,6 @@ impl App {
             let reason = reason.trim_start_matches("error: ");
             self.say(format!("The build failed: {reason}"));
         }
-        true
     }
 
     /// Where the Problems list stands: a row under the pane's tabs, as the Inbox and the

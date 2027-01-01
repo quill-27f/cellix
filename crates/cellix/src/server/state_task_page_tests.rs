@@ -268,3 +268,50 @@ fn a_state_window_switches_and_renames_tasks() {
         c[0].grid.text().contains("Task · Docs, tidied")
     });
 }
+
+/// Undo Agent Turn from the palette asks the question frames ask, with no page open (#520).
+#[test]
+fn a_state_window_undoes_the_last_turn_from_the_palette() {
+    let (_dir, mut core) = worked();
+    let mut a = StateClient::attach(&mut core, (150, 44));
+    settle(&mut core, &mut [&mut a]);
+    a.key(Key::Char('p'), true);
+    a.typed(">Undo Agent Turn");
+    a.draw();
+    assert!(
+        a.grid.text().contains("Undo Agent Turn"),
+        "{}",
+        a.grid.text()
+    );
+    a.key(Key::Enter, false);
+    settle_until(&mut core, &mut [&mut a], |c| {
+        let text = c[0].grid.text();
+        text.contains("Undo back to") && text.contains("Undo Turn")
+    });
+}
+
+/// A task is a tab on the files' row, so in a narrow window the button for the side pane stays
+/// at its end, as on frames.
+#[test]
+fn the_panel_button_stays_over_a_task_in_a_narrow_window() {
+    let (_dir, mut core) = worked();
+    let mut a = StateClient::attach(&mut core, (72, 40));
+    settle(&mut core, &mut [&mut a]);
+    run(&mut a, Command::ShowAgentTask);
+    settle_until(&mut core, &mut [&mut a], |c| {
+        c[0].grid.text().contains("Turn 2") && !c[0].grid.text().contains("Reading")
+    });
+    let mark = |a: &StateClient| a.state.window.side.open;
+    let before = mark(&a);
+    for kind in [MouseKind::Left, MouseKind::Up] {
+        a.input(Input::Mouse {
+            kind,
+            x: 69.5,
+            y: 0.5,
+            steps: 1,
+            mods: Default::default(),
+        });
+    }
+    settle(&mut core, &mut [&mut a]);
+    assert_ne!(mark(&a), before, "{}", a.grid.text());
+}

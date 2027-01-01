@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 
 use cellix_render::{Bounds, Grid, Icon, Rect};
-use cellix_wire::review::{Basis, Change, DiffHead, Press, Row};
+use cellix_wire::review::{Basis, Change, DiffHead, ListPress, Press, Row};
 use cellix_wire::state::{Action, Lines, ObjectId, Run, Token};
 use cellix_wire::{ClientMsg, Input, Key, MouseKind};
 
@@ -38,6 +38,8 @@ pub struct ReviewPart {
     asked: Vec<Lines>,
     /// Page, rows and file list the window drew. Never interpret a click on newer data.
     painted: Option<(ObjectId, u64, u64)>,
+    /// The page and the revision of what its list has beside the files, as drawn.
+    listed: Option<(ObjectId, u64)>,
     /// Where the cards were drawn.
     pub area: Rect,
     /// What of the page the person has had on the screen.
@@ -67,6 +69,7 @@ impl Default for ReviewPart {
             asked: Vec::new(),
             area: Rect::default(),
             painted: None,
+            listed: None,
             read: Read::default(),
             asking: None,
         }
@@ -121,6 +124,12 @@ fn page_of(diff: &Diff) -> Page<Token> {
     Page {
         compared,
         offers,
+        heading: match &diff.head.basis {
+            Basis::Commit(_) => "IN THIS COMMIT",
+            Basis::Stash(_) => "IN THIS STASH",
+            Basis::Branch { .. } => "IN ITS WORKTREE",
+            _ => "COMPARED",
+        },
         len: diff.rows.len() as usize,
         rows,
         hunks: diff.head.hunks.clone(),
@@ -130,13 +139,93 @@ fn page_of(diff: &Diff) -> Page<Token> {
     }
 }
 
-fn file_capacity(height: u16, with_review: bool) -> usize {
-    // Heading and gap, then (where supported) a gap and the Review with button.
-    usize::from(height.saturating_sub(if with_review { 4 } else { 2 })).max(1)
+/// Gives the view what the list has beside the files, or takes it away.
+fn take_around(view: &mut View<Token>, around: Option<&cellix_wire::review::Around>) {
+    use crate::review::{BranchFiles, BranchWork, Fixed, TestRun};
+    use cellix_wire::review::Record;
+    view.around = around.is_some();
+    let blank = cellix_wire::review::Around::default();
+    let around = around.unwrap_or(&blank);
+    let record = |agent: &str, branch: &str| Record {
+        agent: agent.into(),
+        program: String::new(),
+        branch: branch.into(),
+        path: PathBuf::new(),
+        into: String::new(),
+    };
+    view.turns.clone_from(&around.turns);
+    // A turn older than those listed is none of their rows, nor the last commit's.
+    view.base = (around.base.as_ref()).map(|base| {
+        let at = around.turns.iter().position(|turn| turn.commit == *base);
+        at.unwrap_or(usize::MAX)
+    });
+    view.until.clone_from(&around.until);
+    view.waiting.clone_from(&around.waiting);
+    view.tests = (around.tests.iter())
+        .map(|run| TestRun {
+            command: run.command.clone(),
+            passed: run.passed,
+        })
+        .collect();
+    view.evidence.clone_from(&around.evidence);
+    view.agent_order.clone_from(&around.agents);
+    let path = |index: u32| view.changes.get(index as usize).map(|c| c.path.clone());
+    let authors = (around.authors.iter())
+        .filter_map(|(file, by)| {
+            let names = by.iter().filter_map(|a| around.agents.get(*a as usize));
+            Some((path(*file)?, names.cloned().collect()))
+        })
+        .collect();
+    let stats = (around.stats.iter())
+        .filter_map(|(file, added, gone)| Some((path(*file)?, (*added as usize, *gone as usize))))
+        .collect();
+    let unread: Vec<_> = (around.work.iter())
+        .flat_map(|work| &work.unread)
+        .filter_map(|file| path(*file))
+        .collect();
+    (view.authors, view.stats) = (authors, stats);
+    view.seen = (view.changes.iter())
+        .map(|change| change.path.clone())
+        .filter(|path| !unread.contains(path))
+        .collect();
+    view.staged = around.staged as usize;
+    view.branches = (around.worktrees.iter())
+        .map(|found| BranchFiles {
+            record: record(&found.agent, &found.branch),
+            base: String::new(),
+            changes: found.changes.clone(),
+        })
+        .collect();
+    view.fixed = around.work.as_ref().map(|work| {
+        Fixed::Branch(Box::new(BranchWork {
+            record: record(&work.agent, ""),
+            base: String::new(),
+            into: work.into.clone(),
+            snapshot: None,
+        }))
+    });
+}
+
+/// The row of the list a press was on, where the server does what it asks.
+fn list_press(pick: &crate::review::Hit) -> Option<ListPress> {
+    use crate::review::Hit;
+    Some(match pick {
+        Hit::Base(base) => ListPress::Base(base.map(|i| i as u32)),
+        Hit::Waiting(index) => ListPress::Waiting(*index as u32),
+        Hit::Test(index) => ListPress::Test(*index as u32),
+        Hit::Evidence(index) => ListPress::Evidence(*index as u32),
+        Hit::BranchFile(work, file) => ListPress::Worktree(*work as u32, *file as u32),
+        Hit::Merge => ListPress::Merge,
+        Hit::Discard => ListPress::Discard,
+        _ => return None,
+    })
 }
 
 impl ReviewPart {
-    fn reflow(&mut self, area: Rect, replica: &Replica) -> u16 {
+    fn reflow(&mut self, area: Rect, replica: &Replica, screen: u16) -> u16 {
+        // As wide as the sidebar would be, or more where long names have the room, as on frames.
+        let sidebar = (screen / 4).clamp(crate::tree::LEAST_WIDTH, crate::tree::WIDTH);
+        self.view.fit_list(area, sidebar - 1);
         let width = self.view.layout(area).1.w;
         if self.view.set_card_width(width) {
             self.place(replica);
@@ -251,6 +340,7 @@ impl Window {
                 diff.head.basis,
                 Basis::Tree | Basis::Turn { until: None, .. }
             );
+        let mut moved = false;
         if let Some(files) = diff
             .head
             .files
@@ -262,11 +352,7 @@ impl Window {
             if view.selected != selected || view.changes != files.changes {
                 view.changes.clone_from(&files.changes);
                 view.selected = selected;
-                let rows = file_capacity(self.review.area.h, view.state_review_with);
-                view.first_file = view
-                    .first_file
-                    .min(selected)
-                    .max((selected + 1).saturating_sub(rows));
+                moved = true;
             }
         } else {
             // A head that names no file is a Review with nothing to show, and draws as one.
@@ -280,7 +366,13 @@ impl Window {
             self.review.view.selected = 0;
             self.review.view.first_file = 0;
         }
+        take_around(&mut self.review.view, diff.head.around.as_deref());
         self.review.view.page = Some(page_of(diff));
+        if moved {
+            let view = &mut self.review.view;
+            let (at, _, room) = view.files_room(self.review.area.h);
+            view.first_file = view.first_file.min(at).max((at + 1).saturating_sub(room));
+        }
         if self.review.view.state_undo != diff.head.undo {
             self.review.view.state_undo.clone_from(&diff.head.undo);
             self.review.anchor = None;
@@ -309,7 +401,7 @@ impl Window {
         let len = diff.rows.len();
         // As tall as it's about to be drawn, which after a resize isn't as it was.
         let area = Self::compass_area(&self.layout()).unwrap_or(self.review.area);
-        self.review.reflow(area, replica);
+        self.review.reflow(area, replica, self.size.0);
         let screen = u32::from(area.h.max(1));
         let from = self.review.view.rows_at(&[]);
         let top = self.review.view.top;
@@ -374,19 +466,17 @@ impl Window {
         self.review.area = area;
         self.review.view.beside_panel =
             self.source.beside && self.source.shown && layout.tree.is_some();
-        let width = self.review.reflow(area, replica);
+        let width = self.review.reflow(area, replica, self.size.0);
+        self.review.listed =
+            (replica.diff(id)).and_then(|d| Some((id, d.head.around.as_ref()?.revision)));
         self.review.painted = replica.diff(id).and_then(|d| {
             d.head
                 .files
                 .as_ref()
                 .map(|files| (id, d.rows.revision(), files.revision))
         });
-        let last = self
-            .review
-            .view
-            .changes
-            .len()
-            .saturating_sub(file_capacity(area.h, self.review.view.state_review_with));
+        let (_, rows, room) = self.review.view.files_room(area.h);
+        let last = rows.saturating_sub(room);
         self.review.view.first_file = self.review.view.first_file.min(last);
         let hover = self.hover.filter(|(x, y)| area.contains(*x, *y));
         let of = (id, diff.rows.revision());
@@ -503,6 +593,13 @@ impl Window {
                 let index = match pick {
                     Some(Pick::ReviewWith(_)) => return Some(self.ask_reviewers(replica)),
                     Some(Pick::UndoDiscard) => return Some(self.review_undo(replica)),
+                    Some(Pick::Commit) => {
+                        let commit = cellix_input::Command::Commit;
+                        return Some(self.run_command(replica, commit).unwrap_or_default());
+                    }
+                    Some(pick) if list_press(&pick).is_some() => {
+                        return Some(self.press_list(replica, id, list_press(&pick)));
+                    }
                     _ if n <= 1 => return Some(self.press_review(replica, (x, y))),
                     Some(Pick::File(index)) => index,
                     Some(Pick::NextFile) => (view.selected + 1) % n,
@@ -540,12 +637,9 @@ impl Window {
                 let down = *kind == MouseKind::ScrollDown;
                 if let Some(list) = list
                     && list.contains(x.max(0.) as u16, y.max(0.) as u16)
-                    && view.changes.len() > 1
                 {
-                    let max = view
-                        .changes
-                        .len()
-                        .saturating_sub(file_capacity(list.h, view.state_review_with));
+                    let (_, rows, room) = view.files_room(list.h);
+                    let max = rows.saturating_sub(room);
                     self.review.view.first_file = view
                         .first_file
                         .saturating_add_signed(if down { lines } else { -lines })
@@ -569,6 +663,24 @@ impl Window {
             _ => None,
         }
     }
+    /// A press on a row of the list, sent with the revision of the list it was drawn from.
+    fn press_list(
+        &mut self,
+        replica: &Replica,
+        id: ObjectId,
+        press: Option<ListPress>,
+    ) -> Vec<Out> {
+        let now = (replica.diff(id)).and_then(|d| Some(d.head.around.as_ref()?.revision));
+        let list = (self.review.listed)
+            .filter(|(drawn, list)| *drawn == id && Some(*list) == now)
+            .map(|(_, list)| list);
+        let (Some(press), Some(list)) = (press, list) else {
+            self.said = Some("Review changed. Pick it again".into());
+            return Vec::new();
+        };
+        self.act_on(replica, id, Action::ReviewList { list, press })
+    }
+
     /// A press on the cards: Keep on a hunk whose every row has been on the screen, as it was
     /// there, is sent for the server to decide; else the window says what's missing.
     fn press_review(&mut self, replica: &Replica, (x, y): (u16, u16)) -> Vec<Out> {

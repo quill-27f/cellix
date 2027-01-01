@@ -25,6 +25,7 @@ fn head(revision: u64, rows: u32) -> Head<DiffHead> {
         rows,
         of: DiffHead {
             files: None,
+            around: None,
             asking: None,
             undo: None,
             carried: true,

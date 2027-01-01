@@ -12209,3 +12209,22 @@ Reviewed 68 pictures in target/tour-askb-{frame,state}-{cells,pixels}. Both rout
   there are. A plan's text is sent once its version is chosen.
 - The project tasks' tests were overwritten by mistake while this was written and restored from the last commit before
   anything was committed.
+
+## 2027-01-01: Building a PDF, exports and Undo Agent Turn from a state window (#520)
+
+- Document: Build PDF, Export to PDF, Export to Word and Undo Agent Turn are in a state window's palette. The PDF opens
+  in the side pane of the window that asked and in no other, and saving the paper builds it again while it shows.
+- A build that fails goes to its first error's line, which the foot says. Frames open a Log tab too; a state window has
+  no log yet.
+- A narrow window keeps the side pane's button and the key hints over an agent's task, which is a tab among the files.
+- The foot's test asked for Problems and Settings of a server too old for one of them; it now sets a version for each.
+
+## 2027-01-01: Review's whole list in a state window (#521)
+
+- Review's list in a state window had its files alone. It now has what frames have: turns waiting to be read, what to
+  compare with, test runs, evidence, files under the agents that changed them, lines added and taken out, Commit, and
+  agents' worktrees with Merge and Discard. `cellix_wire::review::Around` carries it on the page's head, and the rows are
+  drawn by the same code.
+- A press names a row of the list as the window drew it, so one on a list that has changed since does nothing and says
+  so. Each window compares with a turn of its own.
+- On frames a list taller than the window is cut; in a state window the files scroll under what stands over them.

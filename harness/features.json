@@ -30578,6 +30578,69 @@
     "passes": true
   },
   {
+    "id": "state-build-pdf",
+    "milestone": 17,
+    "title": "A state window builds a paper and shows its PDF in its own side pane (#134, #520)",
+    "test": "a_state_window_builds_a_paper_into_its_side_pane",
+    "passes": true
+  },
+  {
+    "id": "state-build-fails",
+    "milestone": 17,
+    "title": "A build that fails lands on its line in the state window that asked (#134, #520)",
+    "test": "a_state_windows_failed_build_lands_on_its_line",
+    "passes": true
+  },
+  {
+    "id": "state-export-pdf",
+    "milestone": 17,
+    "title": "A state window exports Markdown and shows the PDF (#134, #520)",
+    "test": "a_state_window_exports_markdown_and_shows_the_pdf",
+    "passes": true
+  },
+  {
+    "id": "state-undo-turn",
+    "milestone": 17,
+    "title": "Undo Agent Turn asks its question from a state window's palette (#134, #520)",
+    "test": "a_state_window_undoes_the_last_turn_from_the_palette",
+    "passes": true
+  },
+  {
+    "id": "state-task-panel-button",
+    "milestone": 17,
+    "title": "A narrow state window keeps the side pane's button over a task (#134, #519)",
+    "test": "the_panel_button_stays_over_a_task_in_a_narrow_window",
+    "passes": true
+  },
+  {
+    "id": "state-review-list",
+    "milestone": 17,
+    "title": "A state window's Review lists turns, tests, evidence, agents and worktrees as frames do (#134, #521)",
+    "test": "a_state_windows_review_lists_what_frames_list",
+    "passes": true
+  },
+  {
+    "id": "state-review-compare",
+    "milestone": 17,
+    "title": "A state window picks the turn its Review compares with (#134, #521)",
+    "test": "a_state_windows_review_compares_with_a_turn_picked_from_its_list",
+    "passes": true
+  },
+  {
+    "id": "state-review-proof",
+    "milestone": 17,
+    "title": "A state window opens a test run's output and attached evidence from Review (#134, #521)",
+    "test": "a_state_windows_review_opens_a_test_runs_output_and_what_was_attached",
+    "passes": true
+  },
+  {
+    "id": "state-review-worktree",
+    "milestone": 17,
+    "title": "A state window reads an agent's worktree in Review and merges it (#134, #521)",
+    "test": "a_state_window_reads_an_agents_worktree_and_merges_it",
+    "passes": true
+  },
+  {
     "id": "state-panel-button",
     "milestone": 17,
     "title": "A button at a narrow state window's top right hides the pane under the file and shows it (#134, #502)",
