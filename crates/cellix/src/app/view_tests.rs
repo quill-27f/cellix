@@ -161,6 +161,12 @@ fn ctrl_shift() -> Mods {
 }
 
 /// The line the caret is on, counted from 0.
+/// The room the file in front has, its rows from `top`, for a state window's to match.
+pub(crate) fn code_from(app: &mut App, top: usize) -> cellix_render::Rect {
+    app.editors[0].top = top;
+    app.focused_area()
+}
+
 fn caret_line(app: &App) -> usize {
     let editor = &app.editors[app.active()];
     editor
@@ -446,7 +452,7 @@ fn sticky_scroll_pins_the_scopes_headers_and_a_click_jumps_there() {
 
 /// The tour's `src/scheduler.rs`, whose `match` (lines 23 to 31) is inside a `while` (18),
 /// inside `run_due` (16), inside `impl` (11).
-const SCHEDULER: &str = r#"//! Runs jobs in order, each when its time comes.
+pub(crate) const SCHEDULER: &str = r#"//! Runs jobs in order, each when its time comes.
 use std::collections::BinaryHeap;
 use std::time::{Duration, Instant};
 

@@ -1087,6 +1087,41 @@ fn golden_program() -> Vec<Either> {
         })),
         Either::Client(ClientMsg::Act(Act {
             epoch: 9,
+            serial: 27,
+            target: 4,
+            revision: 2,
+            action: Action::Git(cellix_wire::git::Press::Stashes(
+                cellix_wire::git::StashPick::Drop,
+            )),
+        })),
+        Either::Client(ClientMsg::Act(Act {
+            epoch: 9,
+            serial: 27,
+            target: 4,
+            revision: 2,
+            action: Action::Git(cellix_wire::git::Press::Compare {
+                copied: Some("one".into()),
+            }),
+        })),
+        Either::Client(ClientMsg::Act(Act {
+            epoch: 9,
+            serial: 27,
+            target: 4,
+            revision: 2,
+            action: Action::Git(cellix_wire::git::Press::Conflict {
+                line: 3,
+                how: cellix_wire::git::Conflict::Next,
+            }),
+        })),
+        Either::Client(ClientMsg::Act(Act {
+            epoch: 9,
+            serial: 27,
+            target: 4,
+            revision: 2,
+            action: Action::Git(cellix_wire::git::Press::Pick { list: 26, index: 1 }),
+        })),
+        Either::Client(ClientMsg::Act(Act {
+            epoch: 9,
             serial: 28,
             target: cellix_wire::state::SHELL,
             revision: 0,
@@ -3189,6 +3224,51 @@ fn golden_paper() -> Vec<Either> {
                     revision: 6,
                     words: vec![(3, "Undefined control sequence".into())],
                 },
+                Change::Folds {
+                    id: 33,
+                    revision: 6,
+                    folds: vec![cellix_wire::state::Fold {
+                        start: 4,
+                        end: 9,
+                        closed: true,
+                        key: 77,
+                    }],
+                },
+                Change::Hints {
+                    id: 33,
+                    revision: 6,
+                    hints: vec![cellix_wire::state::Hint {
+                        at: 12,
+                        label: ": u8".into(),
+                    }],
+                },
+                Change::Language {
+                    serial: 34,
+                    result: Ok(cellix_wire::state::LanguageAnswer::Signature(Some(
+                        cellix_wire::state::Signature {
+                            label: "fn add(a: u8)".into(),
+                            active: Some((7, 12)),
+                            parameter_doc: "The first.".into(),
+                            documentation: "Adds.".into(),
+                            index: 0,
+                            count: 1,
+                        },
+                    ))),
+                },
+                Change::Language {
+                    serial: 32,
+                    result: Ok(cellix_wire::state::LanguageAnswer::References {
+                        word: "next".into(),
+                        hits: vec![cellix_wire::state::ProjectMatch {
+                            path: "src/main.rs".into(),
+                            line: 3,
+                            column: 4,
+                            len: 0,
+                            text: "fn next() {}".into(),
+                        }],
+                        limited: false,
+                    }),
+                },
             ],
         })),
         Either::Client(ClientMsg::WatchFigures(Watch {
@@ -3300,6 +3380,26 @@ fn golden_notebook() -> Vec<Either> {
             target: 33,
             revision: 4,
             action: Action::PageLink { at: 6, copy: false },
+        })),
+        Either::Client(ClientMsg::Act(Act {
+            epoch: 3,
+            serial: 32,
+            target: 33,
+            revision: 4,
+            action: Action::Language {
+                at: 6,
+                ask: cellix_wire::state::LanguageAsk::Rename("next".into()),
+            },
+        })),
+        Either::Client(ClientMsg::Act(Act {
+            epoch: 3,
+            serial: 33,
+            target: 33,
+            revision: 4,
+            action: Action::ApplyFix {
+                serial: 32,
+                index: 1,
+            },
         })),
         Either::Client(ClientMsg::Act(Act {
             epoch: 3,
@@ -3981,6 +4081,19 @@ fn golden_quick() -> Vec<Either> {
         say(
             21,
             8,
+            Change::Git(cellix_wire::git::List {
+                serial: 6,
+                hint: "Drop a stash".into(),
+                rows: vec![cellix_wire::git::Row {
+                    label: "Halfway".into(),
+                    note: "now".into(),
+                    apart: true,
+                }],
+            }),
+        ),
+        say(
+            21,
+            8,
             Change::Folders(cellix_wire::folders::List {
                 search: 7,
                 rows: vec![
@@ -4165,6 +4278,9 @@ fn golden_facts() -> Vec<Either> {
                             tracking: true,
                             writing: true,
                             wrap: true,
+                            sticky: 5,
+                            served: true,
+                            formats: true,
                         }),
                         ..Tab::default()
                     }],
@@ -4691,6 +4807,9 @@ fn a_shell_reads_across_1_13_and_1_16_both_ways() {
                 tracking: false,
                 writing: false,
                 wrap: false,
+                sticky: 0,
+                served: false,
+                formats: false,
             }),
         }],
         active: Some(7),

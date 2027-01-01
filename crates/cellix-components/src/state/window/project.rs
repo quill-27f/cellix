@@ -62,6 +62,28 @@ impl Window {
         out
     }
 
+    /// Lists where a symbol is used where search results go, the keys staying in the file, as
+    /// the frame route's `show_references`.
+    pub(super) fn show_references(
+        &mut self,
+        word: String,
+        hits: &[cellix_wire::state::ProjectMatch],
+        limited: bool,
+    ) {
+        self.compass.sidebar = false;
+        self.source.shown = false;
+        self.outline.shown = false;
+        self.todos.shown = false;
+        self.project.shown = true;
+        self.project.serial = None;
+        self.project.panel.focus = None;
+        self.project.panel.show(word, Vec::new());
+        self.project.panel.finish(matches(hits), limited);
+        self.tree_hidden = false;
+        self.sidebar_drawer = self.needs_drawer();
+        self.lay_out();
+    }
+
     fn search_project(&mut self, replica: &Replica, all: bool) -> Vec<Out> {
         let panel = &mut self.project.panel;
         panel.begin();
@@ -100,18 +122,7 @@ impl Window {
             && self.project.serial == Some(result.serial)
         {
             self.project.serial = None;
-            let hits = result
-                .hits
-                .iter()
-                .map(|m| Match {
-                    path: m.path.clone().into(),
-                    line: m.line as usize,
-                    column: m.column as usize,
-                    len: m.len as usize,
-                    text: m.text.clone(),
-                })
-                .collect();
-            self.project.panel.finish(hits, result.limited);
+            (self.project.panel).finish(matches(&result.hits), result.limited);
         }
         self.select_project_match(replica);
         Vec::new()
@@ -144,7 +155,8 @@ impl Window {
         }
         let pane = &mut self.panes[self.focus];
         if let Some(text) = doc.and_then(|d| d.line(line)) {
-            if text != found.text {
+            // A reference's line comes cut where it's very long.
+            if !text.starts_with(&found.text) {
                 self.said = Some("File changed. Search again".into());
                 return;
             }
@@ -274,4 +286,16 @@ impl Window {
         }
         Some(Vec::new())
     }
+}
+
+fn matches(hits: &[cellix_wire::state::ProjectMatch]) -> Vec<Match> {
+    (hits.iter())
+        .map(|m| Match {
+            path: m.path.clone().into(),
+            line: m.line as usize,
+            column: m.column as usize,
+            len: m.len as usize,
+            text: m.text.clone(),
+        })
+        .collect()
 }

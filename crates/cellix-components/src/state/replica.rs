@@ -121,6 +121,10 @@ pub struct Doc {
     problem_words: Vec<(u32, String)>,
     /// How watched lines differ from the last commit (1.107).
     edited: BTreeMap<u32, Edited>,
+    /// Where its code folds, by where each region starts (1.107).
+    pub folds: Rc<[cellix_wire::state::Fold]>,
+    /// The notes its language server shows in its lines, by where they stand (1.107).
+    pub hints: Rc<[cellix_wire::state::Hint]>,
     /// Where Find found its words, as the server last said (1.33).
     pub searched: Option<Searched>,
     /// A notebook's kernel, and what its cells printed (1.107). None for any other file.
@@ -149,6 +153,8 @@ impl Doc {
             colours: BTreeMap::new(),
             diagnostics: Vec::new(),
             problem_words: Vec::new(),
+            folds: Rc::new([]),
+            hints: Rc::new([]),
             edited: BTreeMap::new(),
             searched: None,
             notebook: None,
@@ -230,6 +236,79 @@ impl Doc {
         for (line, how) in after {
             self.edited.insert((i64::from(line) + moved) as u32, how);
         }
+    }
+
+    /// Keeps the regions that fold with their lines until the server says where they are now:
+    /// those after the edit move, and one whose first line it took away goes.
+    fn move_folds(&mut self, at: u64, lines: u32, insert: &str) {
+        let moved = i64::from(lines.max(1)) - i64::from(self.head.lines);
+        if moved == 0 || self.folds.is_empty() {
+            return;
+        }
+        let Some((first, column)) = self.position_of(at) else {
+            return;
+        };
+        let removed = (break_ends(insert).count() as i64 - moved).max(0) as u32;
+        // Whole lines put in or taken out leave the line after them as it was.
+        let whole = column == 0 && (insert.is_empty() || ends_with_break(insert));
+        let after = first + removed + u32::from(!whole);
+        let kept = first + u32::from(!whole);
+        let moves = |line: u32| (i64::from(line) + moved).max(0) as u32;
+        let folds = (self.folds.iter()).filter_map(|fold| {
+            let start = match fold.start {
+                start if start >= after => moves(start),
+                start if start < kept => start,
+                _ => return None,
+            };
+            let end = match fold.end {
+                end if end >= after => moves(end),
+                end => end.min(first),
+            };
+            (start < end).then_some(cellix_wire::state::Fold {
+                start,
+                end,
+                ..*fold
+            })
+        });
+        self.folds = folds.collect();
+    }
+
+    /// Carries the hints along with an edit until the server's new ones come, and lets go those
+    /// in what it took away.
+    fn move_hints(&mut self, at: u64, remove: u64, insert: u64) {
+        if self.hints.last().is_none_or(|h| h.at < at) {
+            return;
+        }
+        let end = at + remove;
+        let hints = (self.hints.iter()).filter_map(|hint| {
+            let place = match hint.at {
+                place if place < at => place,
+                place if place >= end => place - remove + insert,
+                _ => return None,
+            };
+            Some(cellix_wire::state::Hint {
+                at: place,
+                label: hint.label.clone(),
+            })
+        });
+        self.hints = hints.collect();
+    }
+
+    /// The hints on a line held here, each by its byte in the line.
+    pub fn hints_on(&self, line: u32) -> impl Iterator<Item = (usize, &str)> {
+        let span = (!self.hints.is_empty())
+            .then(|| Some((self.byte_at(line, 0)?, self.line(line)?.len() as u64)))
+            .flatten();
+        let (start, length) = span.unwrap_or((0, 0));
+        let from = self.hints.partition_point(|h| h.at < start);
+        let rest = if span.is_some() {
+            &self.hints[from..]
+        } else {
+            &[]
+        };
+        (rest.iter())
+            .take_while(move |h| h.at <= start + length)
+            .map(move |h| ((h.at - start) as usize, h.label.as_str()))
     }
 
     /// Takes the colours of lines read at `revision`; ones of another revision are of lines
@@ -545,6 +624,8 @@ impl Doc {
         self.diagnostics.clear();
         self.problem_words.clear();
         self.move_edited(at, lines, insert);
+        self.move_folds(at, lines, insert);
+        self.move_hints(at, remove, insert.len() as u64);
         self.move_colours(at, remove, lines, insert);
         if at == 0 && end == self.head.bytes {
             // The whole document replaced: all of it is known again, as what was put in.
@@ -725,6 +806,7 @@ pub struct Applied {
     pub quick_list: Option<cellix_wire::state::QuickList>,
     pub folder_list: Option<cellix_wire::folders::List>,
     pub branches: Option<cellix_wire::branches::List>,
+    pub git: Option<cellix_wire::git::List>,
     pub task: Option<Box<cellix_wire::task::Page>>,
     pub quick_picked: Option<QuickPick>,
     pub words: Option<cellix_wire::state::Words>,
@@ -736,6 +818,8 @@ pub struct Applied {
     pub project_results: Option<cellix_wire::state::ProjectResults>,
     pub picture_files: Option<cellix_wire::comments::PictureFiles>,
     pub definition: Option<(u64, Result<cellix_wire::state::Definition, String>)>,
+    /// What language servers said, each to the ask with its serial.
+    pub language: Vec<(u64, Result<cellix_wire::state::LanguageAnswer, String>)>,
     /// The Settings page came, changed or went (1.37).
     pub settings: bool,
     pub setup: bool,
@@ -1417,6 +1501,7 @@ impl Replica {
                 Change::QuickList(list) => applied.quick_list = Some(list),
                 Change::Folders(list) => applied.folder_list = Some(list),
                 Change::Branches(list) => applied.branches = Some(list),
+                Change::Git(list) => applied.git = Some(list),
                 Change::Task(page) => applied.task = Some(page),
                 Change::QuickPicked { serial, id, place } => {
                     applied.quick_picked = Some((serial, id, place))
@@ -1436,6 +1521,7 @@ impl Replica {
                 Change::Definition { serial, result } => {
                     applied.definition = Some((serial, result))
                 }
+                Change::Language { serial, result } => applied.language.push((serial, result)),
                 Change::Ask(answer) => applied.answers.push(answer),
                 Change::Opened { id, line } => applied.opened = Some((id, line)),
                 Change::Brought { id, line } => applied.brought = Some((id, line)),
@@ -1493,6 +1579,36 @@ impl Replica {
                         && doc.head.revision == revision
                     {
                         doc.problem_words = words;
+                        if !applied.docs.contains(&id) {
+                            applied.docs.push(id);
+                        }
+                    }
+                }
+                Change::Hints {
+                    id,
+                    revision,
+                    mut hints,
+                } => {
+                    if let Some(doc) = staged(&mut work, &self.docs, id)
+                        && doc.head.revision == revision
+                    {
+                        hints.sort_by_key(|h| h.at);
+                        doc.hints = hints.into();
+                        if !applied.docs.contains(&id) {
+                            applied.docs.push(id);
+                        }
+                    }
+                }
+                Change::Folds {
+                    id,
+                    revision,
+                    mut folds,
+                } => {
+                    if let Some(doc) = staged(&mut work, &self.docs, id)
+                        && doc.head.revision == revision
+                    {
+                        folds.sort_by_key(|f| (f.start, std::cmp::Reverse(f.end)));
+                        doc.folds = folds.into();
                         if !applied.docs.contains(&id) {
                             applied.docs.push(id);
                         }

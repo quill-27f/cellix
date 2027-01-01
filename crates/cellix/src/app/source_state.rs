@@ -507,7 +507,7 @@ impl Subscription {
                     let line = app.state_buffer(id).and_then(|b| {
                         cellix_review::conflict::conflicts(&b.text())
                             .first()
-                            .map(|c| c.start as u32)
+                            .map(|c| c.start as u32 + 1)
                     });
                     app.state_close_review();
                     return Ok(Some(Change::Opened { id, line }));

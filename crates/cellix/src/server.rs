@@ -3469,6 +3469,7 @@ impl Core {
                     .push(cellix_wire::state::Change::Copy { id, text });
             }
             link.request_outline(app);
+            link.request_hints(app);
             link.due(app, shared)
         });
         app.stand_for(view, was);
@@ -3724,9 +3725,15 @@ mod state_consent_tests;
 #[cfg(test)]
 mod state_explorer_tests;
 #[cfg(test)]
+mod state_folds_tests;
+#[cfg(test)]
+mod state_git_tests;
+#[cfg(test)]
 pub(crate) mod state_harness;
 #[cfg(test)]
 mod state_hidden_tests;
+#[cfg(test)]
+mod state_language_tests;
 #[cfg(test)]
 mod state_machine_tests;
 #[cfg(test)]

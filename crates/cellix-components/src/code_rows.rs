@@ -28,6 +28,13 @@ pub fn width_of(c: char, column: usize, tab: usize) -> usize {
     }
 }
 
+/// A line that is only closing brackets, such as `}` or `});`, which folds in with the block
+/// it closes and shows after the fold's chip.
+pub fn is_closer(text: &str) -> bool {
+    let text = text.trim();
+    text.starts_with(['}', ')', ']']) && text.chars().all(|c| "}])>;,".contains(c))
+}
+
 /// Tabs line up in source columns even when a line is continued.
 /// Keep combining marks and joined emoji in the same row as their base.
 pub(crate) fn cells(glyph: &str, column: usize, tab: usize) -> usize {

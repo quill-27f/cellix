@@ -30088,6 +30088,188 @@
     "passes": true
   },
   {
+    "id": "state-next-workspace",
+    "milestone": 17,
+    "title": "Next and Previous Workspace work from a state window's palette (#134, #527)",
+    "test": "a_state_window_moves_between_its_clients_workspaces",
+    "passes": true
+  },
+  {
+    "id": "state-find-over-page",
+    "milestone": 17,
+    "title": "Ctrl+P finds a file or a command over Review and Settings in a state window, and the file comes in front (#134)",
+    "test": "a_state_window_finds_a_file_from_a_page_over_the_files",
+    "passes": true
+  },
+  {
+    "id": "state-folding",
+    "milestone": 17,
+    "title": "Code folds in a state window by key, chevron, chip and palette, each window its own (#528)",
+    "test": "a_state_window_folds_code_by_key_and_by_press",
+    "passes": true
+  },
+  {
+    "id": "state-folding-follows",
+    "milestone": 17,
+    "title": "A state window's folds stay on their lines through anyone's edits, and open for Find (#528)",
+    "test": "a_state_windows_folds_follow_their_lines_and_open_for_the_caret",
+    "passes": true
+  },
+  {
+    "id": "state-folding-wrapped",
+    "milestone": 17,
+    "title": "Folded and wrapped code in a state window asks the server only for the lines that show (#528)",
+    "test": "a_state_window_folds_wrapped_code_and_asks_only_for_what_shows",
+    "passes": true
+  },
+  {
+    "id": "state-folding-none",
+    "milestone": 17,
+    "title": "A page and an older server fold nothing in a state window (#528)",
+    "test": "a_page_and_an_older_server_fold_nothing",
+    "passes": true
+  },
+  {
+    "id": "state-sticky-scroll",
+    "milestone": 17,
+    "title": "Scope headers stay over the top of code in a state window exactly as in the editor (#528)",
+    "test": "a_state_window_pins_the_scopes_headers_as_the_editor_does",
+    "passes": true
+  },
+  {
+    "id": "state-sticky-press",
+    "milestone": 17,
+    "title": "A header over the top takes a press and folds, and a jump's line stands under it (#528)",
+    "test": "a_pinned_header_takes_a_press_and_keeps_clear_of_the_caret",
+    "passes": true
+  },
+  {
+    "id": "state-references",
+    "milestone": 17,
+    "title": "Go to References lists a symbol's uses beside the file in a state window (#529)",
+    "test": "references_are_listed_beside_the_file_and_open_where_they_are",
+    "passes": true
+  },
+  {
+    "id": "state-inlay-hints",
+    "milestone": 17,
+    "title": "Inlay hints show in a state window's lines and move with its edits (#530)",
+    "test": "inlay_hints_show_in_a_state_windows_lines_and_move_with_its_edits",
+    "passes": true
+  },
+  {
+    "id": "state-inlay-hints-cut",
+    "milestone": 17,
+    "title": "A hint scrolled past the left edge is cut with its line in a state window (#530)",
+    "test": "a_hint_past_the_left_edge_is_cut_with_its_line",
+    "passes": true
+  },
+  {
+    "id": "state-signature-help",
+    "milestone": 17,
+    "title": "Signature help follows the call typed in the state window that types it (#530)",
+    "test": "the_call_being_typed_shows_in_the_window_that_types_it",
+    "passes": true
+  },
+  {
+    "id": "state-signature-older-server",
+    "milestone": 17,
+    "title": "A server before signature help is asked for none (#530)",
+    "test": "a_server_before_hints_is_asked_for_no_call",
+    "passes": true
+  },
+  {
+    "id": "state-stashes",
+    "milestone": 17,
+    "title": "Stashes are made, applied, popped and dropped by name from a state window (#531)",
+    "test": "a_state_window_stashes_and_applies_pops_and_drops_one_by_name",
+    "passes": true
+  },
+  {
+    "id": "state-history-compare",
+    "milestone": 17,
+    "title": "File History and Compare With open in the state window that asked (#531)",
+    "test": "a_state_window_opens_a_files_history_and_compares_it_as_it_is",
+    "passes": true
+  },
+  {
+    "id": "state-step-conflicts",
+    "milestone": 17,
+    "title": "Next and Previous Conflict step round a file in a state window (#531)",
+    "test": "a_state_window_steps_through_a_files_conflicts_and_round_its_ends",
+    "passes": true
+  },
+  {
+    "id": "state-open-conflicted",
+    "milestone": 17,
+    "title": "A conflicted file pressed in Source Control opens at its first conflict (#531)",
+    "test": "a_conflicted_file_pressed_in_source_control_opens_at_its_first_conflict",
+    "passes": true
+  },
+  {
+    "id": "state-git-older-server",
+    "milestone": 17,
+    "title": "A server before Git's lists is offered none of them (#531)",
+    "test": "an_older_server_is_offered_none_of_gits_lists",
+    "passes": true
+  },
+  {
+    "id": "state-rename",
+    "milestone": 17,
+    "title": "Rename Symbol changes open and closed files from a state window (#529)",
+    "test": "a_symbol_is_renamed_in_open_and_closed_files_by_the_servers_own_columns",
+    "passes": true
+  },
+  {
+    "id": "state-rename-dropped",
+    "milestone": 17,
+    "title": "A rename of a file changed meanwhile is dropped (#529)",
+    "test": "a_rename_is_dropped_when_the_file_changes_before_it_comes",
+    "passes": true
+  },
+  {
+    "id": "state-quick-fix",
+    "milestone": 17,
+    "title": "Quick Fix offers fixes at the caret and does the one picked (#529)",
+    "test": "quick_fixes_open_at_the_caret_and_the_one_picked_is_done",
+    "passes": true
+  },
+  {
+    "id": "state-quick-fix-changed",
+    "milestone": 17,
+    "title": "A fix of a file changed meanwhile does nothing and says so (#529)",
+    "test": "a_quick_fix_of_a_file_since_changed_does_nothing_and_says_so",
+    "passes": true
+  },
+  {
+    "id": "state-hover",
+    "milestone": 17,
+    "title": "A resting pointer or Show Hover says what a symbol is in a state window (#529)",
+    "test": "a_resting_pointer_says_what_the_symbol_is_until_it_moves_or_a_key_is_pressed",
+    "passes": true
+  },
+  {
+    "id": "state-code-menu",
+    "milestone": 17,
+    "title": "A right click on code has the editor's menu in a state window (#529)",
+    "test": "a_right_click_on_code_offers_what_its_server_can_do",
+    "passes": true
+  },
+  {
+    "id": "state-language-older",
+    "milestone": 17,
+    "title": "An older server is asked none of it (#529)",
+    "test": "an_older_server_is_asked_none_of_it",
+    "passes": true
+  },
+  {
+    "id": "lsp-utf16-columns",
+    "milestone": 17,
+    "title": "A language server's edits land right past an emoji (#529)",
+    "test": "a_servers_column_past_an_emoji_names_the_right_letter",
+    "passes": true
+  },
+  {
     "id": "pdf-find-note",
     "milestone": 17,
     "title": "Explain that Find does not yet search PDF text on either route (#486)",

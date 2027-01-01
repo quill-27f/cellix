@@ -1,6 +1,7 @@
 //! Where code can fold: from the language server when it says, and otherwise from the
 //! indentation, as VS Code does for a language with no folding of its own.
 
+pub use cellix_components::code_rows::is_closer;
 use cellix_core::Rope;
 
 use crate::rows::width_of;
@@ -10,13 +11,6 @@ use crate::rows::width_of;
 pub struct Range {
     pub start: usize,
     pub end: usize,
-}
-
-/// A line that is only closing brackets, such as `}` or `});`, which folds in with the block
-/// it closes and shows after the fold's chip.
-pub fn is_closer(text: &str) -> bool {
-    let text = text.trim();
-    text.starts_with(['}', ')', ']']) && text.chars().all(|c| "}])>;,".contains(c))
 }
 
 fn line_text(rope: &Rope, line: usize) -> String {

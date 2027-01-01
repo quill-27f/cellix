@@ -158,3 +158,38 @@ fn a_state_window_opens_notifications_and_workspaces_from_the_palette() {
         assert_eq!(asked, Some(tab), "{words}");
     }
 }
+
+/// Next and Previous Workspace are the client's to do, so they're asked of it, and only where
+/// it has another to go to.
+#[test]
+fn a_state_window_moves_between_its_clients_workspaces() {
+    use cellix_wire::WorkspaceAsk;
+    let (_dir, mut core) = two_files();
+    let mut a = StateClient::attach(&mut core, (150, 44));
+    settle(&mut core, &mut [&mut a]);
+    a.state.window.foot.framed = true;
+    for (open, words, wants) in [
+        (1, "Next Workspace", None),
+        (2, "Next Workspace", Some(WorkspaceAsk::Next)),
+        (2, "Previous Workspace", Some(WorkspaceAsk::Previous)),
+    ] {
+        a.send(&ClientMsg::Chrome(cellix_wire::Chrome {
+            workspaces: open,
+            front: true,
+            ..Default::default()
+        }));
+        settle(&mut core, &mut [&mut a]);
+        a.said.clear();
+        a.key(Key::Char('p'), true);
+        a.typed(&format!(">{words}"));
+        a.key(Key::Enter, false);
+        settle(&mut core, &mut [&mut a]);
+        let asked = a.said.iter().find_map(|m| match m {
+            ServerMsg::Workspace(ask) => Some(ask.clone()),
+            _ => None,
+        });
+        assert_eq!(asked, wants, "{words} with {open}");
+        let only = a.state.window.said.as_deref() == Some("This is the only workspace open");
+        assert!(only || open > 1, "{:?}", a.state.window.said);
+    }
+}

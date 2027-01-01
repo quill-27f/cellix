@@ -308,6 +308,17 @@ pub struct EditedLines {
     pub how: Edited,
 }
 
+/// A region of code that folds (1.107): line `start` stays, and `start + 1..=end` hide.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Fold {
+    pub start: u32,
+    pub end: u32,
+    /// Its last line is only the bracket that closes it.
+    pub closed: bool,
+    /// Stands for what the first line says, so a fold is known again where that line moves.
+    pub key: u32,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Edited {
     Added,
@@ -558,6 +569,14 @@ pub struct Facts {
     /// Wrap source lines at each pane's width (1.107).
     #[serde(default, skip_serializing_if = "is_false")]
     pub wrap: bool,
+    /// The most scope headers that stay over the top of its code (1.107).
+    #[serde(default)]
+    pub sticky: u8,
+    /// A language server runs for it, and something formats it (1.107).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub served: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub formats: bool,
 }
 
 /// The active document's word count and this window's selection, since 1.89.
@@ -765,6 +784,69 @@ pub struct Waits(pub String);
 pub const VIM_SINCE: u16 = 107;
 /// First window that wraps ordinary files on request.
 pub const WRAP_SINCE: u16 = 107;
+/// A window asks a file's language server what its code is, where it's used, what would fix it
+/// and for another name (`Action::Language`).
+pub const LANGUAGE_SINCE: u16 = 107;
+
+/// What a window asks about a place in code.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum LanguageAsk {
+    Hover,
+    References,
+    Fixes,
+    Rename(String),
+    /// The call being typed at the caret.
+    Signature,
+    #[serde(untagged)]
+    Unknown(rmpv::Value),
+}
+
+/// A call as it's being typed.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Signature {
+    pub label: String,
+    /// The parameter being typed, as a range of chars in `label`.
+    pub active: Option<(u32, u32)>,
+    pub parameter_doc: String,
+    pub documentation: String,
+    /// Which of the overloads this is, and how many there are.
+    pub index: u32,
+    pub count: u32,
+}
+
+/// A note a language server shows in a line, before byte `at` of the document. It's never
+/// part of the text.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Hint {
+    pub at: u64,
+    /// With the space it asks for on either side.
+    pub label: String,
+}
+
+/// What came of it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum LanguageAnswer {
+    /// What the symbol is, in lines; empty where there's nothing to say.
+    Hover(String),
+    /// Where `word` is used.
+    References {
+        word: String,
+        hits: Vec<ProjectMatch>,
+        limited: bool,
+    },
+    /// The titles of the fixes, for `Action::ApplyFix` to pick one by its place.
+    Fixes(Vec<String>),
+    /// The rename is done, in these words.
+    Renamed(String),
+    /// None where the caret is in no call.
+    Signature(Option<Signature>),
+    #[serde(untagged)]
+    Unknown(rmpv::Value),
+}
+
+/// Where a file's code folds (`Change::Folds`).
+pub const FOLDS_SINCE: u16 = 107;
 
 /// First window with the card that brings a stopped program back.
 pub const REVIVE_SINCE: u16 = 107;
@@ -1060,6 +1142,8 @@ pub enum Change {
     /// This window's Task page (1.107).
     Task(Box<crate::task::Page>),
     Branches(crate::branches::List),
+    /// A list of Git's this window asked for (1.107).
+    Git(crate::git::List),
     QuickPicked {
         serial: u64,
         id: ObjectId,
@@ -1088,6 +1172,13 @@ pub enum Change {
         id: ObjectId,
         revision: u64,
         words: Vec<(u32, String)>,
+    },
+    /// Where a watched file's code folds, by where each region starts, in the place of those
+    /// sent before (1.107).
+    Folds {
+        id: ObjectId,
+        revision: u64,
+        folds: Vec<Fold>,
     },
     Outline(OutlineList),
     Reviewers(Reviewers),
@@ -1155,6 +1246,17 @@ pub enum Change {
     PreviewBitmap(crate::preview::Bitmap),
     Figures(crate::figures::Shown),
     Ask(crate::ask::Answer),
+    /// The hints in the code this window watches, whole (1.107).
+    Hints {
+        id: ObjectId,
+        revision: u64,
+        hints: Vec<Hint>,
+    },
+    /// What the language server said to the act with this serial (1.107).
+    Language {
+        serial: u64,
+        result: Result<LanguageAnswer, String>,
+    },
     #[serde(untagged)]
     Unknown(rmpv::Value),
 }
@@ -1378,6 +1480,8 @@ pub enum Action {
     /// A press on this window's Task page (1.107).
     Task(Box<crate::task::Press>),
     Branches(crate::branches::Press),
+    /// Stashes, a file's history and comparing it, on that file or the workspace (1.107).
+    Git(crate::git::Press),
     Problems(crate::problems::Press),
     ReviewWith(ReviewWith),
     Worktree(WorktreePress),
@@ -1502,6 +1606,17 @@ pub enum Action {
     Mention {
         from: u64,
         to: u64,
+    },
+    /// Ask the document's language server about byte `at` of this revision; the answer is
+    /// `Change::Language` under this act's serial (1.107).
+    Language {
+        at: u64,
+        ask: LanguageAsk,
+    },
+    /// Do fix `index` of those the ask with this serial was answered with (1.107).
+    ApplyFix {
+        serial: u64,
+        index: u32,
     },
     Ask(crate::ask::Ask),
     CancelAsk {

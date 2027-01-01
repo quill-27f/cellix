@@ -16,7 +16,7 @@ use super::super::replica::{Applied, Diff, Replica};
 use super::review_read::{self, Drawn, Read};
 use super::{Hit, Layout, Out, Window, token_colour};
 use crate::look::Look;
-use crate::review::{HunkButton, LineTokens, Offers, Page, View};
+use crate::review::{Fixed, HunkButton, LineTokens, Offers, Page, View};
 use crate::tabs;
 
 /// Lines the wheel moves the cards a step.
@@ -141,7 +141,7 @@ fn page_of(diff: &Diff) -> Page<Token> {
 
 /// Gives the view what the list has beside the files, or takes it away.
 fn take_around(view: &mut View<Token>, around: Option<&cellix_wire::review::Around>) {
-    use crate::review::{BranchFiles, BranchWork, Fixed, TestRun};
+    use crate::review::{BranchFiles, BranchWork, TestRun};
     use cellix_wire::review::Record;
     view.around = around.is_some();
     let blank = cellix_wire::review::Around::default();
@@ -700,6 +700,30 @@ impl Window {
             return Vec::new();
         };
         self.act_on(replica, id, Action::ReviewList { list, press })
+    }
+
+    /// The page where Review shows an agent's work in its worktree, in front in this window.
+    pub(super) fn branch_work(&self) -> Option<ObjectId> {
+        let shown = matches!(self.review.view.fixed, Some(Fixed::Branch(_)));
+        (self.review.id).filter(|_| shown && self.over() == Some(super::Over::Review))
+    }
+
+    /// Merges or discards it, as its buttons do: Merge once every file of it has been read.
+    pub(super) fn settle_branch_work(&mut self, replica: &Replica, merge: bool) -> Vec<Out> {
+        let Some(id) = self.branch_work() else {
+            self.said = Some("Open an agent's work from Review first".into());
+            return Vec::new();
+        };
+        if merge && !self.review.view.read_through() {
+            self.said = Some("Read every file of its work first, then merge it".into());
+            return Vec::new();
+        }
+        let press = if merge {
+            ListPress::Merge
+        } else {
+            ListPress::Discard
+        };
+        self.press_list(replica, id, Some(press))
     }
 
     /// Accepts or rejects all of the change an agent proposes, where its page is what this

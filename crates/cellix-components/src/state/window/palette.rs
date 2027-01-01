@@ -12,6 +12,7 @@
 
 mod branches;
 mod folders;
+mod git;
 mod quick;
 
 use std::collections::HashMap;
@@ -83,6 +84,17 @@ fn on_side(command: Command) -> bool {
 /// How a file is laid out in the window, which an older server doesn't say (1.107).
 fn on_layout(command: Command) -> bool {
     matches!(command, Command::ToggleWordWrap | Command::MarkdownPreview)
+}
+
+/// What the client does around its workspaces: the layer above them, and moving between them.
+fn layered(command: Command) -> bool {
+    matches!(
+        command,
+        Command::ShowInbox
+            | Command::ShowWorkspaces
+            | Command::NextWorkspace
+            | Command::PreviousWorkspace
+    )
 }
 
 /// The commands a state window lists.
@@ -162,6 +174,8 @@ enum Entry {
     FolderNote(usize),
     Branch(usize),
     NewBranch,
+    /// A row of Git's, by its place in the list.
+    Git(usize),
 }
 
 impl Entry {
@@ -179,6 +193,7 @@ impl Entry {
 struct Open {
     folders: Option<Box<folders::Folders>>,
     branches: Option<cellix_wire::branches::List>,
+    git: Option<cellix_wire::git::List>,
     files: Option<Box<quick::Files>>,
     tasks: Option<TaskList>,
     recent: Option<RecentList>,
@@ -217,8 +232,14 @@ pub struct Palette {
     framed: bool,
     recent: bool,
     branches: bool,
+    git: bool,
     /// The bar's own pages open over the workspaces: Desktop has them in its window.
     layer: bool,
+    /// Review shows an agent's work in its worktree.
+    branch_work: bool,
+    /// Code folds in the file in front, and some of it is folded here.
+    folds: bool,
+    folded: bool,
     task: bool,
     /// The file in front is a LaTeX one, or one written as Markdown.
     latex: bool,
@@ -261,6 +282,7 @@ pub struct Palette {
     pub(super) carets: bool,
     pub(super) project: bool,
     pub(super) definition: bool,
+    pub(super) language: bool,
     /// The keys the person set for the window's view (1.38), shown beside their commands.
     pub keybindings: HashMap<String, Vec<String>>,
 }
@@ -333,6 +355,7 @@ impl Palette {
                 || (self.start && super::start_page::command(command))
                 || (self.start && self.framed && command == Command::OpenWorkspace)
                 || (self.branches && command == Command::SwitchBranch)
+                || (self.git && git::command(command))
                 || (self.task && matches!(command, Command::ShowAgentTask | Command::UndoTurn))
                 || (self.latex && matches!(command, Command::BuildPdf | Command::ExportPdf))
                 || (self.markdown && matches!(command, Command::ExportPdf | Command::ExportWord))
@@ -346,7 +369,11 @@ impl Palette {
                 || (self.compass_side && super::compass::command(command))
                 || (self.outline && command == Command::ShowOutline)
                 || (self.machine && command == Command::ShowMachine)
-                || (self.layer && matches!(command, Command::ShowInbox | Command::ShowWorkspaces))
+                || (self.layer && layered(command))
+                || (self.branch_work
+                    && matches!(command, Command::MergeAgentWork | Command::DiscardAgentWork))
+                || (self.folds && matches!(command, Command::Fold | Command::FoldAll))
+                || (self.folded && matches!(command, Command::Unfold | Command::UnfoldAll))
                 || (self.source
                     && matches!(
                         command,
@@ -367,6 +394,7 @@ impl Palette {
                 || (self.project
                     && matches!(command, Command::FindInProject | Command::ReplaceInProject))
                 || (self.definition && command == Command::GoToDefinition)
+                || (self.language && super::language::command(command))
                 || (self.plan && matches!(command, Command::ApprovePlan | Command::SendBackPlan))
         };
         let used: Vec<Entry> = (self.used.iter())
@@ -391,6 +419,7 @@ impl Palette {
         let mut open = Open {
             folders: None,
             branches: None,
+            git: None,
             files: None,
             quick_commands: false,
             agents: None,
@@ -421,6 +450,7 @@ impl Palette {
         self.open = Some(Open {
             folders: None,
             branches: None,
+            git: None,
             files: None,
             quick_commands: false,
             agents: None,
@@ -496,6 +526,10 @@ impl Palette {
                     Row::Pick(command_parts(name, typed, Some(when)))
                 }
                 Entry::NewBranch => Row::Pick(command_parts(palette::NEW_BRANCH, typed, None)),
+                Entry::Git(index) => {
+                    let row = &open.git.as_ref().unwrap().rows[index];
+                    Row::Pick(command_parts(&row.label, typed, Some(&row.note)))
+                }
                 Entry::File(index) => open.files.as_ref().unwrap().row(index, _picked, theme),
                 Entry::Todo(index) => {
                     let row = &open.todo_choices.as_ref().unwrap()[index];
@@ -564,6 +598,8 @@ impl Open {
                 palette::FOLDERS_HINT
             } else if self.branches.is_some() {
                 palette::BRANCHES_HINT
+            } else if let Some(list) = &self.git {
+                &list.hint
             } else if self.todo_choices.is_some() {
                 "Open a to-do"
             } else if self.recent.is_some() {
@@ -603,6 +639,7 @@ impl Open {
                     "Looking for folders…"
                 }
                 _ if self.branches.is_some() && self.items.is_empty() => "Looking for branches…",
+                _ if self.git.is_some() && self.items.is_empty() => "Asking Git…",
                 _ if self.tasks.as_ref().is_some_and(|t| t.rows.is_empty()) => {
                     "Looking for project commands…"
                 }
@@ -674,6 +711,10 @@ impl Open {
                     | Entry::TaskHeader(_) => None,
                     Entry::Branch(index) => Some((
                         palette::fuzzy_score(&typed, &self.branches.as_ref()?.rows[*index].0)?,
+                        i,
+                    )),
+                    Entry::Git(index) => Some((
+                        palette::fuzzy_score(&typed, &self.git.as_ref()?.rows[*index].label)?,
                         i,
                     )),
                     Entry::NewBranch => {
@@ -810,6 +851,7 @@ impl Window {
             return;
         }
         self.take_branches(replica, applied);
+        self.take_git_list(replica, applied);
         let Some(open) = self.palette.open.as_mut() else {
             return;
         };
@@ -865,6 +907,8 @@ impl Window {
     pub(super) fn open_commands(&mut self, replica: &Replica) {
         self.palette.recent = replica.minor >= RECENT_SINCE;
         self.palette.layer = self.foot.framed && replica.minor >= cellix_wire::LAYER_SINCE;
+        self.palette.branch_work = self.branch_work().is_some();
+        (self.palette.folds, self.palette.folded) = self.can_fold(replica);
         let facts = self.file().and_then(|id| {
             let tab = replica.shell.tabs.iter().find(|tab| tab.id == id)?;
             tab.facts.as_ref()
@@ -875,6 +919,7 @@ impl Window {
         (self.palette.latex, self.palette.markdown) = (is("LaTeX"), is("Markdown"));
         self.palette.task = replica.minor >= cellix_wire::task::SINCE;
         self.palette.branches = replica.minor >= cellix_wire::branches::SINCE;
+        self.palette.git = replica.minor >= cellix_wire::git::SINCE;
         self.palette.framed = self.foot.framed;
         self.palette.start = replica.minor >= cellix_wire::start_page::SINCE;
         self.palette.tasks = replica.minor >= PROJECT_TASKS_SINCE;
@@ -894,6 +939,7 @@ impl Window {
         self.palette.carets = replica.minor >= cellix_wire::state::CARETS_SINCE;
         self.palette.project = replica.minor >= cellix_wire::state::PROJECT_SEARCH_SINCE;
         self.palette.definition = replica.minor >= cellix_wire::state::DEFINITION_SINCE;
+        self.palette.language = replica.minor >= cellix_wire::state::LANGUAGE_SINCE;
         self.palette.comments = replica.minor >= cellix_wire::comments::SINCE;
         self.palette.remote = replica.minor >= cellix_wire::remote::SINCE;
         self.palette.add_comment = replica.minor >= cellix_wire::comments::ADD_SINCE;
@@ -1043,7 +1089,7 @@ impl Window {
             folders.enter = true;
             return Vec::new();
         }
-        if let Some(out) = self.pick_branch(replica) {
+        if let Some(out) = self.pick_branch(replica).or_else(|| self.pick_git(replica)) {
             return out;
         }
         if let Some(open) = self.palette.open.as_ref() {
@@ -1172,6 +1218,15 @@ impl Window {
         if command == Command::GoToLine {
             return self.key_command(replica, command);
         }
+        if matches!(command, Command::MergeAgentWork | Command::DiscardAgentWork) {
+            return Some(self.settle_branch_work(replica, command == Command::MergeAgentWork));
+        }
+        if super::folds::command(command) {
+            return Some((self.kept_from_file(replica, command)).unwrap_or_else(|| {
+                self.run_fold(replica, command);
+                Vec::new()
+            }));
+        }
         if matches!(command, Command::AcceptProposal | Command::RejectProposal) {
             return Some(self.answer_proposal(replica, command == Command::AcceptProposal));
         }
@@ -1205,10 +1260,7 @@ impl Window {
         {
             return Some(self.show_machine(replica));
         }
-        if matches!(command, Command::ShowInbox | Command::ShowWorkspaces)
-            && self.foot.framed
-            && replica.minor >= cellix_wire::LAYER_SINCE
-        {
+        if layered(command) && self.foot.framed && replica.minor >= cellix_wire::LAYER_SINCE {
             let name = crate::commands::id_of(command).unwrap_or_default();
             let action = Action::Command(name.into());
             return Some(self.act_on(replica, SHELL, action));
@@ -1290,6 +1342,9 @@ impl Window {
         if let Some(out) = self.branch_command(replica, command) {
             return Some(out);
         }
+        if git::command(command) && replica.minor >= cellix_wire::git::SINCE {
+            return Some(self.git_command(replica, command));
+        }
         if let Some(out) = self.start_command(replica, command) {
             return Some(out);
         }
@@ -1364,6 +1419,13 @@ impl Window {
                 return Some(out);
             }
             return Some(self.ask_definition(replica));
+        }
+        if super::language::command(command) && replica.minor >= cellix_wire::state::LANGUAGE_SINCE
+        {
+            if let Some(out) = self.kept_from_file(replica, command) {
+                return Some(out);
+            }
+            return Some(self.language_command(replica, command));
         }
         if matches!(command, Command::CheckReview | Command::SendToAgent)
             && replica.minor >= cellix_wire::comments::SEND_SINCE

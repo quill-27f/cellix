@@ -226,6 +226,36 @@ fn a_state_windows_review_opens_a_test_runs_output_and_what_was_attached() {
     }
 }
 
+/// Ctrl+P lists files and, after >, commands over Review and Settings as over a file, and a
+/// file picked there opens in front with the page closed. It said the page covered the file.
+#[test]
+fn a_state_window_finds_a_file_from_a_page_over_the_files() {
+    let (_dir, mut core) = worked();
+    let mut a = StateClient::attach(&mut core, SIZE);
+    for page in ["review", "settings"] {
+        if page == "review" {
+            open(&mut core, &mut a);
+        } else {
+            a.key(Key::Char('p'), true);
+            a.typed(">Open Settings");
+            a.key(Key::Enter, false);
+        }
+        settle_until(&mut core, &mut [&mut a], |c| {
+            c[0].state.window.over().is_some()
+        });
+        a.key(Key::Char('p'), true);
+        a.typed("cart.rs");
+        settle_until(&mut core, &mut [&mut a], |c| {
+            c[0].grid.text().contains("cart.rs")
+        });
+        a.key(Key::Enter, false);
+        settle_until(&mut core, &mut [&mut a], |c| {
+            c[0].state.window.over().is_none()
+                && c[0].label_of_active().as_deref() == Some("cart.rs")
+        });
+    }
+}
+
 #[test]
 fn a_state_window_reads_an_agents_worktree_and_merges_it() {
     let (_dir, mut core) = worked();
@@ -246,9 +276,26 @@ fn a_state_window_reads_an_agents_worktree_and_merges_it() {
         text.contains("IN ITS WORKTREE") && text.contains("1 to read before mer")
     });
     assert!(!a.grid.text().contains("Merge into main"));
+    let by_name = |a: &mut StateClient, name: &str| {
+        a.key(Key::Char('p'), true);
+        a.typed(&format!(">{name}"));
+        a.key(Key::Enter, false);
+    };
+    by_name(&mut a, "Merge Agent's Work");
+    let unread = "Read every file of its work first, then merge it";
+    assert_eq!(a.state.window.said.as_deref(), Some(unread));
     press(&mut core, &mut a, "rates.rs");
     settle_until(&mut core, &mut [&mut a], |c| {
         c[0].grid.text().contains("Merge into main")
+    });
+    // Discard asks first, by name as by its button, and Esc leaves the work.
+    by_name(&mut a, "Discard Agent's Worktree");
+    settle_until(&mut core, &mut [&mut a], |c| {
+        c[0].grid.text().contains("'s worktree?")
+    });
+    a.key(Key::Esc, false);
+    settle_until(&mut core, &mut [&mut a], |c| {
+        !c[0].grid.text().contains("'s worktree?") && c[0].grid.text().contains("Merge into main")
     });
     press(&mut core, &mut a, "Merge into main");
     settle_until(&mut core, &mut [&mut a], |c| {

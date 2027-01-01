@@ -5,6 +5,7 @@
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
 
+use std::rc::Rc;
 use std::time::Instant;
 
 use cellix_core::Buffer;
@@ -100,6 +101,10 @@ struct Watched {
     problem_words: Option<(u64, Vec<(u32, String)>)>,
     /// The changed lines it holds, and the revision they're of (1.107).
     edited: Option<(u64, Vec<EditedLines>)>,
+    /// Where it holds that its code folds, and whether an edit has since moved those lines
+    /// there, which it only guesses at (1.107).
+    folds: (Rc<[cellix_wire::state::Fold]>, bool),
+    hints: language::Hinted,
     /// What the client looks for in it (1.33).
     search: Option<Searching>,
     /// What it holds of a notebook's cells (1.107).
@@ -156,6 +161,8 @@ struct Searching {
 
 #[path = "state_carets.rs"]
 mod carets;
+#[path = "state_language.rs"]
+mod language;
 #[path = "state_project.rs"]
 mod project;
 
@@ -247,6 +254,9 @@ pub(super) struct Link {
     remote_docs: bool,
     reading: Option<crate::app::RemoteRead>,
     definition_owed: Option<DefinitionOwed>,
+    language: language::Language,
+    /// What the rows of the last Git list it asked for do, by the act that asked.
+    git_offer: Option<(u64, crate::app::gitops::GitOffer)>,
     plans: bool,
     remote_plan: Option<RemotePlan>,
     ports: bool,
@@ -788,6 +798,7 @@ impl Link {
         new.agent_form = minor >= cellix_wire::settings::AGENT_FORM_SINCE;
         new.add_comments = minor >= cellix_wire::comments::ADD_SINCE;
         new.definitions = minor >= cellix_wire::state::DEFINITION_SINCE;
+        new.language.on = minor >= cellix_wire::state::LANGUAGE_SINCE;
         new.step_problem = minor >= cellix_wire::state::STEP_PROBLEM_SINCE;
         new.plans = minor >= cellix_wire::state::PLAN_SINCE;
         if minor >= cellix_wire::state::PLAN_MACHINE_SINCE {
@@ -888,6 +899,8 @@ impl Link {
             remote_docs: false,
             reading: None,
             definition_owed: None,
+            language: Default::default(),
+            git_offer: None,
             plans: false,
             remote_plan: None,
             ports: false,
@@ -969,6 +982,8 @@ impl Link {
                     diagnostics: None,
                     problem_words: None,
                     edited: None,
+                    folds: Default::default(),
+                    hints: language::Hinted::default(),
                     search: None,
                     cells: None,
                     paper: None,
@@ -1065,6 +1080,7 @@ impl Link {
             watched.diagnostics = None;
             watched.problem_words = None;
             watched.edited = None;
+            watched.folds = Default::default();
             watched.need.clear();
             // A snapshot carries no matches: they go in the batch after it.
             if let Some(search) = &mut watched.search {
@@ -1190,6 +1206,8 @@ impl Link {
             diagnostics: None,
             problem_words: None,
             edited: None,
+            folds: Default::default(),
+            hints: language::Hinted::default(),
             search: None,
             cells: None,
             paper: None,
@@ -1395,6 +1413,16 @@ impl Link {
         self.counted.2 + self.opened_workspace.as_ref().map_or(0, size)
     }
 
+    /// Asks for the inlay hints in what's watched.
+    pub fn request_hints(&mut self, app: &mut App) {
+        if !self.language.on {
+            return;
+        }
+        for (id, watched) in &mut self.watched {
+            watched.hints.ask(app, *id, &watched.interest);
+        }
+    }
+
     /// What's due for this client: a snapshot it asked for, or a delta of what changed since
     /// the last batch. Replies go after the batch they follow. With too many batches
     /// unapplied nothing goes, and it says it's still owed.
@@ -1575,7 +1603,10 @@ impl Link {
                             (None, _) => None,
                         };
                         let mut from = held;
+                        let mut lines = watched.lines;
                         for s in splices {
+                            watched.folds.1 |= lines != s.lines as u32;
+                            lines = s.lines as u32;
                             let by = match origins.of(*id, s.revision) {
                                 Some((key, serial)) if key == self.key => serial,
                                 _ => 0,
@@ -1604,6 +1635,7 @@ impl Link {
                 });
                 watched.need = watched.interest.clone();
                 watched.coloured = None;
+                watched.folds = Default::default();
                 watched.cells = None;
                 watched.paper = None;
             }
@@ -1689,6 +1721,18 @@ impl Link {
                     });
                 }
             }
+            if self.margin {
+                let folds = app.state_folds(*id);
+                let (sent, moved) = &watched.folds;
+                if *moved || (!Rc::ptr_eq(sent, &folds) && *sent != folds) {
+                    changes.push(Change::Folds {
+                        id: *id,
+                        revision: now,
+                        folds: folds.to_vec(),
+                    });
+                }
+                watched.folds = (folds, false);
+            }
             // A commit changes them with no edit, so they're compared each time.
             if self.margin {
                 let lines = edited_lines(app, *id, watched);
@@ -1737,6 +1781,10 @@ impl Link {
         }
         changes.extend(self.programs.changes(app, &mut budget));
         changes.extend(self.symbols_came(app));
+        changes.extend(self.language.changes(app));
+        for (id, watched) in &mut self.watched {
+            changes.extend(watched.hints.change(app, *id, watched.revision));
+        }
         if let Some(owed) = &self.definition_owed
             && let Some(reply) = app.state_definitions.iter().find(|r| r.tag == owed.tag)
         {
@@ -2194,6 +2242,41 @@ impl Link {
                 }
                 done.map_err(|why| (Outcome::Rejected, why))
             }
+            Action::Git(press)
+                if self.agents
+                    && app.state_question().is_none()
+                    && matches!(self.shows.over(), None | Some(Over::Review)) =>
+            {
+                use cellix_wire::git::{List, Press};
+                let before = app.take_said();
+                let done = match press {
+                    Press::Pick { list, index } => match self.git_offer.take() {
+                        Some((of, offer)) if of == list => {
+                            app.state_git_pick(offer, index as usize)
+                        }
+                        _ => Err("That list is gone. Open it again".into()),
+                    },
+                    Press::Stashes(_) | Press::History | Press::Compare { .. } => {
+                        app.state_git_list(id, &press).map(|(hint, rows, offer)| {
+                            self.git_offer = Some((act.serial, offer));
+                            let serial = act.serial;
+                            let list = List { serial, hint, rows };
+                            self.programs.pending.push(Change::Git(list));
+                        })
+                    }
+                    press => app.state_git(id, act.revision, press).map(|line| {
+                        if line.is_some() {
+                            self.programs.pending.push(Change::Opened { id, line });
+                        }
+                    }),
+                };
+                let said = app.take_said();
+                app.say(before);
+                if !said.is_empty() {
+                    self.tell(said);
+                }
+                done.map_err(|why| (Outcome::Rejected, why))
+            }
             Action::StartPage(press)
                 if self.agents
                     && id == SHELL
@@ -2386,28 +2469,52 @@ impl Link {
             Action::Command(command)
                 if matches!(
                     command.as_str(),
-                    "show_machine" | "show_inbox" | "show_workspaces"
+                    "show_machine"
+                        | "show_inbox"
+                        | "show_workspaces"
+                        | "next_workspace"
+                        | "previous_workspace"
                 ) =>
             {
                 use cellix_input::Command;
                 use cellix_wire::AboveTab;
-                let (does, tab, name) = match command.as_str() {
-                    "show_machine" => (Command::ShowMachine, AboveTab::Machine, "Machine"),
-                    "show_inbox" => (Command::ShowInbox, AboveTab::Notifications, "Notifications"),
-                    _ => (Command::ShowWorkspaces, AboveTab::Workspaces, "Workspaces"),
+                use cellix_wire::WorkspaceAsk::{Above, Next, Previous};
+                let (does, ask, why) = match command.as_str() {
+                    "show_machine" => (
+                        Command::ShowMachine,
+                        Above(AboveTab::Machine),
+                        "Machine isn't available in this window",
+                    ),
+                    "show_inbox" => (
+                        Command::ShowInbox,
+                        Above(AboveTab::Notifications),
+                        "Notifications isn't available in this window",
+                    ),
+                    "show_workspaces" => (
+                        Command::ShowWorkspaces,
+                        Above(AboveTab::Workspaces),
+                        "Workspaces isn't available in this window",
+                    ),
+                    "next_workspace" => (
+                        Command::NextWorkspace,
+                        Next,
+                        "This is the only workspace open",
+                    ),
+                    _ => (
+                        Command::PreviousWorkspace,
+                        Previous,
+                        "This is the only workspace open",
+                    ),
                 };
                 if (does != Command::ShowMachine || self.machine.is_some())
                     && id == SHELL
                     && app.can_run(does)
                     && self.opened_workspace.is_none()
                 {
-                    self.opened_workspace = Some(cellix_wire::WorkspaceAsk::Above(tab));
+                    self.opened_workspace = Some(ask);
                     Ok(())
                 } else {
-                    Err((
-                        Outcome::Rejected,
-                        format!("{name} isn't available in this window"),
-                    ))
+                    Err((Outcome::Rejected, why.into()))
                 }
             }
             Action::Ask(ask) if self.bitmap_minor >= cellix_wire::ask::SINCE => {
@@ -3034,6 +3141,30 @@ impl Link {
                         .map_err(|why| (Outcome::Rejected, why))
                 }
             }
+            Action::Language { at, ask } if self.language.on => {
+                let now = app.state_buffer(id).map(Buffer::revision);
+                let seen = self.watched.get(&id).and_then(|w| w.revision);
+                if ask == cellix_wire::state::LanguageAsk::Signature {
+                    // Asked with each letter, just behind its edit, and never by the person.
+                    let _ = (self.language).ask(app, (id, act.revision, act.serial), at, &ask);
+                    Ok(())
+                } else if self.shows.over().is_some()
+                    || seen != Some(act.revision)
+                    || now != Some(act.revision)
+                {
+                    Err((Outcome::Conflict, "The file changed. Ask again".into()))
+                } else {
+                    (self
+                        .language
+                        .ask(app, (id, act.revision, act.serial), at, &ask))
+                    .map_err(|why| (Outcome::Rejected, why))
+                }
+            }
+            Action::ApplyFix { serial, index } if self.language.on => self
+                .language
+                .apply(app, id, serial, index)
+                .map(|done| self.tell(done))
+                .map_err(|why| (Outcome::Rejected, why)),
             Action::StepProblem {
                 line,
                 forward,
@@ -3172,6 +3303,8 @@ impl Link {
             | Action::Quick(_)
             | Action::SearchProject { .. }
             | Action::Definition { .. }
+            | Action::Language { .. }
+            | Action::ApplyFix { .. }
             | Action::StepProblem { .. }
             | Action::Search { .. }
             | Action::Suggest { .. }
@@ -3186,6 +3319,7 @@ impl Link {
             | Action::StartPage(_)
             | Action::Folders(_)
             | Action::Branches(_)
+            | Action::Git(_)
             | Action::Problems(_)
             | Action::Task(_)
             | Action::Port { .. }

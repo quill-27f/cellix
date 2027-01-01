@@ -311,6 +311,8 @@ EXPECT = {
     "82-git-commit-open": "queue.rs",
     "83-git-timeline": "TIMELINE",
     "84-git-compare": "Compare the file",
+    "84-git-drop-stash": "Drop a stash",
+    "84-git-file-history": "Commits that changed",
     "85-git-compared": "COMPARED",
     "86-git-merge-panel": "Merging",
     "87-git-conflict": "conflict",
@@ -328,7 +330,7 @@ EXPECT = {
 # About how many scenes there are, to cut the tour into parts of a size. Count them with
 # TOUR_LIST=1 when scenes are added: too low a count puts every scene past it in the last part,
 # which then runs out of the guard's time (0.11.0's tour lost ten scenes that way).
-SCENES_IN_ALL = 1363 if CELLS else 1387
+SCENES_IN_ALL = 1381 if CELLS else 1405
 # Scenes come to, shot, and those that never reached their surface.
 SEEN, SHOT, FAILED = [0], [], []
 # The scene shot last, with its picture's digest and what it was taken from; and this one's.
@@ -1419,6 +1421,28 @@ pub struct Full;
               "src/run.rs", cwd=root, env=env, **extra)
     shoot("123-state-definition-none", [["wait", 1.0], *f12, ["until", "No definition found here"]],
           "src/queue.rs", cwd=root, env={"CELLIX_STATE": "on"})
+    on_word = [["wait", 1.0], ["click", *ON("Queue::new")], ["wait", 0.3]]
+    for what, steps, words in [
+        ("hover", [["wait", 1.0], ["move", *ON("Queue::new")]], "Jobs in the order"),
+        ("references", [*on_word, *command("Go to References", F1)], "results in"),
+        ("rename", [*on_word, *command("Rename Symbol", F1)], "Rename to"),
+        ("quick-fix", [*on_word, ["keys", "\x1b[46;5u"]], "Generate"),
+        ("code-menu", [["wait", 1.0], ["right", *ON("Queue::new")]], "Quick Fix"),
+    ]:
+        for route in ("state", "frame"):
+            env = {"CELLIX_STATE": "on" if route == "state" else "off"}
+            shoot(f"126-{route}-{what}", [*steps, ["until", words], ["wait", 0.5]], "src/run.rs", cwd=root,
+                  env=env)
+    shoot("126-state-hover-light", [["wait", 1.0], ["move", *ON("Queue::new")], ["until", "Jobs in the order"],
+                                    ["wait", 0.5]], "src/run.rs", cwd=root, env={"CELLIX_STATE": "on"},
+          background="eff1f5")
+    for route in ("state", "frame"):
+        env = {"CELLIX_STATE": "on" if route == "state" else "off"}
+        shoot(f"127-{route}-signature", [*typing, ["until", "index: usize"], ["wait", 0.4]], "src/queue.rs",
+              cwd=root, env=env)
+        shoot(f"127-{route}-hints", [["wait", 1.5], ["until", "run.rs"]], "src/run.rs", cwd=root, env=env)
+    shoot("127-state-hints-light", [["wait", 1.5], ["until", "run.rs"]], "src/run.rs", cwd=root,
+          env={"CELLIX_STATE": "on"}, background="eff1f5")
     search = [*command("Find in Project", F1), ["until", "SEARCH"], ["keys", "push"], ["until", "results"]]
     for name, keys, extra in [
         ("12-state-search", search, {}),
@@ -2022,6 +2046,11 @@ def git_scenes(scratch):
     shoot("84-git-compare", compare, "src/queue.rs", size="120x40", cwd=root)
     shoot("85-git-compared", [*compare, ["keys", "agent"], ["wait", 0.8], ["keys", "\r"], ["wait", 1.5]],
           "src/queue.rs", size="120x40", cwd=root)
+    for name, title, words in [("84-git-file-history", "Show File History", "Commits that changed"),
+                               ("84-git-drop-stash", "Drop Stash", "Tidy the README")]:
+        listed = [["wait", 1.0], ["keys", "\x1b[112;6u"], ["until", PALETTE_UP], ["keys", title],
+                  ["until", title], ["keys", "\r"], ["until", words], ["wait", 0.4]]
+        shoot(name, listed, "src/queue.rs", size="120x40", cwd=root)
     # Then a merge that stops on a conflict.
     subprocess.run(["git", "-c", "user.name=tour", "-c", "user.email=tour@example.com", "merge", "-q",
                     "agent/queue-bound"], cwd=root, capture_output=True)

@@ -113,6 +113,7 @@ impl Window {
                 let mut pane = Pane::showing(self.active());
                 if let (Some(id), Some(from)) = (self.active(), self.panes.get(self.focus)) {
                     pane.set_view(id, from.view());
+                    pane.fold_as(from);
                 }
                 self.panes.push(pane);
                 self.focus = self.panes.len() - 1;

@@ -13,6 +13,41 @@ use crate::source::{Hit as SourceHit, StashAction};
 /// How many commits Compare With lists.
 const COMPARE_COMMITS: usize = 20;
 
+/// The line of the conflict after or before `line`, round the file's ends, and which it is.
+fn stepped(found: &[conflict::Conflict], line: usize, forward: bool) -> Option<(usize, String)> {
+    let mut starts = found.iter().map(|c| c.start);
+    let next = if forward {
+        starts.clone().position(|s| s > line).unwrap_or(0)
+    } else {
+        let before = starts.clone().filter(|s| *s < line).count();
+        before
+            .checked_sub(1)
+            .unwrap_or(found.len().saturating_sub(1))
+    };
+    let start = starts.nth(next)?;
+    Some((start, format!("Conflict {} of {}", next + 1, found.len())))
+}
+
+/// What a list's rows do for the window that asked: the file it was of, each row's pick, and
+/// the clipboard as it was.
+#[derive(Debug)]
+pub(crate) struct GitOffer {
+    id: u64,
+    picks: Vec<GitPick>,
+    text: Option<String>,
+}
+
+/// The rows of a list and what its empty field says, or why there's none.
+pub(super) type GitList = Result<(Vec<Item>, &'static str), &'static str>;
+
+fn compared(label: &str, old: String, new: String) -> Fixed {
+    Fixed::File {
+        title: format!("{label} \u{2194} working copy"),
+        old,
+        new,
+    }
+}
+
 /// A question about git, answered in a Confirm.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum GitChoice {
@@ -89,10 +124,23 @@ impl App {
     }
 
     fn stash_picker(&mut self, action: StashAction) {
+        let list = self.stash_items(action);
+        self.show_git_list(list);
+    }
+
+    fn show_git_list(&mut self, list: GitList) {
+        match list {
+            Ok((items, hint)) => {
+                self.view.overlay = Overlay::Palette(Palette::asking(items, hint));
+            }
+            Err(why) => self.say(why),
+        }
+    }
+
+    fn stash_items(&self, action: StashAction) -> GitList {
         let list = stashes(self.workspace.root());
         if list.is_empty() {
-            self.say("There are no stashes");
-            return;
+            return Err("There are no stashes");
         }
         let now = now();
         let items = list
@@ -111,7 +159,7 @@ impl App {
             StashAction::Pop => "Pop a stash: apply it and drop it",
             StashAction::Drop => "Drop a stash",
         };
-        self.view.overlay = Overlay::Palette(Palette::asking(items, hint));
+        Ok((items, hint))
     }
 
     /// Applies, pops or drops a stash. Dropping asks first: nothing brings it back.
@@ -174,15 +222,18 @@ impl App {
 
     /// Every commit that changed the file in view, to pick one and see what it did there.
     fn file_history_list(&mut self) {
-        let Some((path, _)) = self.file_in_view() else {
-            self.say("Open a file in the workspace to see its history");
-            return;
+        let list = match self.file_in_view() {
+            Some((path, _)) => self.history_items(&path),
+            None => Err("Open a file in the workspace to see its history"),
         };
-        let root = self.workspace.root().to_path_buf();
-        let commits = cellix_review::file_history(&root, &path, crate::timeline::READ);
+        self.show_git_list(list);
+    }
+
+    fn history_items(&self, path: &Path) -> GitList {
+        let commits =
+            cellix_review::file_history(self.workspace.root(), path, crate::timeline::READ);
         if commits.is_empty() {
-            self.say("This file isn't committed yet");
-            return;
+            return Err("This file isn't committed yet");
         }
         let now = now();
         let items = commits
@@ -194,12 +245,11 @@ impl App {
                     commit.author,
                     cellix_review::age(commit.time, now)
                 );
-                let named = commit.path.clone().unwrap_or_else(|| path.clone());
+                let named = commit.path.clone().unwrap_or_else(|| path.to_path_buf());
                 Item::Git(label, note, GitPick::FileCommit(Box::new(commit), named))
             })
             .collect();
-        self.view.overlay =
-            Overlay::Palette(Palette::asking(items, "Commits that changed this file"));
+        Ok((items, "Commits that changed this file"))
     }
 
     /// Keeps the timeline on the file in view, while the Explorer shows.
@@ -260,13 +310,16 @@ impl App {
     }
 
     fn compare_with_list(&mut self) {
-        if self.file_in_view().is_none() {
-            self.say("Open a file in the workspace to compare it");
-            return;
-        }
+        let list = match self.file_in_view() {
+            Some(_) => Ok(self.compare_items(&self.clipboard_text())),
+            None => Err("Open a file in the workspace to compare it"),
+        };
+        self.show_git_list(list);
+    }
+
+    fn compare_items(&self, clipboard: &str) -> (Vec<Item>, &'static str) {
         let root = self.workspace.root().to_path_buf();
         let mut items = Vec::new();
-        let clipboard = self.clipboard_text();
         if !clipboard.trim().is_empty() {
             let lines = clipboard.lines().count();
             let note = crate::lines_word(lines);
@@ -303,7 +356,136 @@ impl App {
             items.push(Item::Git(label, note, pick));
         }
         let hint = "Compare the file with a branch, a commit or the clipboard";
-        self.view.overlay = Overlay::Palette(Palette::asking(items, hint));
+        (items, hint)
+    }
+
+    /// What a window drawn from data asked Git for: the list and what each row does.
+    pub(crate) fn state_git_list(
+        &self,
+        id: u64,
+        press: &cellix_wire::git::Press,
+    ) -> Result<(String, Vec<cellix_wire::git::Row>, GitOffer), String> {
+        use cellix_wire::git::{Press, StashPick};
+        let file = || self.state_git_file(id);
+        let mut text = None;
+        let (items, hint) = match press {
+            Press::Stashes(pick) => self.stash_items(match pick {
+                StashPick::Apply => StashAction::Apply,
+                StashPick::Pop => StashAction::Pop,
+                StashPick::Drop => StashAction::Drop,
+            })?,
+            Press::History => {
+                let (path, _) = file().ok_or("Open a file in the workspace to see its history")?;
+                self.history_items(&path)?
+            }
+            Press::Compare { copied } => {
+                file().ok_or("Open a file in the workspace to compare it")?;
+                let copied = copied
+                    .as_ref()
+                    .filter(|t| t.len() <= cellix_wire::git::MOST_COPIED);
+                let clipboard = system_clipboard().or_else(|| copied.cloned());
+                let clipboard = clipboard.unwrap_or_else(|| self.clipboard.clone());
+                let items = self.compare_items(&clipboard);
+                text = Some(clipboard);
+                items
+            }
+            _ => return Err("Update the server to do that with Git".into()),
+        };
+        let (mut rows, mut picks, mut apart) = (Vec::new(), Vec::new(), false);
+        for item in items {
+            match item {
+                Item::Git(label, note, pick) => {
+                    rows.push(cellix_wire::git::Row { label, note, apart });
+                    picks.push(pick);
+                    apart = false;
+                }
+                _ => apart = true,
+            }
+        }
+        Ok((hint.to_string(), rows, GitOffer { id, picks, text }))
+    }
+
+    /// A file in the workspace as it's open here: its path from the root, and its text.
+    fn state_git_file(&self, id: u64) -> Option<(PathBuf, String)> {
+        let buffer = self.state_buffer(id)?;
+        let path = buffer.path()?.strip_prefix(self.workspace.root()).ok()?;
+        Some((path.to_path_buf(), buffer.text()))
+    }
+
+    /// Does what a row of a list stands for. A comparison or a commit opens in this window's
+    /// own Review.
+    pub(crate) fn state_git_pick(&mut self, offer: GitOffer, index: usize) -> Result<(), String> {
+        let GitOffer { id, picks, text } = offer;
+        let pick = picks.into_iter().nth(index).ok_or("That list is gone")?;
+        let gone = "That file isn't open here any more";
+        let (fixed, path) = match pick {
+            GitPick::Stash(action, hash) => {
+                self.stash_action(action, hash);
+                return Ok(());
+            }
+            GitPick::FileCommit(commit, path) => (Fixed::Commit(*commit), path),
+            GitPick::CompareRef(name, label) => {
+                let (path, new) = self.state_git_file(id).ok_or(gone)?;
+                let old = cellix_review::text_at(self.workspace.root(), &name, &path);
+                (compared(&label, old, new), path)
+            }
+            GitPick::CompareClipboard => {
+                let (path, new) = self.state_git_file(id).ok_or(gone)?;
+                (compared("Clipboard", text.unwrap_or_default(), new), path)
+            }
+        };
+        let root = self.workspace.root().to_path_buf();
+        let review = Review::fixed(root, self.registry.clone(), fixed, Some(&path));
+        self.view.state_review = Some(review);
+        Ok(())
+    }
+
+    /// What Git does for a window at once. The line to go to, counting from one, for a conflict
+    /// stepped to.
+    pub(crate) fn state_git(
+        &mut self,
+        id: u64,
+        revision: u64,
+        press: cellix_wire::git::Press,
+    ) -> Result<Option<u32>, String> {
+        use cellix_wire::git::{Conflict, Press};
+        match press {
+            Press::PopLatest => {
+                self.run_git(Command::PopStash);
+            }
+            Press::Stash { keep, message } => {
+                use cellix_wire::source::Keep as Kept;
+                let keep = match keep {
+                    Kept::Tracked => Keep::Tracked,
+                    Kept::Untracked => Keep::Untracked,
+                    Kept::Staged => Keep::Staged,
+                };
+                self.finish_stash(keep, message.trim());
+            }
+            Press::Conflict { line, how } => {
+                let text = self.state_buffer(id).ok_or("No file is open")?.text();
+                let found = conflict::conflicts(&text);
+                if how == Conflict::Compare {
+                    let line = line as usize;
+                    let here = (found.iter()).find(|c| c.start <= line && line <= c.end);
+                    let start = here
+                        .or_else(|| found.iter().find(|c| c.start > line))
+                        .or_else(|| found.first())
+                        .ok_or("No conflict here")?
+                        .start as u32;
+                    let choice = cellix_wire::source::Choice::Compare;
+                    return self
+                        .state_conflict(id, revision, start, choice)
+                        .map(|()| None);
+                }
+                let (start, words) = stepped(&found, line as usize, how == Conflict::Next)
+                    .ok_or("No conflicts in this file")?;
+                self.say(words);
+                return Ok(Some(start as u32 + 1));
+            }
+            _ => return Err("Update the server to do that with Git".into()),
+        }
+        Ok(None)
     }
 
     /// Shows the file in view against a branch or commit, or the clipboard for None.
@@ -311,16 +493,12 @@ impl App {
         let Some((path, text)) = self.file_in_view() else {
             return;
         };
-        let root = self.workspace.root().to_path_buf();
+        let root = self.workspace.root();
         let old = match &against {
-            Some(name) => cellix_review::text_at(&root, name, &path),
+            Some(name) => cellix_review::text_at(root, name, &path),
             None => self.clipboard_text(),
         };
-        let fixed = Fixed::File {
-            title: format!("{label} \u{2194} working copy"),
-            old,
-            new: text,
-        };
+        let fixed = compared(&label, old, text);
         self.show_fixed(fixed, Some(&path));
     }
 
@@ -467,16 +645,9 @@ impl App {
             .buffer
             .rope()
             .char_to_line(editor.selections.primary().head);
-        let starts: Vec<usize> = found.iter().map(|c| c.start).collect();
-        let next = if forward {
-            starts.iter().find(|&&s| s > line).or(starts.first())
-        } else {
-            starts.iter().rev().find(|&&s| s < line).or(starts.last())
-        };
-        if let Some(&start) = next {
+        if let Some((start, words)) = stepped(&found, line, forward) {
             editor.go_to_line(start + 1, area);
-            let index = starts.iter().position(|&s| s == start).unwrap_or(0);
-            self.say(format!("Conflict {} of {}", index + 1, starts.len()));
+            self.say(words);
         }
     }
 

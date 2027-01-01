@@ -255,7 +255,10 @@ impl Window {
             self.said = Some("Update the server to use Quick Open".into());
             return Some(Vec::new());
         }
-        if let Some(out) = self.kept_from_file(replica, command) {
+        // Symbols are the file's, which a page hides. Files open in front of the page.
+        if command == cellix_input::Command::GoToSymbol
+            && let Some(out) = self.kept_from_file(replica, command)
+        {
             return Some(out);
         }
         let mut query = TextBox::default();
@@ -362,21 +365,26 @@ impl Window {
         }
     }
 
-    pub(in crate::state::window) fn take_quick(&mut self, replica: &Replica, applied: &Applied) {
+    pub(in crate::state::window) fn take_quick(
+        &mut self,
+        replica: &Replica,
+        applied: &Applied,
+    ) -> Vec<Out> {
+        let mut out = Vec::new();
         let Some(open) = self.palette.open.as_mut() else {
-            return;
+            return out;
         };
         if let Some(list) = &applied.quick_list {
             open.show_files(list);
         }
         let Some(files) = &mut open.files else {
-            return;
+            return out;
         };
         if applied.snapshot {
             // Search again after resync. A pick is never replayed.
             files.changed();
             open.filter();
-            return;
+            return out;
         }
         if let Some((serial, id, place)) = applied.quick_picked
             && files.picking == Some(serial)
@@ -395,6 +403,8 @@ impl Window {
             self.project.panel.focus = None;
             self.project.target = None;
             self.finding = None;
+            // Out from behind a page, as a file pressed in the tree comes.
+            out.extend(self.leave_page(replica));
             self.pick(Some(id));
             if let Some((line, column)) = place {
                 let target = (line.saturating_sub(1), column.saturating_sub(1) as usize);
@@ -416,5 +426,6 @@ impl Window {
                 }
             }
         }
+        out
     }
 }

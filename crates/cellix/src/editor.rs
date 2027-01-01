@@ -184,6 +184,9 @@ type Pairs = ((u64, bool), Rc<Vec<Bracket>>);
 /// Where code folds, with the revision and the server's answer it was worked out for.
 type Regions = ((u64, usize), Rc<Vec<fold::Range>>);
 
+/// Regions as a state window is sent them, and those they were made from.
+type WireFolds = (Rc<Vec<fold::Range>>, Rc<[cellix_wire::state::Fold]>);
+
 /// What a code view's rows were laid out for: the revision, the wrap width, and the folds.
 type RowsKey = (u64, Option<usize>, u64);
 
@@ -340,6 +343,8 @@ pub struct Editor {
     server_folds: Option<(usize, Vec<(usize, usize)>)>,
     /// Where the code can fold, for the revision and server answer it was worked out for.
     fold_ranges: RefCell<Option<Regions>>,
+    /// The same for state windows, and the regions they were made from.
+    wire_folds: RefCell<Option<WireFolds>>,
     /// How many header lines of the scopes scrolled into may stay at the top: 0 for none.
     pub sticky_lines: usize,
     /// What a level of indentation is here, from `.editorconfig` or the default.
@@ -736,6 +741,7 @@ impl Editor {
             folded: RefCell::default(),
             server_folds: None,
             fold_ranges: RefCell::new(None),
+            wire_folds: RefCell::new(None),
             sticky_lines: STICKY_LINES,
             indentation,
             rules,
@@ -2439,6 +2445,15 @@ impl Editor {
         text.trim_end_matches(['\n', '\r']).to_string()
     }
 
+    /// A line a hint is on, or nothing for one past the end.
+    pub fn hinted_line(&self, line: usize) -> String {
+        if line < self.buffer.rope().len_lines() {
+            self.line_text(line)
+        } else {
+            String::new()
+        }
+    }
+
     /// Takes the server's hints, as (line, column, label), for this revision.
     pub fn set_hints(&mut self, found: Vec<(usize, usize, String)>) {
         let rope = self.buffer.rope();
@@ -2488,37 +2503,9 @@ impl Editor {
     fn hints_width(&self, from: usize, to: usize) -> usize {
         self.hints_in(from, to)
             .iter()
-            .map(|(_, label)| self.hint_cells(label).2)
+            .map(|(_, label)| cellix_components::inlay::cells(label, &*self.measure).2)
             .sum()
     }
-
-    /// How a hint sits in the line: where its chip starts, how wide the chip is, and the
-    /// cells it takes in all. On cells a letter or a space of padding is a cell. With pixels
-    /// the chip is as wide as its smaller text needs, so the letters keep their own spacing,
-    /// and padding is a sliver beside it rather than a whole cell.
-    fn hint_cells(&self, label: &str) -> (f32, f32, usize) {
-        const PADDING: f32 = 0.3;
-        let lead = label.chars().take_while(|c| *c == ' ').count();
-        let body = label.trim();
-        let trail = label.chars().count() - lead - body.chars().count();
-        if self.measure.in_cells() || body.is_empty() {
-            let letters = body.chars().count();
-            return (lead as f32, letters as f32, lead + letters + trail);
-        }
-        let before = PADDING * lead.min(1) as f32;
-        let after = PADDING * trail.min(1) as f32;
-        let chip = self.measure.width(body, Self::HINT_FONT) + 0.8;
-        let total = (before + chip + after).ceil();
-        // What rounding up leaves goes to the chip, so the code after it stays close.
-        (before, total - before - after, total as usize)
-    }
-
-    const HINT_FONT: cellix_render::Font = cellix_render::Font {
-        mono: true,
-        bold: false,
-        italic: false,
-        size: 85,
-    };
 
     /// Display column of a char position, counting the hints before it on its line.
     fn column_of(&self, at: usize) -> usize {
@@ -3084,6 +3071,14 @@ impl Editor {
 
     /// Where the code can fold: the server's regions once it has said, else the indent's.
     pub fn fold_ranges(&self) -> Rc<Vec<fold::Range>> {
+        if self.rendered {
+            return Rc::default();
+        }
+        self.code_folds()
+    }
+
+    /// Those of its code, whether or not it's shown as a page here.
+    fn code_folds(&self) -> Rc<Vec<fold::Range>> {
         let answers = self
             .server_folds
             .as_ref()
@@ -3096,13 +3091,36 @@ impl Editor {
         }
         let rope = self.buffer.rope();
         let ranges = match &self.server_folds {
-            _ if self.rendered || rope.len_bytes() > brackets::MAX_BYTES => Vec::new(),
+            _ if rope.len_bytes() > brackets::MAX_BYTES => Vec::new(),
             Some((_, server)) if !server.is_empty() => fold::from_server(rope, server),
             _ => fold::by_indent(rope, self.indentation.size),
         };
         let ranges = Rc::new(ranges);
         *self.fold_ranges.borrow_mut() = Some((key, ranges.clone()));
         ranges
+    }
+
+    /// Where its code folds, as a state window is sent it.
+    pub fn wire_folds(&self) -> Rc<[cellix_wire::state::Fold]> {
+        let ranges = self.code_folds();
+        if let Some((from, folds)) = self.wire_folds.borrow().as_ref()
+            && Rc::ptr_eq(from, &ranges)
+        {
+            return folds.clone();
+        }
+        let folds = ranges.iter().map(|range| {
+            let mut hasher = std::hash::DefaultHasher::new();
+            std::hash::Hash::hash(&self.line_text(range.start), &mut hasher);
+            cellix_wire::state::Fold {
+                start: range.start as u32,
+                end: range.end as u32,
+                closed: fold::closer(self.buffer.rope(), *range).is_some(),
+                key: std::hash::Hasher::finish(&hasher) as u32,
+            }
+        });
+        let folds: Rc<[_]> = folds.collect();
+        *self.wire_folds.borrow_mut() = Some((ranges, folds.clone()));
+        folds
     }
 
     /// Takes the language server's regions, in place of the indent's.
@@ -6120,16 +6138,10 @@ impl Editor {
                 if i < end || end == len {
                     for (_, label) in self.hints_in(start + i, start + i + 1) {
                         let at = column + hinted;
-                        let cells = self.hint_cells(label).2;
-                        // Its letters on cells; with pixels the chip is drawn over blank cells.
-                        let shown = label.chars().chain(std::iter::repeat(' '));
-                        let blank = std::iter::repeat_n(' ', cells);
-                        let letters: Vec<char> = if self.measure.in_cells() {
-                            shown.take(cells).collect()
-                        } else {
-                            blank.collect()
-                        };
-                        for (n, c) in letters.into_iter().enumerate() {
+                        let cells = cellix_components::inlay::cells(label, &*self.measure).2;
+                        let letters =
+                            cellix_components::inlay::letters(label, cells, &*self.measure);
+                        for (n, c) in letters.chars().enumerate() {
                             if at + n >= left {
                                 text.push(c);
                             }
@@ -6281,56 +6293,22 @@ impl Editor {
     ) {
         // Each hint is placed in cells from where the row's text starts, before any it's
         // scrolled past.
-        let cells = self.measure.in_cells();
         let left = area.x + gutter;
+        let look = (&*self.measure as &dyn cellix_render::Measure, theme);
         for (y, bg, hints) in rows {
-            let (fg, chip) = theme.hint(*bg);
             for (at, label) in hints {
-                let (lead, wide, total) = self.hint_cells(label);
-                let body = label.trim();
-                if body.is_empty() {
-                    continue;
-                }
-                if cells {
-                    let Ok(from) = u16::try_from(at + lead as isize) else {
+                // One cut by the left edge keeps its letters on cells, and shows none painted.
+                let (from, shown) = if *at < 0 && self.measure.in_cells() {
+                    let cut = at.unsigned_abs();
+                    (0, label.chars().skip(cut).collect::<String>())
+                } else {
+                    let Ok(from) = u16::try_from(*at) else {
                         continue;
                     };
-                    let x = left + from;
-                    if x >= area.right() {
-                        continue;
-                    }
-                    let width = (wide as u16).min(area.right() - x);
-                    grid.set_style(Rect::new(x, *y, width, 1), |style| cellix_render::Style {
-                        fg,
-                        bg: chip,
-                        ..style
-                    });
-                    continue;
-                }
-                // With pixels its cells are blank and the chip is painted over them.
-                let Ok(from) = u16::try_from(*at) else {
-                    continue;
+                    (from, (*label).to_string())
                 };
-                let x = left + from;
-                if x >= area.right() {
-                    continue;
-                }
-                let width = (total as u16).min(area.right() - x);
-                grid.set_style(Rect::new(x, *y, width, 1), |style| cellix_render::Style {
-                    fg,
-                    bg: *bg,
-                    painted: true,
-                    ..style
-                });
-                let start = x as f32 + lead;
-                let bounds = cellix_render::Bounds::cells(start, *y as f32 + 0.14, wide, 0.72);
-                grid.panel(bounds, 8, Some(chip), None);
-                // The text in the middle of its chip, smaller than the code.
-                let font = Self::HINT_FONT;
-                let room = self.measure.width(body, font);
-                let at = start + (wide - room).max(0.0) / 2.0;
-                let right = area.right() as f32;
-                grid.text_run((at, *y as f32), right, body, (fg, false), font);
+                let at = (left + from, *y);
+                cellix_components::inlay::draw(grid, at, area.right(), &shown, *bg, look);
             }
         }
     }

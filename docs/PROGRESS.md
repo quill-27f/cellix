@@ -12293,3 +12293,68 @@ Reviewed 68 pictures in target/tour-askb-{frame,state}-{cells,pixels}. Both rout
   stood up to four letters along. They stay by their letters now, on both routes.
 - `a_command_a_state_window_lacks_fails_an_app_test_on_the_state_route` ran Insert Line Above, which now works. It runs
   Rename Symbol.
+
+## 2027-01-01: Workspaces and an agent's worktree by name in a state window (#527)
+
+- Next and Previous Workspace are in a state window's palette. The client moves between its workspaces, so the server
+  asks it to, as it does for Notifications.
+- Merge Agent's Work and Discard Agent's Worktree are listed while Review shows an agent's work, and do what its two
+  buttons do. Merge says so if a file of it hasn't been read.
+- Spell Check isn't listed: pages in a state window don't mark spelling yet, so nothing would show that it changed.
+- Ctrl+P did nothing over Review, Settings or Compass in a state window but say the page covered the file. It opens now,
+  and a file picked there comes in front with the page closed, as one pressed in the tree does.
+
+## 2027-01-01: Folding and pinned scope headers in a state window (#528)
+
+- Code folds in a state window as in the editor: Ctrl+Shift+[ and ], Fold All and Unfold All in the palette, the chevron
+  beside a line and the chip after a fold. The server says where each watched file folds (`Change::Folds`, 1.107), and
+  which of it is folded is each pane's own, so folding in one window changes nothing in another.
+- A fold hides its lines from what the window asks for too: with 3,000 lines folded, only their closing bracket is sent.
+- Running the code view's tests on the state route showed that state windows never pinned scope headers over the top
+  (sticky scroll), a gap not on the list. They do now. A test compares every row with the editor at each scroll position
+  of a file, wrapped and not.
+- A Markdown file open as a page on the server still sends the folds of its source, since a window may show that.
+- Unverified: real use over SSH.
+
+## 2027-01-01: References, rename, hover, quick fix and the code menu in a state window (#529)
+
+- Go to References, Rename Symbol, Quick Fix and Show Hover work in a state window, and so does resting the pointer on
+  a symbol. Each window's ask carries its own caret or pointer (`Action::Language`, 1.107) and only it gets the answer.
+- A right click on code has the editor's whole menu, where it had Add Comment alone, and Shift+F10 opens it at the
+  caret. A right click on a link in code doesn't add the link's rows there yet.
+- Language servers count columns in UTF-16 units, and a rename, a fix or a format past an emoji on its line landed a
+  letter too far in the editor as well. Edits are placed by the server's own count now, on both routes. Requests the
+  editor itself sends still count characters.
+- The editor's right-click menu on the source of a Markdown or LaTeX file had Show Page twice. It has it once.
+- New tour scenes `126-*` picture each of these on both routes. They showed that state windows draw no inlay hints, and
+  signature help is missing there too: next.
+- `a_command_a_state_window_lacks_fails_an_app_test_on_the_state_route` runs File History now, since Rename works.
+- Unverified: real use over SSH, and with a real language server.
+
+## 2027-01-01: Inlay hints and signature help in a state window (#530)
+
+- A language server's hints show in a state window's lines, and a hint stays by its word while you type: the window
+  moves the ones it holds with each edit until the server's new ones come (`Change::Hints`, 1.107). The caret, presses
+  and sideways scrolling count them, and the text never holds them.
+- The server asks for the hints of the lines each window watches, one ask at a time, and again once the language server
+  has finished starting, since it has more to say of the same text then.
+- Signature help follows typing as in the editor, in the window that types alone. Both routes draw it and the hints'
+  chips with the same code now (`cellix_components::signature`, `inlay`).
+- In a wrapped line, Up and Down count letters and not the hints before them, so the caret can land a few cells aside.
+- Hints past an emoji on their line stood too far right in the editor as well: they're placed by UTF-16 columns now.
+- Unverified: real use over SSH, and with a real language server.
+- `a_scans_page_is_answered_without_an_agent_in_a_state_window` read the answer before it had ended, and failed once in
+  a full run under load. It waits for the end now, and checks the same things.
+## 2027-01-01: Stashes, file history, compare and conflicts in a state window (#531)
+
+- Every stash command, Show File History, Compare With, Compare Current and Incoming, and Next and Previous Conflict work
+  from a state window's palette. The workspace lists the rows and keeps what each stands for, by commit and stash hash,
+  so a list gone stale picks nothing else (`Action::Git`, `Change::Git`, 1.107). Both routes build the lists with the
+  same code.
+- A comparison or a commit opens in the Review of the window that asked, and no other's.
+- Compare With Clipboard reads the system's clipboard as the editor does. Over SSH, where there's none to read, it uses
+  what this window copied last.
+- A conflicted file pressed in Source Control put the caret a line above its first conflict in a state window. It lands
+  on it now.
+- `a_command_a_state_window_lacks_fails_an_app_test_on_the_state_route` runs Toggle Spelling now, since File History works.
+- Unverified: real use over SSH.

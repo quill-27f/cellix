@@ -1,6 +1,7 @@
 //! Visual rows of files, plans and remote documents. Only continuation rows of lines already
 //! held need entries. A missing line still has one row, so watches, edits
 //! and a saved scroll position always name places in the original file.
+use super::folds::Hidden;
 use super::pane::{DocView, Place};
 use crate::code_rows::{cells, wrap_line};
 use crate::state::replica::Doc;
@@ -68,6 +69,8 @@ impl Row {
 pub(super) struct Wrapped {
     // (visual row number, continuation)
     extra: Vec<(u32, Row)>,
+    /// Lines folded away, which take no row.
+    hidden: Hidden,
     pub reveal: bool,
     goal: Option<usize>,
     /// Predicted text can change without advancing the server revision.
@@ -77,10 +80,17 @@ pub(super) struct Wrapped {
 }
 
 impl Wrapped {
-    pub fn lay_out(&mut self, id: ObjectId, doc: &Doc, width: u16, tab: usize) {
+    pub fn lay_out(
+        &mut self,
+        (id, doc): (ObjectId, &Doc),
+        width: u16,
+        tab: usize,
+        hidden: &Hidden,
+    ) {
         let held = doc.held();
         if self.stable
             && self.tab == tab
+            && self.hidden == *hidden
             && self
                 .laid
                 .as_ref()
@@ -94,6 +104,7 @@ impl Wrapped {
             return;
         }
         self.tab = tab;
+        self.hidden.clone_from(hidden);
         self.laid = self
             .stable
             .then(|| (id, doc.head.revision, width, held.clone()));
@@ -103,6 +114,9 @@ impl Wrapped {
         for range in held {
             for line in range.start..range.end {
                 let Some(text) = doc.line(line) else { continue };
+                if hidden.around(line).is_some() {
+                    continue;
+                }
                 if text.len() <= width && !text.contains('\t') {
                     continue;
                 }
@@ -118,7 +132,7 @@ impl Wrapped {
                         at += glyph.chars().count();
                     }
                     self.extra.push((
-                        self.total(line) + 1,
+                        hidden.row(line) + self.extra.len() as u32 + 1,
                         Row {
                             line,
                             byte,
@@ -134,10 +148,12 @@ impl Wrapped {
     }
 
     pub fn total(&self, lines: u32) -> u32 {
-        lines.saturating_add(self.extra.len() as u32)
+        let rows = self.hidden.rows(lines);
+        rows.saturating_add(self.extra.len() as u32)
     }
     pub fn index(&self, place: Place) -> u32 {
-        place.0.saturating_add(
+        let row = self.hidden.row(place.0);
+        row.saturating_add(
             self.extra
                 .partition_point(|(_, r)| (r.line, r.start) <= place) as u32,
         )
@@ -148,7 +164,7 @@ impl Wrapped {
         if n > 0 && self.extra[n - 1].0 == visual {
             return self.extra[n - 1].1;
         }
-        let line = visual - n as u32;
+        let line = self.hidden.line(visual - n as u32);
         let end = self
             .extra
             .get(n)

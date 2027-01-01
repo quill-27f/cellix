@@ -1978,6 +1978,8 @@ impl Remote {
             if let Some(msg) = state.window.watch_figures() {
                 let _ = self.conn.send(&msg);
             }
+            let out = state.rested(Instant::now());
+            self.state_out(out);
         }
     }
 

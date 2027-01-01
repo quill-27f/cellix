@@ -309,6 +309,8 @@ impl CellixView {
             && let Some(client) = &mut self.route.client
         {
             client.presented();
+            let out = client.rested(std::time::Instant::now());
+            self.state_out(out);
         }
     }
 

@@ -4,6 +4,7 @@
 
 use super::view::ViewId;
 use super::*;
+use cellix_lang::lsp::Ask;
 use cellix_wire::state::{Facts, Mark, ObjectId, ProgramTab, Shell, Tab};
 
 /// The state window the App acts for. What a window may do follows what that window last
@@ -368,6 +369,9 @@ impl App {
                         tracking: editor.tracking,
                         writing: editor.rendered,
                         wrap: editor.wrap || editor.rendered,
+                        sticky: editor.sticky_lines.min(usize::from(u8::MAX)) as u8,
+                        served: self.language_served(editor),
+                        formats: self.language_formats(editor),
                     }),
                 }
             })
@@ -974,6 +978,11 @@ impl App {
         self.editors[self.state_index(id)?].line_change(line)
     }
 
+    /// Where the code of document `id` folds, for a window that shows it as it's written.
+    pub(crate) fn state_folds(&self, id: ObjectId) -> std::rc::Rc<[cellix_wire::state::Fold]> {
+        (self.state_index(id)).map_or_else(Default::default, |i| self.editors[i].wire_folds())
+    }
+
     pub(super) fn state_index(&self, id: ObjectId) -> Option<usize> {
         self.editors.iter().position(|e| e.object == id)
     }
@@ -1315,7 +1324,7 @@ impl App {
     /// `state_symbols` under the tag returned, with the document's revision it was asked at.
     /// None where no server runs for it.
     pub(crate) fn state_ask_symbols(&mut self, id: ObjectId, at: u64) -> Option<(u64, u64)> {
-        self.state_language_at(id, at, false).ok()
+        self.state_language_at(id, at, Asking::Words).ok()
     }
 
     pub(crate) fn state_ask_definition(
@@ -1323,14 +1332,14 @@ impl App {
         id: ObjectId,
         at: u64,
     ) -> Result<(u64, u64), String> {
-        self.state_language_at(id, at, true)
+        self.state_language_at(id, at, Asking::Definition)
     }
 
-    fn state_language_at(
+    pub(super) fn state_language_at(
         &mut self,
         id: ObjectId,
         at: u64,
-        definition: bool,
+        asking: Asking,
     ) -> Result<(u64, u64), String> {
         let index = self.state_index(id).ok_or("That file isn't open here")?;
         let editor = &mut self.editors[index];
@@ -1366,15 +1375,22 @@ impl App {
         }
         self.state_symbols_asked += 1;
         let tag = self.state_symbols_asked;
-        if definition {
-            let utf16 = rope
-                .slice(rope.line_to_char(line)..head)
-                .chars()
-                .map(char::len_utf16)
-                .sum();
-            client.definition_for(&path, line, column, utf16, tag);
-        } else {
-            client.completion_for(&path, line, column, tag);
+        let utf16 = (rope.slice(rope.line_to_char(line)..head).chars())
+            .map(char::len_utf16)
+            .sum();
+        match asking {
+            Asking::Words => client.completion_for(&path, line, column, tag),
+            Asking::Definition => client.definition_for(&path, line, column, utf16, tag),
+            Asking::For(mut ask) => {
+                // The fixes offered are for the problems on the caret's line.
+                if let Ask::Fixes(problems) = &mut ask {
+                    let here = (self.diagnostics.get(&path).into_iter().flatten())
+                        .filter(|d| d.line == line);
+                    problems
+                        .extend(here.map(|d| (d.line, d.column, d.message.clone(), d.severity)));
+                }
+                client.ask_for(tag, &path, (line, column, utf16), ask);
+            }
         }
         Ok((tag, revision))
     }
@@ -1394,6 +1410,13 @@ impl App {
         self.state_id_of(&path)
             .ok_or_else(|| format!("{name} isn't a text file"))
     }
+}
+
+/// What to ask a file's language server about a place.
+pub(super) enum Asking {
+    Words,
+    Definition,
+    For(Ask),
 }
 
 pub(crate) struct DefinitionReply {
