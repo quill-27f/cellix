@@ -122,8 +122,10 @@ pub fn draw_edited(
         Edited::DeletedAbove => theme.error,
     };
     let line = filled / lines.max(1) as f32;
-    let y = f32::from(track.y) + first as f32 * line;
-    let height = (count as f32 * line).max(0.1);
-    let mark = Bounds::cells(f32::from(track.right()) - 0.45, y, 0.3, height);
-    grid.panel(mark, 0, Some(color), None);
+    // A mark to a line, however many changed together.
+    for at in first..first + count {
+        let y = f32::from(track.y) + at as f32 * line;
+        let mark = Bounds::cells(f32::from(track.right()) - 0.45, y, 0.3, line.max(0.1));
+        grid.panel(mark, 0, Some(color), None);
+    }
 }
