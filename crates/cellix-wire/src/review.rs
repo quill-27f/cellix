@@ -270,6 +270,13 @@ pub enum Press {
         ms: u32,
         accept: bool,
     },
+    /// Decide all of the proposal displayed at this revision, less the hunks rejected so far
+    /// (1.107). Accepted only once every row of it has been on the screen.
+    DecideAll {
+        /// How long the page had been on the screen.
+        ms: u32,
+        accept: bool,
+    },
     /// Discard takes two presses, on the hunk and then on its question.
     AskDiscard {
         header: crate::page::RowId,

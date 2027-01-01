@@ -372,7 +372,7 @@ impl Window {
 
     /// What fills an item's chip: the tint while what it opens shows, the hover's colour
     /// under the pointer, except in Desktop, which lights what's under its own pointer.
-    fn foot_fill(&self, hovered: bool, showing: bool) -> Option<Rgb> {
+    pub(super) fn foot_fill(&self, hovered: bool, showing: bool) -> Option<Rgb> {
         if showing {
             Some(self.theme.status_lit())
         } else if hovered && !self.foot.desktop {
@@ -565,13 +565,26 @@ impl Window {
     }
 
     pub(super) fn memory_tip(&self, grid: &mut Grid, look: Look, replica: &Replica) {
-        use cellix_render::{Bounds, Font, Style};
         let Some((at, end)) = self.foot_spots.sign else {
             return;
         };
         let Some(text) = &replica.shell.memory_tip else {
             return;
         };
+        self.foot_tip(grid, look, text, (at, end), |wide| f32::from(end) - wide);
+    }
+
+    /// What's under the pointer on the foot's columns from `at` to `end`, over them from where
+    /// `left` puts a tip that wide.
+    pub(super) fn foot_tip(
+        &self,
+        grid: &mut Grid,
+        look: Look,
+        text: &str,
+        (at, end): (u16, u16),
+        left: impl FnOnce(f32) -> f32,
+    ) {
+        use cellix_render::{Bounds, Font, Style};
         let (w, h) = self.size;
         if h < 4
             || !self
@@ -589,7 +602,7 @@ impl Window {
         if wide < 5.0 {
             return;
         }
-        let left = (f32::from(end) - wide).clamp(1.0, f32::from(w) - wide - 1.0);
+        let left = left(wide).clamp(1.0, f32::from(w) - wide - 1.0);
         let y = h - 3;
         let right = (left + wide).ceil() as u16;
         let area = Rect::new(left as u16, y, right - left as u16, 1);

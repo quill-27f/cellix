@@ -182,13 +182,13 @@ impl super::Pane {
     fn code_selection_bar(&self, look: Look<'_>, labels: Labels) -> Option<Bar> {
         let area = self.area();
         let start = self.code_column();
-        let (up, down) = selection::reach(look.measure, 100);
+        let (up, down) = selection::reach(look.measure, self.code_size(look.measure));
         let mut first = None;
         let mut last = None;
         for (line, y) in self.ink.iter().zip(area.y..area.bottom()) {
             if let Some((from, to)) = line.selected {
-                first.get_or_insert((f32::from(from), y));
-                last = Some((f32::from(to - 1), y));
+                first.get_or_insert((self.on_screen(from), y));
+                last = Some((self.on_screen(to - 1), y));
             }
         }
         Layout(look.measure).place(
@@ -212,7 +212,7 @@ impl super::Pane {
                         .filter_map(|(across, down)| {
                             let (a, b) = across?;
                             Some(Ink {
-                                across: (f32::from(a), f32::from(b)),
+                                across: (self.on_screen(a), self.on_screen(b)),
                                 down,
                             })
                         })

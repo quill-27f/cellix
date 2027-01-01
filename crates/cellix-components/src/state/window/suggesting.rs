@@ -219,7 +219,12 @@ impl Window {
         if self.file() != Some(suggesting.id) {
             return None;
         }
-        let caret = pane.caret_cell()?;
+        // A page's caret is where its words are laid out, not on the source's row.
+        let caret = if self.on_page(self.focus) {
+            self.page_caret()?
+        } else {
+            pane.caret_cell()?
+        };
         let rows = suggesting.items.len().min(usize::from(u16::MAX)) as u16;
         Some(suggest::area(caret, rows, self.size))
     }

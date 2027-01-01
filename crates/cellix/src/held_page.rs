@@ -260,9 +260,21 @@ impl Document for HeldPage {
         let text = self.editor.buffer.rope().to_string();
         let mut editor = Self::editor(&self.name, &self.measure, &text);
         editor.top = self.editor.top;
+        editor.keep_zoom(self.editor.zoom_asked());
+        editor.page_line_numbers = self.editor.page_line_numbers;
         editor.selections = std::mem::take(&mut self.editor.selections);
         self.editor = editor;
         self.tell();
+    }
+
+    fn set_zoom(&mut self, size: u16, area: Rect) {
+        if self.editor.zoom_asked() != size {
+            self.editor.set_zoom(area, size);
+        }
+    }
+
+    fn set_line_numbers(&mut self, on: bool) {
+        self.editor.page_line_numbers = on;
     }
 
     fn set_notebook(&mut self, notebook: Option<&Rc<Notebook>>) {

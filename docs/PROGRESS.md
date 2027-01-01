@@ -12246,3 +12246,18 @@ Reviewed 68 pictures in target/tour-askb-{frame,state}-{cells,pixels}. Both rout
 - A citation or reference in a paper goes to its entry or label by Ctrl+press or its menu, in a state window too, and
   a LaTeX command no longer reads as a file there.
 - The status row says the problem on the caret's line in a state window; its words come with the watched lines (1.107).
+- Suggestions for a citation, a label or a notebook's code stand at the page's caret, and Tab takes one. The list looked
+  for its caret in the source, so on a page it never showed and Tab typed spaces.
+
+## 2027-01-01: Proposals and the side pane by name in a state window (#522)
+
+- Accept and Reject Proposed Change are in a state window's palette. The page they answer has to be what the window
+  shows; asked for anywhere else, it opens. Accepting needs every row to have been on the screen, which is more than
+  frames ask, as Keep does here already. Hunks rejected first are left out of what's accepted.
+- Close Side Pane and Show Agents work there too.
+- Zoom In, Zoom Out and Reset Zoom work on code and pages, by keys, Ctrl with the wheel and the bar's menu. A file's
+  zoom is its pane's in that window: it isn't kept when the window closes, as frames keep it, and a program in the
+  side pane doesn't zoom yet.
+- Interface size and page line numbers are in the palette too.
+- Open in Browser opens the link at the caret, or the file as a page, from a state window (1.107).
+- Document Notes opens the notes of the file in front.

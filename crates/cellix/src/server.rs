@@ -3780,4 +3780,6 @@ mod state_worktree_tests;
 #[cfg(test)]
 mod state_wrap_tests;
 #[cfg(test)]
+mod state_zoom_tests;
+#[cfg(test)]
 mod tests;

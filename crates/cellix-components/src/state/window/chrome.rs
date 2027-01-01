@@ -199,7 +199,8 @@ impl Chrome {
     /// the caret's place, then the file's facts, which go from the last while they'd leave
     /// what's said no room, as the frame route's do; they read from the last, the caret's
     /// place at the end, which goes too where a message needs its room. The row's ground, and
-    /// what stands before and after the words, the window draws (#153, #195).
+    /// what stands before and after the words, the window draws (#153, #195). Says how many of
+    /// the details it had room for, the caret's place first.
     pub fn draw_status(
         &self,
         look: Look,
@@ -207,11 +208,12 @@ impl Chrome {
         (from, (to, edge)): (u16, (u16, f32)),
         y: u16,
         grid: &mut Grid,
-    ) {
+    ) -> usize {
         let status = look.theme.status;
         if from >= to {
-            return;
+            return 0;
         }
+        let mut fits = 0;
         let span = |words: &str| look.measure.width(words, STATUS_FONT).ceil() as u16;
         let marked = attention && to - from > 2;
         if marked {
@@ -245,6 +247,7 @@ impl Chrome {
             let wide = span(right);
             if wide <= room {
                 grid.label_right_at(edge, to, y, right, status, STATUS_FONT.size);
+                fits = right.split("   ").count();
                 // Two columns between what's said and the details.
                 end = to.saturating_sub(wide.saturating_add(2));
             }
@@ -260,5 +263,6 @@ impl Chrome {
             let said = crate::measures::elide_words(said, room, STATUS_FONT, look.measure);
             grid.label_at(x, from, y, &said, ink, end, size);
         }
+        fits
     }
 }

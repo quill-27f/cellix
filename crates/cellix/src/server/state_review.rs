@@ -339,7 +339,7 @@ impl ReviewLink {
         // the file. Always recheck the actual rows before acting.
         self.reading = None;
         let unsupported = || (Outcome::Rejected, "Not something this server does".into());
-        let proposal = matches!(press, Press::DecideHunk { .. });
+        let proposal = matches!(press, Press::DecideHunk { .. } | Press::DecideAll { .. });
         if proposal && !self.decisions || !matches!(press, Press::Keep { .. }) && !self.discards {
             return Err(unsupported());
         }
@@ -390,6 +390,8 @@ impl ReviewLink {
             Press::DecideHunk { header, ms, .. }
             | Press::AskDiscard { header, ms }
             | Press::Keep { header, ms } => (*header, *ms),
+            // No one header: its rows are checked together, below.
+            Press::DecideAll { ms, .. } => (0, *ms),
             _ => return Err(unsupported()),
         };
         // What was read of the files since, and hasn't gone to the window yet.
@@ -403,6 +405,17 @@ impl ReviewLink {
                 && (!proposal || head.hunks == sent.head.hunks)
                 && rows.iter().eq(sent.rows.iter().map(|(_, row)| row))
         });
+        if let Press::DecideAll { accept, .. } = press {
+            if !still {
+                return Err(changed());
+            }
+            if accept && !(sent.rows.iter()).all(|(row, _)| sent.given.contains(row)) {
+                return Err((Outcome::Rejected, NOT_ALL_SENT.into()));
+            }
+            let hunks = sent.head.hunks.len();
+            let stood = std::time::Duration::from_millis(u64::from(ms));
+            return (app.state_decide_all(hunks, stood, accept)).map_err(rejected);
+        }
         let at = (sent.rows.iter()).position(|(row, _)| *row == header);
         let (Some(at), true) = (at, still) else {
             return Err(changed());

@@ -2418,6 +2418,22 @@ impl Link {
             Action::Cells(press) if self.notebooks => app
                 .state_cells(id, press)
                 .map_err(|why| (Outcome::Rejected, why)),
+            // Nothing else in the window shows what these came to, so what App says is passed on.
+            Action::Command(command)
+                if cellix_components::commands::by_id(&command).is_some_and(|command| {
+                    cellix_components::commands::on_machine(command)
+                        || command == cellix_input::Command::DocumentNotes
+                }) =>
+            {
+                let before = app.take_said();
+                let done = app.state_command(id, &command, act.revision);
+                let said = app.take_said();
+                app.say(before);
+                if !said.is_empty() {
+                    self.tell(said);
+                }
+                done.map_err(|why| (Outcome::Rejected, why))
+            }
             Action::Command(command) => app
                 .state_command(id, &command, act.revision)
                 .map_err(|why| (Outcome::Rejected, why)),
@@ -2584,6 +2600,9 @@ impl Link {
                     .press(app, act.serial, press, size, &mut self.programs.pending)
                     .map_err(|why| (Outcome::Rejected, why))
             }
+            Action::OpenInBrowser(at) if id != SHELL && app.state_question().is_none() => app
+                .state_open_in_browser(id, act.revision, at)
+                .map_err(|why| (Outcome::Rejected, why)),
             Action::StartProgram(press)
                 if self.start_menu && id == SHELL && app.state_question().is_none() =>
             {
@@ -3125,6 +3144,7 @@ impl Link {
             | Action::Todo(_)
             | Action::OpenRecent(_)
             | Action::ProjectTask(..)
+            | Action::OpenInBrowser(_)
             | Action::StartProgram(_)
             | Action::Layouts(_)
             | Action::ReviewWith(_)

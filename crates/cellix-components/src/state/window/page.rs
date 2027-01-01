@@ -229,6 +229,7 @@ impl Window {
                 Some((from, doc.byte_at(m.to.0, m.to.1 as usize)?))
             })
             .collect();
+        let zoom = self.panes[i].zoom_asked(id);
         let open = self.page.open.get_mut(&(i, id)).expect("laid out");
         // By the text laid out: with lines on their way it's the one before.
         let changed: Vec<(u64, margin::Edited)> = (open.doc.edited_lines())
@@ -243,6 +244,8 @@ impl Window {
             })
             .collect();
         open.area = area;
+        open.page.set_zoom(zoom, area);
+        open.page.set_line_numbers(replica.shell.page_numbers);
         open.page.mark(&found);
         open.page.changed(&changed);
         let path = (replica.shell.tabs.iter().find(|t| t.id == id)).map(|t| t.path.as_str());
@@ -355,6 +358,12 @@ impl Window {
     pub(super) fn page_shown(&self) -> Option<&dyn Document> {
         let open = self.page.open.get(&(self.focus, self.file()?))?;
         Some(&*open.page)
+    }
+
+    /// Where the caret is on the page in the pane in use.
+    pub(super) fn page_caret(&self) -> Option<(u16, u16)> {
+        let open = self.page.open.get(&(self.focus, self.file()?))?;
+        open.page.caret_cell(open.area).map(|(x, y)| (x as u16, y))
     }
 
     /// The first row in view of the page in the pane in use, where it shows one.

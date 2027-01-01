@@ -702,6 +702,48 @@ impl Window {
         self.act_on(replica, id, Action::ReviewList { list, press })
     }
 
+    /// Accepts or rejects all of the change an agent proposes, where its page is what this
+    /// window shows. Anywhere else the page opens, to be read first.
+    pub(super) fn answer_proposal(&mut self, replica: &Replica, accept: bool) -> Vec<Out> {
+        if replica.minor < cellix_wire::review::AROUND_SINCE {
+            self.said = Some("Update the server to answer a proposed change".into());
+            return Vec::new();
+        }
+        let proposal = (self.review.view.page.as_ref()).is_some_and(|p| p.offers == Offers::Accept);
+        let front = self.over() == Some(super::Over::Review);
+        let Some(id) = self.review.id.filter(|_| proposal && front) else {
+            let command = if accept {
+                "accept_proposal"
+            } else {
+                "reject_proposal"
+            };
+            return self.act_on(
+                replica,
+                cellix_wire::state::SHELL,
+                Action::Command(command.into()),
+            );
+        };
+        let revision = replica.diff(id).map(|diff| diff.rows.revision());
+        let Some(revision) =
+            revision.filter(|revision| self.review.read.of() == Some((id, *revision)))
+        else {
+            self.said = Some(review_read::CHANGED.into());
+            return Vec::new();
+        };
+        match (self.review.read).whole(accept, std::time::Instant::now()) {
+            Ok(stood) => {
+                let ms = u32::try_from(stood.as_millis()).unwrap_or(u32::MAX);
+                self.serial += 1;
+                let press = Press::DecideAll { ms, accept };
+                vec![self.send(id, revision, Action::Review(press))]
+            }
+            Err(why) => {
+                self.said = Some(why.into());
+                Vec::new()
+            }
+        }
+    }
+
     /// A press on the cards: Keep on a hunk whose every row has been on the screen, as it was
     /// there, is sent for the server to decide; else the window says what's missing.
     fn press_review(&mut self, replica: &Replica, (x, y): (u16, u16)) -> Vec<Out> {

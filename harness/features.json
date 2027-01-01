@@ -30676,6 +30676,55 @@
     "passes": true
   },
   {
+    "id": "state-proposal-whole",
+    "milestone": 17,
+    "title": "A state window accepts or rejects all of a proposal once it has been read (#134, #522)",
+    "test": "a_state_window_answers_a_whole_proposal_from_the_palette",
+    "passes": true
+  },
+  {
+    "id": "state-side-by-name",
+    "milestone": 17,
+    "title": "Close Side Pane and Show Agents work in a state window (#134, #522)",
+    "test": "the_side_pane_is_hidden_and_shown_by_name",
+    "passes": true
+  },
+  {
+    "id": "state-zoom-code",
+    "milestone": 17,
+    "title": "Code zooms in a state window and presses land on its letters (#134, #522)",
+    "test": "a_state_windows_code_zooms_and_a_press_lands_on_its_letter",
+    "passes": true
+  },
+  {
+    "id": "state-zoom-page",
+    "milestone": 17,
+    "title": "A page zooms in a state window by the wheel and the bar's menu (#134, #522)",
+    "test": "a_state_windows_page_zooms_with_the_wheel_and_from_the_bar",
+    "passes": true
+  },
+  {
+    "id": "state-sizes-by-name",
+    "milestone": 17,
+    "title": "Interface size and page line numbers from a state window's palette (#134, #522)",
+    "test": "a_state_window_sets_the_interfaces_size_and_shows_a_pages_numbers",
+    "passes": true
+  },
+  {
+    "id": "state-open-in-browser",
+    "milestone": 17,
+    "title": "Open in Browser opens the link at the caret or the page from a state window (#134, #522)",
+    "test": "a_state_window_opens_the_link_at_its_caret_in_the_browser",
+    "passes": true
+  },
+  {
+    "id": "state-document-notes",
+    "milestone": 17,
+    "title": "Document Notes opens the notes of the document in front of a state window (#134, #522)",
+    "test": "a_state_window_opens_the_notes_of_the_document_in_front",
+    "passes": true
+  },
+  {
     "id": "state-review-compare",
     "milestone": 17,
     "title": "A state window picks the turn its Review compares with (#134, #521)",

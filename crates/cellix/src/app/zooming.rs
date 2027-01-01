@@ -55,11 +55,7 @@ impl App {
     pub(super) fn zoom(&mut self, command: Command) {
         if matches!(self.client().command(command), Support::Unavailable(_)) {
             // Letters on cells are the terminal's, at the size it sets.
-            self.say(match command {
-                Command::ZoomOut => "Use the terminal's own zoom. Press Cmd or Ctrl with -",
-                Command::ResetZoom => "Use the terminal's own zoom. Press Cmd or Ctrl with 0",
-                _ => ON_CELLS,
-            });
+            self.say(zoom::on_cells(command));
             return;
         }
         let Some(editor) = self.editor_mut().filter(|e| e.pdf.is_none()) else {
@@ -74,30 +70,18 @@ impl App {
             }
             return;
         };
-        let shown = editor.zoom_shown();
-        let most = editor.zoom_most();
-        let next = match command {
-            Command::ResetZoom => (shown != zoom::NORMAL || editor.zoom_asked() != zoom::NORMAL)
-                .then_some(zoom::NORMAL),
-            _ => zoom::step(shown, command == Command::ZoomIn, most),
-        };
-        let Some(next) = next else {
-            let said = match command {
-                Command::ZoomIn => too_large(most),
-                Command::ZoomOut => format!("{shown}% is the smallest. Ctrl+0 resets the zoom"),
-                _ => "The file is at its own size".to_string(),
-            };
-            self.say(said);
-            return;
-        };
-        self.set_tab_zoom(next);
+        let now = (editor.zoom_asked(), editor.zoom_shown(), editor.zoom_most());
+        match zoom::pressed(command, now) {
+            Ok(next) => self.set_tab_zoom(next),
+            Err(said) => self.say(said),
+        }
     }
 
     /// Sets the file in front at `size`, chosen from the bar's menu: as far as its rows hold
     /// words, and saying why not where they don't, as a press past that does.
     pub(super) fn zoom_to(&mut self, size: u16) {
         if self.view.measure.in_cells() {
-            self.say(ON_CELLS);
+            self.say(zoom::on_cells(Command::ZoomIn));
             return;
         }
         let Some(editor) = self.editor_mut().filter(|e| e.pdf.is_none()) else {
@@ -105,7 +89,7 @@ impl App {
         };
         let most = editor.zoom_most();
         if size > most {
-            self.say(too_large(most));
+            self.say(zoom::too_large(most));
             return;
         }
         self.set_tab_zoom(size);
@@ -119,13 +103,7 @@ impl App {
         };
         editor.set_zoom(area, size);
         self.fit_dock();
-        // The bar says the size beside the caret's place; this says how to undo it.
-        let said = if size == zoom::NORMAL {
-            "The file is at its own size again"
-        } else {
-            "Ctrl+0 resets the zoom"
-        };
-        self.say(said);
+        self.say(zoom::set_to(size));
     }
 
     /// The sizes the tab in front can take, in a menu over the bar's "Zoom 125%": Reset to
@@ -144,7 +122,7 @@ impl App {
         // Reset with its key at its end, as a menu row that runs a command has.
         let reset = MenuItem {
             keys: crate::palette::keys_of(Command::ResetZoom),
-            ..MenuItem::new(RESET, MenuAction::Zoom(zoom::NORMAL))
+            ..MenuItem::new(zoom::RESET, MenuAction::Zoom(zoom::NORMAL))
         };
         let mut items = vec![reset.when(shown != zoom::NORMAL || asked != zoom::NORMAL)];
         for (index, step) in zoom::STEPS.into_iter().enumerate() {
@@ -156,7 +134,7 @@ impl App {
             // look: on each, the same words three times over named nothing to do.
             if step > most {
                 if step == zoom::STEPS.into_iter().find(|s| *s > most).unwrap_or(step) {
-                    item = item.note(TOO_LARGE);
+                    item = item.note(zoom::TOO_LARGE);
                 }
                 item = item.when(false);
             }
@@ -185,27 +163,5 @@ impl App {
         }
         menu.from = Some((at, row));
         self.view.overlay = Overlay::Menu(menu);
-    }
-}
-
-/// The first row of the bar's zoom menu.
-pub(super) const RESET: &str = "Reset to 100%";
-/// What the first step larger than the rows hold says at its end, greyed: why, and where
-/// Row height is.
-pub(super) const TOO_LARGE: &str = "needs taller rows: Settings";
-/// What zooming says on the cell tier, where the terminal's own zoom sizes the letters.
-const ON_CELLS: &str = "Use the terminal's own zoom. Press Cmd or Ctrl with +";
-
-/// What a press or a pick past the largest these rows hold says, and where there's room.
-fn too_large(most: u16) -> String {
-    if most <= zoom::NORMAL {
-        "Words can't be set larger on rows the terminal's height: Settings, Appearance, Row \
-         height: Airy gives them room"
-            .to_string()
-    } else {
-        format!(
-            "{most}% is as large as these rows hold: taller rows, in Settings, Appearance, \
-             give the words more room"
-        )
     }
 }
