@@ -160,6 +160,8 @@ struct Searching {
 
 #[path = "state_carets.rs"]
 mod carets;
+#[path = "state_language.rs"]
+mod language;
 #[path = "state_project.rs"]
 mod project;
 
@@ -251,6 +253,7 @@ pub(super) struct Link {
     remote_docs: bool,
     reading: Option<crate::app::RemoteRead>,
     definition_owed: Option<DefinitionOwed>,
+    language: language::Language,
     plans: bool,
     remote_plan: Option<RemotePlan>,
     ports: bool,
@@ -792,6 +795,7 @@ impl Link {
         new.agent_form = minor >= cellix_wire::settings::AGENT_FORM_SINCE;
         new.add_comments = minor >= cellix_wire::comments::ADD_SINCE;
         new.definitions = minor >= cellix_wire::state::DEFINITION_SINCE;
+        new.language.on = minor >= cellix_wire::state::LANGUAGE_SINCE;
         new.step_problem = minor >= cellix_wire::state::STEP_PROBLEM_SINCE;
         new.plans = minor >= cellix_wire::state::PLAN_SINCE;
         if minor >= cellix_wire::state::PLAN_MACHINE_SINCE {
@@ -892,6 +896,7 @@ impl Link {
             remote_docs: false,
             reading: None,
             definition_owed: None,
+            language: Default::default(),
             plans: false,
             remote_plan: None,
             ports: false,
@@ -1760,6 +1765,7 @@ impl Link {
         }
         changes.extend(self.programs.changes(app, &mut budget));
         changes.extend(self.symbols_came(app));
+        changes.extend(self.language.changes(app));
         if let Some(owed) = &self.definition_owed
             && let Some(reply) = app.state_definitions.iter().find(|r| r.tag == owed.tag)
         {
@@ -3081,6 +3087,26 @@ impl Link {
                         .map_err(|why| (Outcome::Rejected, why))
                 }
             }
+            Action::Language { at, ask } if self.language.on => {
+                let now = app.state_buffer(id).map(Buffer::revision);
+                let seen = self.watched.get(&id).and_then(|w| w.revision);
+                if self.shows.over().is_some()
+                    || seen != Some(act.revision)
+                    || now != Some(act.revision)
+                {
+                    Err((Outcome::Conflict, "The file changed. Ask again".into()))
+                } else {
+                    (self
+                        .language
+                        .ask(app, (id, act.revision, act.serial), at, &ask))
+                    .map_err(|why| (Outcome::Rejected, why))
+                }
+            }
+            Action::ApplyFix { serial, index } if self.language.on => self
+                .language
+                .apply(app, id, serial, index)
+                .map(|done| self.tell(done))
+                .map_err(|why| (Outcome::Rejected, why)),
             Action::StepProblem {
                 line,
                 forward,
@@ -3219,6 +3245,8 @@ impl Link {
             | Action::Quick(_)
             | Action::SearchProject { .. }
             | Action::Definition { .. }
+            | Action::Language { .. }
+            | Action::ApplyFix { .. }
             | Action::StepProblem { .. }
             | Action::Search { .. }
             | Action::Suggest { .. }

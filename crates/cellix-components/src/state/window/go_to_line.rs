@@ -7,6 +7,7 @@
 
 use cellix_input::{Key as InputKey, KeyEvent};
 use cellix_render::{Grid, Measure, Rect};
+use cellix_wire::state::LanguageAsk;
 use cellix_wire::{Input, MouseKind};
 
 use super::{Out, Window};
@@ -22,6 +23,8 @@ pub(super) enum Prompt {
     Branch,
     /// A new name for the task shown.
     Task,
+    /// A new name for the symbol at the caret.
+    Symbol,
     /// The address a page's words are to link to.
     Link,
     /// The path of a picture for a page.
@@ -106,6 +109,10 @@ impl Window {
                         Prompt::Link => return self.page_link(replica, &typed),
                         Prompt::Document => return self.new_document(replica, typed),
                         Prompt::Task => return self.rename_task(replica, typed),
+                        Prompt::Symbol if typed.is_empty() => {}
+                        Prompt::Symbol => {
+                            return self.ask_language(replica, LanguageAsk::Rename(typed));
+                        }
                         Prompt::Branch if typed.is_empty() => {}
                         Prompt::Branch => {
                             let press = cellix_wire::branches::Press::New(typed);
@@ -233,6 +240,7 @@ impl Window {
             Prompt::Image => "Image file",
             Prompt::Branch => "New branch",
             Prompt::Task => "Name this task",
+            Prompt::Symbol => "Rename to",
             Prompt::Document => "New document, such as notes.md",
             Prompt::Remote if area.w >= 41 => "Link to the doc  ·  Enter to continue",
             Prompt::Remote => "Link to the doc",

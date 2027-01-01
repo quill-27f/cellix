@@ -129,6 +129,7 @@ pub(crate) mod start;
 pub(crate) mod start_page;
 mod state;
 mod state_ask;
+pub(crate) mod state_language;
 pub(crate) mod state_task;
 pub(crate) use state::{Behalf, Over, Stand};
 pub(crate) use state_ask::StateAsk;
@@ -2467,6 +2468,10 @@ pub struct App {
     /// The tag of the last of those asks.
     state_symbols_asked: u64,
     pub(crate) state_definitions: VecDeque<state::DefinitionReply>,
+    /// What came of the other things state windows asked language servers, and the renames
+    /// still to come, each with the document and the revision it was asked of.
+    pub(crate) state_language: VecDeque<state_language::Reply>,
+    state_renames: Vec<(u64, u64, u64)>,
     /// Set when suggestions were asked for, so an empty prefix still gets them.
     suggest_asked: bool,
     /// While memory is short, the bytes free where the system says (#381).
@@ -3243,6 +3248,8 @@ impl App {
             state_symbols: VecDeque::new(),
             state_symbols_asked: 0,
             state_definitions: VecDeque::new(),
+            state_language: VecDeque::new(),
+            state_renames: Vec::new(),
             suggest_asked: false,
             ide: None,
             queued_plans: VecDeque::new(),
@@ -6677,6 +6684,7 @@ impl App {
                     self.state_definitions.pop_front();
                 }
             }
+            LspEvent::For(tag, result, utf16) => self.language_answered(tag, result, utf16),
             LspEvent::Definition(path, line, column) => {
                 self.mark_jump();
                 if self.open(&path).is_ok() {
@@ -6832,8 +6840,12 @@ impl App {
             }
         };
         for edit in edits {
-            let start = editor.buffer.position(edit.start.0, edit.start.1);
-            let end = editor.buffer.position(edit.end.0, edit.end.1);
+            let at = |(line, column): (usize, usize)| {
+                let text = editor.line_text(line);
+                let column = cellix_lang::lsp::char_column(&text, column, edit.utf16);
+                editor.buffer.position(line, column)
+            };
+            let (start, end) = (at(edit.start), at(edit.end));
             editor
                 .buffer
                 .replace_range(&mut editor.selections, start, end, &edit.text);
@@ -29467,9 +29479,6 @@ impl App {
                 run("Format Document", Command::FormatDocument)
                     .when(server || language.is_some_and(|l| self.settings.formatter(l).is_some())),
             ]);
-            if matches!(language, Some("Markdown" | "LaTeX")) {
-                items.push(run("Show Page", Command::MarkdownPreview));
-            }
             items.extend(edit);
             items.push(run("Toggle Comment", Command::ToggleComment).after_rule());
             items.extend(agent.into_iter().map(|i| MenuItem { rule: false, ..i }));
@@ -73524,6 +73533,7 @@ def held():
             start: (0, 12),
             end: (0, 12),
             text: " // fixed".into(),
+            utf16: true,
         };
         app.lsp_event(LspEvent::Actions(vec![(
             "Mark it fixed".into(),
@@ -73549,6 +73559,7 @@ def held():
             start: (0, 12),
             end: (0, 12),
             text: " // fixed".into(),
+            utf16: true,
         };
         app.lsp_event(LspEvent::Actions(vec![(
             "Mark it fixed".into(),
@@ -75468,6 +75479,16 @@ while True:
         }
         typed(&mut app, "dog");
         assert_eq!(app.active_text().unwrap(), "dog and dog and dog\n");
+    }
+
+    #[test]
+    fn a_pages_source_offers_its_page_once() {
+        let (_dir, mut app) = paper_app("Some words here.\n");
+        let active = app.active();
+        app.editors[active].rendered = false;
+        let items = app.editor_items();
+        let pages = items.iter().filter(|i| i.label == "Show Page").count();
+        assert_eq!(pages, 1);
     }
 
     #[test]

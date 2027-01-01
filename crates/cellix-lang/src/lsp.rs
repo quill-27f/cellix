@@ -29,6 +29,37 @@ pub struct TextEdit {
     pub start: (usize, usize),
     pub end: (usize, usize),
     pub text: String,
+    /// Its columns count UTF-16 units, as most servers' do, rather than characters.
+    pub utf16: bool,
+}
+
+/// The character of `line` that column `column` of a server names: where it counts UTF-16
+/// units, a character outside the basic plane is two.
+pub fn char_column(line: &str, column: usize, utf16: bool) -> usize {
+    if !utf16 {
+        return column;
+    }
+    let mut left = column;
+    let mut at = 0;
+    for c in line.chars() {
+        let Some(rest) = left.checked_sub(c.len_utf16()).filter(|_| left > 0) else {
+            return at;
+        };
+        left = rest;
+        at += 1;
+    }
+    // Past the end, as a server may say for a line's end.
+    at + left
+}
+
+/// What one window asks about a place, answered as `LspEvent::For` with its tag.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Ask {
+    Hover,
+    References,
+    Rename(String),
+    /// The fixes for these problems there, each its line, column, words and severity.
+    Fixes(Vec<(usize, usize, String, u64)>),
 }
 
 /// A symbol a server knows, in one file or anywhere in the workspace.
@@ -90,6 +121,9 @@ pub enum LspEvent {
     Diagnostics(PathBuf, Vec<Diagnostic>),
     Definition(PathBuf, usize, usize),
     DefinitionFor(u64, Result<DefinitionTarget, String>),
+    /// The answer to an `Ask`: what the same request asked by the editor in front would say,
+    /// nothing, or the server's refusal; and whether its columns count UTF-16 units.
+    For(u64, Result<Option<Box<LspEvent>>, String>, bool),
     Completion(Vec<String>),
     /// What completes the word at a place asked with `completion_for`, with its tag, so the
     /// answer goes to whoever asked and not to what the editor in front shows.
@@ -126,6 +160,12 @@ enum Pending {
     DefinitionFor {
         tag: u64,
         utf16: usize,
+    },
+    /// Asked by one window, with its tag and its column in UTF-16 units.
+    For {
+        tag: u64,
+        utf16: usize,
+        what: Box<Pending>,
     },
     /// The tag `completion_for` asked with, if it was.
     Completion(Option<u64>),
@@ -181,7 +221,13 @@ impl Writer {
         if self.utf16
             && let Some(column) = column
         {
-            message["params"]["position"]["character"] = json!(column);
+            let params = &mut message["params"];
+            if params["range"].is_object() {
+                params["range"]["start"]["character"] = json!(column);
+                params["range"]["end"]["character"] = json!(column);
+            } else {
+                params["position"]["character"] = json!(column);
+            }
         }
         let _ = self.write(&message);
     }
@@ -255,7 +301,7 @@ fn position(value: &Value) -> (usize, usize) {
     )
 }
 
-fn text_edits(value: &Value) -> Vec<TextEdit> {
+fn text_edits(value: &Value, utf16: bool) -> Vec<TextEdit> {
     value
         .as_array()
         .into_iter()
@@ -264,6 +310,7 @@ fn text_edits(value: &Value) -> Vec<TextEdit> {
             start: position(&edit["range"]["start"]),
             end: position(&edit["range"]["end"]),
             text: edit["newText"].as_str().unwrap_or("").to_string(),
+            utf16,
         })
         .collect()
 }
@@ -540,13 +587,13 @@ fn parse_completion(result: &Value) -> Vec<String> {
         .collect()
 }
 
-fn parse_rename(result: &Value) -> LspEvent {
-    LspEvent::Rename(workspace_edit(result))
+fn parse_rename(result: &Value, utf16: bool) -> LspEvent {
+    LspEvent::Rename(workspace_edit(result, utf16))
 }
 
 /// The fixes that come with their edits. One that only names a command for the server to run
 /// is left out, since Cellix can't show what it would do first.
-fn parse_actions(result: &Value) -> Vec<Fix> {
+fn parse_actions(result: &Value, utf16: bool) -> Vec<Fix> {
     result
         .as_array()
         .into_iter()
@@ -554,25 +601,25 @@ fn parse_actions(result: &Value) -> Vec<Fix> {
         .filter_map(|action| {
             let title = action["title"].as_str()?.to_string();
             let edit = action.get("edit")?;
-            let files = workspace_edit(edit);
+            let files = workspace_edit(edit, utf16);
             (!files.is_empty()).then_some((title, files))
         })
         .collect()
 }
 
 /// A WorkspaceEdit's changes, by file, in either of its two shapes.
-fn workspace_edit(result: &Value) -> Vec<(PathBuf, Vec<TextEdit>)> {
+fn workspace_edit(result: &Value, utf16: bool) -> Vec<(PathBuf, Vec<TextEdit>)> {
     let mut files: Vec<(PathBuf, Vec<TextEdit>)> = Vec::new();
     if let Some(changes) = result["changes"].as_object() {
         for (uri, edits) in changes {
             if let Some(path) = path_of(uri) {
-                files.push((path, text_edits(edits)));
+                files.push((path, text_edits(edits, utf16)));
             }
         }
     }
     for change in result["documentChanges"].as_array().into_iter().flatten() {
         if let Some(path) = change["textDocument"]["uri"].as_str().and_then(path_of) {
-            files.push((path, text_edits(&change["edits"])));
+            files.push((path, text_edits(&change["edits"], utf16)));
         }
     }
     files
@@ -691,8 +738,17 @@ fn read_loop(
             continue;
         };
         let kind = pending.lock().ok().and_then(|mut p| p.remove(&id));
+        let (asker, kind) = match kind {
+            Some(Pending::For { tag, what, .. }) => (Some(tag), Some(*what)),
+            kind => (None, kind),
+        };
+        let utf16 = || writer.lock().map_or(true, |w| w.utf16);
         let result = &message["result"];
         if let Some(error) = message["error"]["message"].as_str() {
+            if let Some(tag) = asker {
+                tell(events, LspEvent::For(tag, Err(error.into()), utf16()));
+                continue;
+            }
             if let Some(Pending::DefinitionFor { tag, .. }) = kind {
                 tell(events, LspEvent::DefinitionFor(tag, Err(error.into())));
                 continue;
@@ -735,7 +791,7 @@ fn read_loop(
                 Some(LspEvent::DefinitionFor(tag, found))
             }
             Some(Pending::Hover) => parse_hover(result),
-            Some(Pending::Actions) => Some(LspEvent::Actions(parse_actions(result))),
+            Some(Pending::Actions) => Some(LspEvent::Actions(parse_actions(result, utf16()))),
             Some(Pending::Symbols(path)) => Some(LspEvent::Symbols(path, parse_symbols(result))),
             Some(Pending::Folds(path)) => Some(LspEvent::Folds(path, parse_folds(result))),
             Some(Pending::WorkspaceSymbolsFor(reply)) => {
@@ -754,11 +810,17 @@ fn read_loop(
             Some(Pending::Completion(Some(tag))) => {
                 Some(LspEvent::CompletionFor(tag, parse_completion(result)))
             }
-            Some(Pending::Rename) => Some(parse_rename(result)),
+            Some(Pending::Rename) => Some(parse_rename(result, utf16())),
             Some(Pending::References) => Some(parse_references(result)),
-            Some(Pending::Formatting(path)) => Some(LspEvent::Formatted(path, text_edits(result))),
-            None => None,
+            Some(Pending::Formatting(path)) => {
+                Some(LspEvent::Formatted(path, text_edits(result, utf16())))
+            }
+            Some(Pending::For { .. }) | None => None,
         };
+        if let Some(tag) = asker {
+            tell(events, LspEvent::For(tag, Ok(event.map(Box::new)), utf16()));
+            continue;
+        }
         if let Some(event) = event {
             tell(events, event);
         }
@@ -869,7 +931,7 @@ impl Client {
         let id = self.next_id;
         self.next_id += 1;
         let alternate = match &kind {
-            Pending::DefinitionFor { utf16, .. } => Some(*utf16),
+            Pending::DefinitionFor { utf16, .. } | Pending::For { utf16, .. } => Some(*utf16),
             _ => None,
         };
         if let Ok(mut pending) = self.pending.lock() {
@@ -938,9 +1000,18 @@ impl Client {
     pub fn code_actions(
         &mut self,
         path: &Path,
-        (line, column): (usize, usize),
+        at: (usize, usize),
         problems: &[(usize, usize, String, u64)],
     ) {
+        let params = Self::fixes_at(path, at, problems);
+        self.request("textDocument/codeAction", params, Pending::Actions);
+    }
+
+    fn fixes_at(
+        path: &Path,
+        (line, column): (usize, usize),
+        problems: &[(usize, usize, String, u64)],
+    ) -> Value {
         let diagnostics: Vec<Value> = problems
             .iter()
             .map(|(line, column, message, severity)| {
@@ -953,12 +1024,44 @@ impl Client {
             })
             .collect();
         let at = json!({"line": line, "character": column});
-        let params = json!({
+        json!({
             "textDocument": {"uri": uri(path)},
             "range": {"start": at, "end": at},
             "context": {"diagnostics": diagnostics},
+        })
+    }
+
+    /// Asks for one window about a place, whose column is also in UTF-16 units for a server
+    /// that counts those: answered as `LspEvent::For` with `tag`.
+    pub fn ask_for(
+        &mut self,
+        tag: u64,
+        path: &Path,
+        (line, column, utf16): (usize, usize, usize),
+        ask: Ask,
+    ) {
+        let (method, mut params) = match &ask {
+            Ask::Fixes(problems) => (
+                "textDocument/codeAction",
+                Self::fixes_at(path, (line, column), problems),
+            ),
+            Ask::Hover => ("textDocument/hover", Self::at(path, line, column)),
+            Ask::References => ("textDocument/references", Self::at(path, line, column)),
+            Ask::Rename(_) => ("textDocument/rename", Self::at(path, line, column)),
+        };
+        let what = Box::new(match ask {
+            Ask::Hover => Pending::Hover,
+            Ask::References => {
+                params["context"] = json!({"includeDeclaration": true});
+                Pending::References
+            }
+            Ask::Rename(name) => {
+                params["newName"] = json!(name);
+                Pending::Rename
+            }
+            Ask::Fixes(_) => Pending::Actions,
         });
-        self.request("textDocument/codeAction", params, Pending::Actions);
+        self.request(method, params, Pending::For { tag, utf16, what });
     }
 
     /// Asks for a file's symbols, for the Outline.
@@ -1196,6 +1299,17 @@ mod tests {
     }
 
     #[test]
+    fn a_servers_column_past_an_emoji_names_the_right_letter() {
+        let line = "a😀bc";
+        for (units, letter) in [(0, 0), (1, 1), (3, 2), (4, 3), (5, 4)] {
+            assert_eq!(char_column(line, units, true), letter);
+        }
+        assert_eq!(char_column(line, 2, true), 1, "inside it is its start");
+        assert_eq!(char_column(line, 3, false), 3);
+        assert_eq!(char_column(line, 9, true), 8, "past the end stays past it");
+    }
+
+    #[test]
     fn only_what_the_person_asked_for_reports_a_refusal() {
         // rust-analyzer refuses a hint range past the file's end with "Invalid offset LineCol";
         // that was asked in the background, so it must not reach the status bar. A refused
@@ -1332,7 +1446,7 @@ mod tests {
             ]}}},
             {"title": "Run a command", "command": {"command": "x"}}
         ]);
-        let found = parse_actions(&actions);
+        let found = parse_actions(&actions, true);
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].0, "Add semicolon");
         assert_eq!(found[0].1[0].1[0].text, ";");
@@ -1379,7 +1493,7 @@ mod tests {
         let changes = json!({"changes": {"file:///a.rs": edit}});
         let documents =
             json!({"documentChanges": [{"textDocument": {"uri": "file:///a.rs"}, "edits": edit}]});
-        assert_eq!(parse_rename(&changes), parse_rename(&documents));
+        assert_eq!(parse_rename(&changes, true), parse_rename(&documents, true));
     }
 
     #[test]

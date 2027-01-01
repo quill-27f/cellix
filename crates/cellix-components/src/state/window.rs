@@ -22,6 +22,7 @@ mod finding;
 mod folds;
 mod foot;
 mod go_to_line;
+mod language;
 mod launch;
 mod link_menu;
 mod moves;
@@ -326,6 +327,7 @@ pub struct Window {
     problem: Option<problems::Walk>,
     multiple: Option<carets::Multiple>,
     definition: Option<definition::Jump>,
+    language: language::Language,
     project: project::Project,
     task: Option<Box<task::Part>>,
     outline: outline::Panel,
@@ -496,6 +498,7 @@ impl Window {
             problem: None,
             multiple: None,
             definition: None,
+            language: Default::default(),
             project: project::Project::default(),
             task: None,
             outline: outline::Panel::default(),
@@ -1094,6 +1097,7 @@ impl Window {
             out.extend(self.take_remote(replica, applied.snapshot));
         }
         out.extend(self.follow_definition(replica, applied));
+        self.take_language(replica, applied);
         out.extend(self.take_project(replica, applied));
         if applied.snapshot {
             self.comments.target = None;
@@ -1340,6 +1344,11 @@ impl Window {
 
     /// An answer the delta didn't carry: a refused edit stops prediction and says why.
     pub fn reply(&mut self, replica: &Replica, reply: &Reply) {
+        if !matches!(reply.outcome, cellix_wire::state::Outcome::Done)
+            && self.language.refused(reply.serial)
+        {
+            return;
+        }
         self.ask_reply(reply);
         if self
             .file_drop
@@ -2075,6 +2084,11 @@ impl Window {
             self.side_tab_tip(grid, look, replica);
             self.problem_tip(replica, grid, measure);
         }
+        if !floats && !self.palette.is_open() {
+            self.draw_hover(grid);
+        }
+        self.caret_menu(replica, measure, !floats);
+        self.fixes_menu(measure, !floats);
         self.machine_menu(measure, !floats);
         self.reviewer_menu(measure, !floats);
         self.starter_menu(measure, !floats);
@@ -2415,6 +2429,7 @@ impl Window {
     pub fn wake(&self) -> Option<std::time::Instant> {
         (self.asking.wake().into_iter())
             .chain(self.review.read.wake())
+            .chain(self.language.wake())
             .chain(
                 self.programs
                     .iter()
@@ -2605,6 +2620,7 @@ impl Window {
         if let Input::Mouse { mods, .. } = input {
             self.opens_links = mods.ctrl || mods.cmd;
         }
+        self.follow_rest(replica, input, now);
         if question::asked(replica).is_some() || self.page.confirm.is_some() {
             return self.question_input(replica, input, measure);
         }
@@ -2962,7 +2978,7 @@ impl Window {
             ..
         } = input
             && (self.page_menu(replica, (*x, *y), measure)
-                || self.comment_menu(replica, (*x, *y), measure))
+                || self.code_menu(replica, (*x, *y), measure))
         {
             return self.watch(replica);
         }

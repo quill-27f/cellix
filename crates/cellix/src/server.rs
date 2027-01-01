@@ -3730,6 +3730,8 @@ pub(crate) mod state_harness;
 #[cfg(test)]
 mod state_hidden_tests;
 #[cfg(test)]
+mod state_language_tests;
+#[cfg(test)]
 mod state_machine_tests;
 #[cfg(test)]
 mod state_outline_tests;

@@ -30144,6 +30144,69 @@
     "passes": true
   },
   {
+    "id": "state-references",
+    "milestone": 17,
+    "title": "Go to References lists a symbol's uses beside the file in a state window (#529)",
+    "test": "references_are_listed_beside_the_file_and_open_where_they_are",
+    "passes": true
+  },
+  {
+    "id": "state-rename",
+    "milestone": 17,
+    "title": "Rename Symbol changes open and closed files from a state window (#529)",
+    "test": "a_symbol_is_renamed_in_open_and_closed_files_by_the_servers_own_columns",
+    "passes": true
+  },
+  {
+    "id": "state-rename-dropped",
+    "milestone": 17,
+    "title": "A rename of a file changed meanwhile is dropped (#529)",
+    "test": "a_rename_is_dropped_when_the_file_changes_before_it_comes",
+    "passes": true
+  },
+  {
+    "id": "state-quick-fix",
+    "milestone": 17,
+    "title": "Quick Fix offers fixes at the caret and does the one picked (#529)",
+    "test": "quick_fixes_open_at_the_caret_and_the_one_picked_is_done",
+    "passes": true
+  },
+  {
+    "id": "state-quick-fix-changed",
+    "milestone": 17,
+    "title": "A fix of a file changed meanwhile does nothing and says so (#529)",
+    "test": "a_quick_fix_of_a_file_since_changed_does_nothing_and_says_so",
+    "passes": true
+  },
+  {
+    "id": "state-hover",
+    "milestone": 17,
+    "title": "A resting pointer or Show Hover says what a symbol is in a state window (#529)",
+    "test": "a_resting_pointer_says_what_the_symbol_is_until_it_moves_or_a_key_is_pressed",
+    "passes": true
+  },
+  {
+    "id": "state-code-menu",
+    "milestone": 17,
+    "title": "A right click on code has the editor's menu in a state window (#529)",
+    "test": "a_right_click_on_code_offers_what_its_server_can_do",
+    "passes": true
+  },
+  {
+    "id": "state-language-older",
+    "milestone": 17,
+    "title": "An older server is asked none of it (#529)",
+    "test": "an_older_server_is_asked_none_of_it",
+    "passes": true
+  },
+  {
+    "id": "lsp-utf16-columns",
+    "milestone": 17,
+    "title": "A language server's edits land right past an emoji (#529)",
+    "test": "a_servers_column_past_an_emoji_names_the_right_letter",
+    "passes": true
+  },
+  {
     "id": "pdf-find-note",
     "milestone": 17,
     "title": "Explain that Find does not yet search PDF text on either route (#486)",

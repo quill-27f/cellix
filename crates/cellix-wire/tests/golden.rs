@@ -3199,6 +3199,20 @@ fn golden_paper() -> Vec<Either> {
                         key: 77,
                     }],
                 },
+                Change::Language {
+                    serial: 32,
+                    result: Ok(cellix_wire::state::LanguageAnswer::References {
+                        word: "next".into(),
+                        hits: vec![cellix_wire::state::ProjectMatch {
+                            path: "src/main.rs".into(),
+                            line: 3,
+                            column: 4,
+                            len: 0,
+                            text: "fn next() {}".into(),
+                        }],
+                        limited: false,
+                    }),
+                },
             ],
         })),
         Either::Client(ClientMsg::WatchFigures(Watch {
@@ -3310,6 +3324,26 @@ fn golden_notebook() -> Vec<Either> {
             target: 33,
             revision: 4,
             action: Action::PageLink { at: 6, copy: false },
+        })),
+        Either::Client(ClientMsg::Act(Act {
+            epoch: 3,
+            serial: 32,
+            target: 33,
+            revision: 4,
+            action: Action::Language {
+                at: 6,
+                ask: cellix_wire::state::LanguageAsk::Rename("next".into()),
+            },
+        })),
+        Either::Client(ClientMsg::Act(Act {
+            epoch: 3,
+            serial: 33,
+            target: 33,
+            revision: 4,
+            action: Action::ApplyFix {
+                serial: 32,
+                index: 1,
+            },
         })),
         Either::Client(ClientMsg::Act(Act {
             epoch: 3,
@@ -4176,6 +4210,8 @@ fn golden_facts() -> Vec<Either> {
                             writing: true,
                             wrap: true,
                             sticky: 5,
+                            served: true,
+                            formats: true,
                         }),
                         ..Tab::default()
                     }],
@@ -4703,6 +4739,8 @@ fn a_shell_reads_across_1_13_and_1_16_both_ways() {
                 writing: false,
                 wrap: false,
                 sticky: 0,
+                served: false,
+                formats: false,
             }),
         }],
         active: Some(7),

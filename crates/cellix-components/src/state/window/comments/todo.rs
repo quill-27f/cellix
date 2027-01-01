@@ -739,7 +739,7 @@ impl Window {
 
     pub(in crate::state::window) fn todo_input(
         &mut self,
-        replica: &Replica,
+        replica: &mut Replica,
         input: &Input,
         measure: &dyn Measure,
     ) -> Vec<Out> {

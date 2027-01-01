@@ -775,6 +775,8 @@ pub struct Applied {
     pub project_results: Option<cellix_wire::state::ProjectResults>,
     pub picture_files: Option<cellix_wire::comments::PictureFiles>,
     pub definition: Option<(u64, Result<cellix_wire::state::Definition, String>)>,
+    /// What language servers said, each to the ask with its serial.
+    pub language: Vec<(u64, Result<cellix_wire::state::LanguageAnswer, String>)>,
     /// The Settings page came, changed or went (1.37).
     pub settings: bool,
     pub setup: bool,
@@ -1475,6 +1477,7 @@ impl Replica {
                 Change::Definition { serial, result } => {
                     applied.definition = Some((serial, result))
                 }
+                Change::Language { serial, result } => applied.language.push((serial, result)),
                 Change::Ask(answer) => applied.answers.push(answer),
                 Change::Opened { id, line } => applied.opened = Some((id, line)),
                 Change::Brought { id, line } => applied.brought = Some((id, line)),

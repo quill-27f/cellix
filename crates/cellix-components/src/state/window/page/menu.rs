@@ -239,29 +239,10 @@ impl Window {
                 return out;
             }
             Pick::Run(Command::Paste) => {
-                let text = self
-                    .page
-                    .documents
-                    .and_then(|client| client.clipboard())
-                    .unwrap_or_else(|| self.vim.register.clone());
-                return if text.is_empty() {
-                    Vec::new()
-                } else {
-                    self.type_text(replica, &text, false)
-                };
+                return self.paste_held(replica);
             }
             Pick::Run(Command::MentionSelection) => {
-                if replica.minor < cellix_wire::state::WRAP_SINCE {
-                    self.said = Some("Update Cellix to send this selection".into());
-                } else if self.pending() != 0 {
-                    self.said = Some("Wait for this edit before sending the selection".into());
-                } else if let Some((from, to)) = replica
-                    .doc(target.id)
-                    .and_then(|d| self.panes[target.pane].range(d))
-                {
-                    return self.act(replica, Action::Mention { from, to });
-                }
-                return Vec::new();
+                return self.mention_selection(replica, target.id);
             }
             Pick::Run(Command::AddComment) => return self.add_comment(replica),
             Pick::Run(Command::Format(format)) => {

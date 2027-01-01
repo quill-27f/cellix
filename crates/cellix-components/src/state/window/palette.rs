@@ -277,6 +277,7 @@ pub struct Palette {
     pub(super) carets: bool,
     pub(super) project: bool,
     pub(super) definition: bool,
+    pub(super) language: bool,
     /// The keys the person set for the window's view (1.38), shown beside their commands.
     pub keybindings: HashMap<String, Vec<String>>,
 }
@@ -387,6 +388,7 @@ impl Palette {
                 || (self.project
                     && matches!(command, Command::FindInProject | Command::ReplaceInProject))
                 || (self.definition && command == Command::GoToDefinition)
+                || (self.language && super::language::command(command))
                 || (self.plan && matches!(command, Command::ApprovePlan | Command::SendBackPlan))
         };
         let used: Vec<Entry> = (self.used.iter())
@@ -916,6 +918,7 @@ impl Window {
         self.palette.carets = replica.minor >= cellix_wire::state::CARETS_SINCE;
         self.palette.project = replica.minor >= cellix_wire::state::PROJECT_SEARCH_SINCE;
         self.palette.definition = replica.minor >= cellix_wire::state::DEFINITION_SINCE;
+        self.palette.language = replica.minor >= cellix_wire::state::LANGUAGE_SINCE;
         self.palette.comments = replica.minor >= cellix_wire::comments::SINCE;
         self.palette.remote = replica.minor >= cellix_wire::remote::SINCE;
         self.palette.add_comment = replica.minor >= cellix_wire::comments::ADD_SINCE;
@@ -1392,6 +1395,13 @@ impl Window {
                 return Some(out);
             }
             return Some(self.ask_definition(replica));
+        }
+        if super::language::command(command) && replica.minor >= cellix_wire::state::LANGUAGE_SINCE
+        {
+            if let Some(out) = self.kept_from_file(replica, command) {
+                return Some(out);
+            }
+            return Some(self.language_command(replica, command));
         }
         if matches!(command, Command::CheckReview | Command::SendToAgent)
             && replica.minor >= cellix_wire::comments::SEND_SINCE

@@ -328,7 +328,7 @@ EXPECT = {
 # About how many scenes there are, to cut the tour into parts of a size. Count them with
 # TOUR_LIST=1 when scenes are added: too low a count puts every scene past it in the last part,
 # which then runs out of the guard's time (0.11.0's tour lost ten scenes that way).
-SCENES_IN_ALL = 1363 if CELLS else 1387
+SCENES_IN_ALL = 1374 if CELLS else 1398
 # Scenes come to, shot, and those that never reached their surface.
 SEEN, SHOT, FAILED = [0], [], []
 # The scene shot last, with its picture's digest and what it was taken from; and this one's.
@@ -1419,6 +1419,21 @@ pub struct Full;
               "src/run.rs", cwd=root, env=env, **extra)
     shoot("123-state-definition-none", [["wait", 1.0], *f12, ["until", "No definition found here"]],
           "src/queue.rs", cwd=root, env={"CELLIX_STATE": "on"})
+    on_word = [["wait", 1.0], ["click", *ON("Queue::new")], ["wait", 0.3]]
+    for what, steps, words in [
+        ("hover", [["wait", 1.0], ["move", *ON("Queue::new")]], "Jobs in the order"),
+        ("references", [*on_word, *command("Go to References", F1)], "results in"),
+        ("rename", [*on_word, *command("Rename Symbol", F1)], "Rename to"),
+        ("quick-fix", [*on_word, ["keys", "\x1b[46;5u"]], "Generate"),
+        ("code-menu", [["wait", 1.0], ["right", *ON("Queue::new")]], "Quick Fix"),
+    ]:
+        for route in ("state", "frame"):
+            env = {"CELLIX_STATE": "on" if route == "state" else "off"}
+            shoot(f"126-{route}-{what}", [*steps, ["until", words], ["wait", 0.5]], "src/run.rs", cwd=root,
+                  env=env)
+    shoot("126-state-hover-light", [["wait", 1.0], ["move", *ON("Queue::new")], ["until", "Jobs in the order"],
+                                    ["wait", 0.5]], "src/run.rs", cwd=root, env={"CELLIX_STATE": "on"},
+          background="eff1f5")
     search = [*command("Find in Project", F1), ["until", "SEARCH"], ["keys", "push"], ["until", "results"]]
     for name, keys, extra in [
         ("12-state-search", search, {}),

@@ -12315,3 +12315,18 @@ Reviewed 68 pictures in target/tour-askb-{frame,state}-{cells,pixels}. Both rout
   of a file, wrapped and not.
 - A Markdown file open as a page on the server still sends the folds of its source, since a window may show that.
 - Unverified: real use over SSH.
+
+## 2027-01-01: References, rename, hover, quick fix and the code menu in a state window (#529)
+
+- Go to References, Rename Symbol, Quick Fix and Show Hover work in a state window, and so does resting the pointer on
+  a symbol. Each window's ask carries its own caret or pointer (`Action::Language`, 1.107) and only it gets the answer.
+- A right click on code has the editor's whole menu, where it had Add Comment alone, and Shift+F10 opens it at the
+  caret. A right click on a link in code doesn't add the link's rows there yet.
+- Language servers count columns in UTF-16 units, and a rename, a fix or a format past an emoji on its line landed a
+  letter too far in the editor as well. Edits are placed by the server's own count now, on both routes. Requests the
+  editor itself sends still count characters.
+- The editor's right-click menu on the source of a Markdown or LaTeX file had Show Page twice. It has it once.
+- New tour scenes `126-*` picture each of these on both routes. They showed that state windows draw no inlay hints, and
+  signature help is missing there too: next.
+- `a_command_a_state_window_lacks_fails_an_app_test_on_the_state_route` runs File History now, since Rename works.
+- Unverified: real use over SSH, and with a real language server.

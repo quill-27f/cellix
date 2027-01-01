@@ -12,6 +12,14 @@ use super::{Named, Out, Window};
 use crate::menu::{Choice, Item, Menu, Outcome};
 use crate::state::replica::Replica;
 
+/// What a code file's menu was opened on.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CodeAt {
+    pub id: u64,
+    pub revision: u64,
+    pub range: (u64, u64),
+}
+
 /// What a row of a link's menu does.
 #[derive(Clone, Debug, PartialEq)]
 pub enum LinkPick {
@@ -21,11 +29,6 @@ pub enum LinkPick {
     Source(u64, cellix_input::Command),
     EndReview(cellix_wire::remote::Doc, u64),
     Remote(cellix_wire::remote::Press),
-    AddComment {
-        id: u64,
-        revision: u64,
-        range: (u64, u64),
-    },
     ProjectPicture,
     ClipboardPicture,
     CommentOrder(crate::threads::Sort),
@@ -68,6 +71,14 @@ pub enum LinkPick {
     ShowPanel(super::side::Panel),
     /// Sets the file in front at this size, in percent.
     Zoom(u16),
+    /// Fix `index` of those offered for the ask with this serial, on this document.
+    Fix {
+        id: u64,
+        serial: u64,
+        index: u32,
+    },
+    /// A command of a code file's own menu, on what was selected as it opened.
+    Code(cellix_input::Command, CodeAt),
     /// Runs one of the window's own commands.
     Run(cellix_input::Command),
     NewWorktree,
@@ -106,6 +117,7 @@ impl Choice for LinkPick {
     fn keys(&self) -> Option<&'static str> {
         match self {
             Self::Page(target) => target.keys(),
+            Self::Code(command, _) => crate::commands::keys_of(*command),
             Self::Zoom(crate::zoom::NORMAL) => Some("Ctrl+0"),
             _ => None,
         }
@@ -156,7 +168,7 @@ impl Window {
     /// outside, closes it. Another secondary press closes it and is taken afresh.
     pub(super) fn menu_input(
         &mut self,
-        replica: &Replica,
+        replica: &mut Replica,
         input: &Input,
         measure: &dyn Measure,
     ) -> Option<Vec<Out>> {
@@ -224,9 +236,9 @@ impl Window {
         })
     }
 
-    /// Right-clicking inside the selection keeps it. Elsewhere the comment
-    /// starts on the line under the pointer, in that pane.
-    pub(super) fn comment_menu(
+    /// What a right click on code offers, as on frames. Inside the selection it keeps it;
+    /// elsewhere the caret goes under the pointer, in that pane.
+    pub(super) fn code_menu(
         &mut self,
         replica: &Replica,
         (x, y): (f32, f32),
@@ -269,24 +281,108 @@ impl Window {
         let Some(range) = self.panes[pane].range(doc) else {
             return false;
         };
-        let pick = LinkPick::AddComment {
+        let at_code = CodeAt {
             id,
             revision: doc.head.revision,
             range,
         };
+        let items = self.code_items(replica, at_code);
         let screen = Rect::new(0, 0, self.size.0, self.size.1);
-        self.menu = Some(Menu::new(
-            (at.0, at.1.saturating_add(1)),
-            vec![Item::new("Add Comment", pick)],
-            measure,
-            screen,
-        ));
+        let mut menu = Menu::new(at, items, measure, screen);
+        if menu.top() == 1 {
+            menu.hang(measure, screen);
+        }
+        self.menu = Some(menu);
         true
+    }
+
+    /// The rows of a code file's menu: what its language server can do, greyed without one to
+    /// ask, then what the frame route's `editor_items` has for code.
+    fn code_items(&self, replica: &Replica, at: CodeAt) -> Vec<Item<LinkPick>> {
+        use cellix_input::Command;
+        let run = |label, command| Item::new(label, LinkPick::Code(command, at));
+        if replica.minor < cellix_wire::state::LANGUAGE_SINCE {
+            return vec![run("Add Comment", Command::AddComment)];
+        }
+        let tab = replica.shell.tabs.iter().find(|t| t.id == at.id);
+        let facts = tab.and_then(|t| t.facts.as_ref());
+        let served = facts.is_some_and(|f| f.served);
+        let formats = facts.is_some_and(|f| f.formats);
+        let paged = tab.is_some_and(|t| cellix_core::opens_as_page(std::path::Path::new(&t.path)));
+        let selected = at.range.0 != at.range.1;
+        let mut items = Vec::new();
+        if paged {
+            items.push(run("Show Page", Command::MarkdownPreview));
+        }
+        items.extend([
+            run("Go to Definition", Command::GoToDefinition).when(served),
+            run("Go to References", Command::GoToReferences).when(served),
+            run("Rename Symbol", Command::RenameSymbol).when(served),
+            run("Quick Fix…", Command::QuickFix).when(served),
+            run("Format Document", Command::FormatDocument).when(formats),
+            run("Cut", Command::Cut).after_rule().when(selected),
+            run("Copy", Command::Copy).when(selected),
+            run("Paste", Command::Paste),
+            run("Toggle Comment", Command::ToggleComment).after_rule(),
+            run("Add Comment", Command::AddComment),
+            run("Send Selection to Agent", Command::MentionSelection).when(selected),
+            run("Command Palette…", Command::CommandPalette).after_rule(),
+        ]);
+        items
+    }
+
+    /// Does a row of a code file's menu, while the file and what's selected in it are as they
+    /// were when the menu opened.
+    fn pick_code(
+        &mut self,
+        replica: &mut Replica,
+        command: cellix_input::Command,
+        at: CodeAt,
+    ) -> Vec<Out> {
+        use cellix_input::Command;
+        let same = self.file() == Some(at.id)
+            && replica.doc(at.id).is_some_and(|d| {
+                d.head.revision == at.revision && self.panes[self.focus].range(d) == Some(at.range)
+            });
+        if !same {
+            self.said = Some("The selection changed. Open the menu again".into());
+            return Vec::new();
+        }
+        match command {
+            Command::AddComment => self.add_comment(replica),
+            Command::Paste => self.paste_held(replica),
+            Command::MentionSelection => self.mention_selection(replica, at.id),
+            _ => self.key_command(replica, command).unwrap_or_default(),
+        }
+    }
+
+    /// Pastes this computer's clipboard, or what the window last copied where it can't be read.
+    pub(super) fn paste_held(&mut self, replica: &Replica) -> Vec<Out> {
+        let held = self.page.documents.and_then(|client| client.clipboard());
+        let text = held.unwrap_or_else(|| self.vim.register.clone());
+        if text.is_empty() {
+            return Vec::new();
+        }
+        self.type_text(replica, &text, false)
+    }
+
+    /// Mentions the lines selected in the pane in use to the agent beside it.
+    pub(super) fn mention_selection(&mut self, replica: &Replica, id: u64) -> Vec<Out> {
+        if replica.minor < cellix_wire::state::WRAP_SINCE {
+            self.said = Some("Update Cellix to send this selection".into());
+        } else if self.pending() != 0 {
+            self.said = Some("Wait for this edit before sending the selection".into());
+        } else if let Some((from, to)) =
+            (replica.doc(id)).and_then(|d| self.panes[self.focus].range(d))
+        {
+            return self.act(replica, Action::Mention { from, to });
+        }
+        Vec::new()
     }
 
     fn pick_from_menu(
         &mut self,
-        replica: &Replica,
+        replica: &mut Replica,
         pick: LinkPick,
         measure: &dyn Measure,
     ) -> Vec<Out> {
@@ -317,23 +413,6 @@ impl Window {
             LinkPick::Remote(press) => self.remote_press(replica, press),
             LinkPick::EndReview(document, revision) => {
                 self.end_remote_review(replica, document, revision)
-            }
-            LinkPick::AddComment {
-                id,
-                revision,
-                range,
-            } => {
-                if self.file() == Some(id)
-                    && replica.doc(id).is_some_and(|d| {
-                        d.head.revision == revision
-                            && self.panes[self.focus].range(d) == Some(range)
-                    })
-                {
-                    self.add_comment(replica)
-                } else {
-                    self.said = Some("The selection changed. Open the menu again".into());
-                    Vec::new()
-                }
             }
             LinkPick::GiveTodo { row, recipient } => {
                 self.give_task(replica, row, *recipient, false)
@@ -379,6 +458,10 @@ impl Window {
                 self.picture_for = self.page_in_use(replica);
                 out
             }
+            LinkPick::Fix { id, serial, index } => {
+                self.act_on(replica, id, Action::ApplyFix { serial, index })
+            }
+            LinkPick::Code(command, at) => self.pick_code(replica, command, at),
             LinkPick::Run(command) => self.pane_command(replica, command).unwrap_or_default(),
             LinkPick::ShowPanel(panel) => {
                 self.show_panel(panel);

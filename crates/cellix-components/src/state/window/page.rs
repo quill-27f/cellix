@@ -57,7 +57,7 @@ pub(super) struct Part {
     pub(super) drawn: Vec<Want>,
     watched: Vec<Want>,
     shown: Vec<(Want, Option<figures::Picture>, Option<figures::Note>)>,
-    documents: Option<&'static dyn Documents>,
+    pub(super) documents: Option<&'static dyn Documents>,
     measure: Option<Rc<dyn Measure>>,
     open: HashMap<(usize, ObjectId), Open>,
 }

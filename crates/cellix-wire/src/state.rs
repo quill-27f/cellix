@@ -572,6 +572,11 @@ pub struct Facts {
     /// The most scope headers that stay over the top of its code (1.107).
     #[serde(default)]
     pub sticky: u8,
+    /// A language server runs for it, and something formats it (1.107).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub served: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub formats: bool,
 }
 
 /// The active document's word count and this window's selection, since 1.89.
@@ -779,6 +784,40 @@ pub struct Waits(pub String);
 pub const VIM_SINCE: u16 = 107;
 /// First window that wraps ordinary files on request.
 pub const WRAP_SINCE: u16 = 107;
+/// A window asks a file's language server what its code is, where it's used, what would fix it
+/// and for another name (`Action::Language`).
+pub const LANGUAGE_SINCE: u16 = 107;
+
+/// What a window asks about a place in code.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum LanguageAsk {
+    Hover,
+    References,
+    Fixes,
+    Rename(String),
+    #[serde(untagged)]
+    Unknown(rmpv::Value),
+}
+
+/// What came of it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum LanguageAnswer {
+    /// What the symbol is, in lines; empty where there's nothing to say.
+    Hover(String),
+    /// Where `word` is used.
+    References {
+        word: String,
+        hits: Vec<ProjectMatch>,
+        limited: bool,
+    },
+    /// The titles of the fixes, for `Action::ApplyFix` to pick one by its place.
+    Fixes(Vec<String>),
+    /// The rename is done, in these words.
+    Renamed(String),
+    #[serde(untagged)]
+    Unknown(rmpv::Value),
+}
+
 /// Where a file's code folds (`Change::Folds`).
 pub const FOLDS_SINCE: u16 = 107;
 
@@ -1178,6 +1217,11 @@ pub enum Change {
     PreviewBitmap(crate::preview::Bitmap),
     Figures(crate::figures::Shown),
     Ask(crate::ask::Answer),
+    /// What the language server said to the act with this serial (1.107).
+    Language {
+        serial: u64,
+        result: Result<LanguageAnswer, String>,
+    },
     #[serde(untagged)]
     Unknown(rmpv::Value),
 }
@@ -1525,6 +1569,17 @@ pub enum Action {
     Mention {
         from: u64,
         to: u64,
+    },
+    /// Ask the document's language server about byte `at` of this revision; the answer is
+    /// `Change::Language` under this act's serial (1.107).
+    Language {
+        at: u64,
+        ask: LanguageAsk,
+    },
+    /// Do fix `index` of those the ask with this serial was answered with (1.107).
+    ApplyFix {
+        serial: u64,
+        index: u32,
     },
     Ask(crate::ask::Ask),
     CancelAsk {

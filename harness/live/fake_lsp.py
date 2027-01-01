@@ -112,6 +112,36 @@ SIGNATURE = {
                    {"label": "value: T", "documentation": "the element to put at index."}],
 }
 
+def word_at(uri, position):
+    line = texts.get(uri, "").split("\n")[position["line"]]
+    for m in re.finditer(r"\w+", line):
+        if m.start() <= position["character"] <= m.end():
+            return m.group()
+
+
+def uses(word):
+    """Where a word is written in the project, its files in order."""
+    return [where(uri, n, m.start(), m.end())
+            for uri, text in sorted(every_file()) if word
+            for n, line in enumerate(text.split("\n"))
+            for m in re.finditer(r"\b%s\b" % word, line)]
+
+
+ABOUT = """```rust
+queue
+```
+
+```rust
+pub struct %s<T> {
+    items: VecDeque<T>,
+    limit: usize,
+}
+```
+
+---
+
+Jobs in the order they came, up to a limit."""
+
 while True:
     message = read()
     method, ident = message.get("method"), message.get("id")
@@ -141,6 +171,19 @@ while True:
         if uri.endswith("/run.rs"):
             answer = where(uri.rsplit("/", 1)[0] + "/queue.rs", 4, 11, 16)
         send({"jsonrpc": "2.0", "id": ident, "result": answer})
+    elif method == "textDocument/hover":
+        word = word_at(params["textDocument"]["uri"], params["position"])
+        answer = {"contents": {"kind": "markdown", "value": ABOUT % word}} if word else None
+        send({"jsonrpc": "2.0", "id": ident, "result": answer})
+    elif method == "textDocument/references":
+        word = word_at(params["textDocument"]["uri"], params["position"])
+        send({"jsonrpc": "2.0", "id": ident, "result": uses(word)})
+    elif method == "textDocument/codeAction":
+        uri = params["textDocument"]["uri"]
+        edit = {"changes": {uri: [{**where(uri, 0, 0, 0), "newText": "// Done.\n"}]}}
+        send({"jsonrpc": "2.0", "id": ident, "result": [
+            {"title": title, "edit": edit}
+            for title in ["Import `std::collections::VecDeque`", "Generate `Default` for `Queue`"]]})
     elif method == "textDocument/documentSymbol":
         uri = params["textDocument"]["uri"]
         send({"jsonrpc": "2.0", "id": ident, "result": symbols(uri, texts.get(uri, ""))})

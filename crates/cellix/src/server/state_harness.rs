@@ -292,6 +292,8 @@ impl StateClient {
         if let Some(msg) = self.state.window.watch_figures() {
             self.send(&msg);
         }
+        let out = self.state.rested(now);
+        self.out(out);
     }
 
     pub(crate) fn input(&mut self, input: Input) {
@@ -680,6 +682,8 @@ pub(crate) fn draw(app: &App, grid: &mut Grid) -> bool {
         if let Some(msg) = route.client.window.watch_figures() {
             route.conn.send(&msg).unwrap();
         }
+        let out = route.client.rested(Instant::now());
+        route.out(out);
     }
     cell.busy.set(false);
     true

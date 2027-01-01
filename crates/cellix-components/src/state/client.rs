@@ -259,6 +259,12 @@ impl Client {
         self.window.unseen();
     }
 
+    /// What the window asks once the pointer has rested on a word long enough, after it's
+    /// drawn (`Window::rested`).
+    pub fn rested(&mut self, now: std::time::Instant) -> Vec<Out> {
+        self.window.rested(&self.replica, now)
+    }
+
     /// When the window wants drawing again by itself (`Window::wake`).
     pub fn wake(&self) -> Option<std::time::Instant> {
         self.window.wake()
