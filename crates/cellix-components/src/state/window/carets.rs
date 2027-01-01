@@ -207,6 +207,13 @@ impl Window {
                     Key::Backspace | Key::Delete if !ctrl && !mods.alt => CaretStep::Delete {
                         forward: *key == Key::Delete,
                     },
+                    Key::Enter
+                        if !ctrl
+                            && !self.tracking(replica)
+                            && replica.minor >= cellix_wire::state::NEWLINE_SINCE =>
+                    {
+                        CaretStep::Newline
+                    }
                     Key::Enter if !ctrl => CaretStep::Insert("\n".into()),
                     Key::Tab if !ctrl => CaretStep::Insert(self.level(replica).unit()),
                     Key::Left | Key::Right | Key::Home | Key::End | Key::Up | Key::Down

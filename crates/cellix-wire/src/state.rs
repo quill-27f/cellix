@@ -367,7 +367,13 @@ pub enum CaretStep {
         ctrl: bool,
         extend: bool,
     },
+    /// Enter at each caret, which keeps its line's indent and opens a pair of brackets
+    /// (1.107): `Insert` puts in the line's end alone.
+    Newline,
 }
+
+/// First server that takes `CaretStep::Newline`.
+pub const NEWLINE_SINCE: u16 = 107;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Carets {

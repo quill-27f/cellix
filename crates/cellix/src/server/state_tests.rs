@@ -3153,3 +3153,30 @@ fn a_state_window_indents_by_the_files_own_settings() {
         );
     }
 }
+
+/// Enter with several carets keeps each line's indent and opens a pair of brackets, as on
+/// frames, and leaves every caret where its own line begins.
+#[test]
+fn enter_at_several_state_carets_keeps_each_lines_indent() {
+    let text = "  if a {}\n  if b {}\n\tc\n";
+    let (_dir, mut core) = core_with(&[("a.rs", text)]);
+    let mut a = StateClient::attach(&mut core, (100, 30));
+    settle(&mut core, &mut [&mut a]);
+    for _ in 0..8 {
+        a.key(Key::Right, false);
+    }
+    let out = (a.state.window).command(
+        &mut a.state.replica,
+        Command::AddCursorBelow,
+        &cellix_render::CellMeasure,
+    );
+    a.out(out.expect("several carets"));
+    settle(&mut core, &mut [&mut a]);
+    a.key(Key::Enter, false);
+    a.typed("x");
+    settle(&mut core, &mut [&mut a]);
+    assert_eq!(
+        buffer_text(&core, "a.rs"),
+        "  if a {\n      x\n  }\n  if b {\n      x\n  }\n\tc\n"
+    );
+}

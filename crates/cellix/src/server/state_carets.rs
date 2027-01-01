@@ -211,6 +211,23 @@ impl Multiple {
             CaretStep::Move { key, ctrl, extend } => {
                 selections.apply_motion(rope, move_by(key, ctrl)?, extend)
             }
+            CaretStep::Newline if tracked => return Err(STALE.into()),
+            CaretStep::Newline => {
+                selections.stand_whole(rope);
+                let breaks = app.state_line_breaks(id, &selections).ok_or(STALE)?;
+                let mut edits = Vec::new();
+                let mut placed = Vec::new();
+                // What's put in and taken out before each caret moves it.
+                let (mut added, mut removed) = (0, 0);
+                for (s, (text, caret)) in selections.iter().zip(breaks) {
+                    placed.push(Selection::cursor(s.start() + added - removed + caret));
+                    added += text.chars().count();
+                    removed += s.end() - s.start();
+                    edits.push((s.start(), s.end(), text));
+                }
+                app.state_caret_edit(id, &edits)?;
+                keep_primary(&mut selections, placed);
+            }
             CaretStep::Delete { .. } | CaretStep::Insert(_) => {
                 selections.stand_whole(rope);
                 let text = match step {

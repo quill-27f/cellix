@@ -30515,6 +30515,13 @@
     "passes": true
   },
   {
+    "id": "state-carets-enter",
+    "milestone": 17,
+    "title": "Enter at several carets in a state window keeps each line's indent (#554)",
+    "test": "enter_at_several_state_carets_keeps_each_lines_indent",
+    "passes": true
+  },
+  {
     "id": "state-rename",
     "milestone": 17,
     "title": "Rename Symbol changes open and closed files from a state window (#529)",

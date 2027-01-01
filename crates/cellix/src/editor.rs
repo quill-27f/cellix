@@ -3847,9 +3847,16 @@ impl Editor {
     /// there has gone.
     fn newline(&mut self) {
         self.stand_whole();
+        let texts = self.line_breaks(&self.selections);
+        self.buffer
+            .replace_each_placing(&mut self.selections, &texts);
+    }
+
+    /// What Enter puts in at each of `selections`, and how far into it the caret goes.
+    pub(crate) fn line_breaks(&self, selections: &Selections) -> Vec<(String, usize)> {
         let rope = self.buffer.rope();
         let end = self.with_its_ends("\n");
-        let texts: Vec<(String, usize)> = (self.selections.iter())
+        (selections.iter())
             .map(|s| {
                 let line = rope.line(rope.char_to_line(s.start()));
                 let indent: String = line
@@ -3877,9 +3884,7 @@ impl Editor {
                 };
                 (inner + &closing, caret)
             })
-            .collect();
-        self.buffer
-            .replace_each_placing(&mut self.selections, &texts);
+            .collect()
     }
 
     /// Types a character, closing brackets and quotes, wrapping a selection in them, and

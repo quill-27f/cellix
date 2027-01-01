@@ -12563,3 +12563,5 @@ written, whose message covered the words it looks for, so it now waits for the r
   facts the window is already sent of each file. On 0.41.9 this is only with the state route on.
 - Tab on a page is four spaces, or two in a list, in both renderers: that's the page's own and stays.
 - Cite's pictures (`55-state-paper-cite`) are the editor's, in light and on plain cells.
+- Enter at several carets put in the line's end alone in a state window. It keeps each line's indent and opens a pair of
+  brackets, by the editor's own code (`CaretStep::Newline`).
