@@ -6,7 +6,7 @@ use std::ops::Range;
 
 use cellix_input::{Command, Direction};
 
-use super::{Out, Window, typing};
+use super::{Out, Window};
 use crate::state::replica::{Doc, Replica};
 use cellix_wire::state::CaretStep;
 
@@ -73,7 +73,8 @@ impl Window {
             return self.page_command(replica, command);
         }
         if command == Command::Indent {
-            return Some(self.type_text(replica, typing::INDENT, false));
+            let unit = self.level(replica).unit();
+            return Some(self.type_text(replica, &unit, false));
         }
         if let Some(direction) = toward {
             let Some(doc) = self.shown(replica, id).filter(|doc| doc.known) else {
@@ -136,12 +137,12 @@ impl Window {
         let view = self.panes[self.focus].view();
         let (caret, anchor) = (view.caret, view.anchor);
         let mut taken = 0;
+        let most = self.level(replica).size;
         let out = self.edit_placing(replica, false, |doc, _, _| {
             let text = doc.line(line)?;
             taken = if text.starts_with('\t') {
                 1
             } else {
-                let most = typing::INDENT.len();
                 text.bytes().take(most).take_while(|b| *b == b' ').count()
             };
             let start = doc.line_start(line)?;

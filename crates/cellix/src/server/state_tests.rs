@@ -1886,8 +1886,8 @@ fn an_app_tests_command_takes_the_windows_own_path_on_the_state_route() {
 #[should_panic(expected = "a state window has no way to run")]
 fn a_command_a_state_window_lacks_fails_an_app_test_on_the_state_route() {
     let (_dir, mut app, _grid) = routed("code.rs", "word\n");
-    // A command still unavailable on the state route.
-    app.run(Command::ToggleSpelling);
+    // A command still unavailable on the state route (#548).
+    app.run(Command::ReceiveFiles);
 }
 
 /// The App suite's state route attaches its window as a window of this version attaches, with
@@ -3121,4 +3121,35 @@ fn a_state_window_is_told_what_its_workspace_commands_came_to() {
         "{}",
         a.grid.text()
     );
+}
+
+/// Tab, Enter after a bracket and Outdent go by the file's own indentation, as on frames: in a
+/// project of tabs or of two spaces a state window put in four spaces.
+#[test]
+fn a_state_window_indents_by_the_files_own_settings() {
+    let config =
+        "root = true\n[*.rs]\nindent_style = tab\n[*.js]\nindent_style = space\nindent_size = 2\n";
+    for (name, unit) in [("a.rs", "\t"), ("a.js", "  ")] {
+        let (_dir, mut core) = core_with(&[(name, "x\n"), (".editorconfig", config)]);
+        let mut a = StateClient::attach(&mut core, (100, 30));
+        settle(&mut core, &mut [&mut a]);
+        a.key(Key::Tab, false);
+        settle(&mut core, &mut [&mut a]);
+        assert_eq!(
+            buffer_text(&core, name),
+            format!("{unit}x\n"),
+            "Tab in {name}"
+        );
+        a.key(Key::BackTab, false);
+        settle(&mut core, &mut [&mut a]);
+        assert_eq!(buffer_text(&core, name), "x\n", "Shift+Tab in {name}");
+        a.typed("{");
+        a.key(Key::Enter, false);
+        settle(&mut core, &mut [&mut a]);
+        let text = buffer_text(&core, name);
+        assert!(
+            text.starts_with(&format!("{{\n{unit}")),
+            "Enter in {name}: {text:?}"
+        );
+    }
 }

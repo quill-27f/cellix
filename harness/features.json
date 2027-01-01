@@ -30494,6 +30494,27 @@
     "passes": true
   },
   {
+    "id": "state-page-cite",
+    "milestone": 17,
+    "title": "Cite on a state page lists the project's bibliography and puts the key in (#553)",
+    "test": "cite_on_a_state_page_lists_the_bibliography_and_puts_the_key_in",
+    "passes": true
+  },
+  {
+    "id": "state-page-cite-none",
+    "milestone": 17,
+    "title": "Cite on a state page says when the project has no bibliography (#553)",
+    "test": "cite_says_when_the_project_has_no_bibliography",
+    "passes": true
+  },
+  {
+    "id": "state-indentation-unit",
+    "milestone": 17,
+    "title": "Tab, Enter and Outdent in a state window go by the file's own indentation (#554)",
+    "test": "a_state_window_indents_by_the_files_own_settings",
+    "passes": true
+  },
+  {
     "id": "state-rename",
     "milestone": 17,
     "title": "Rename Symbol changes open and closed files from a state window (#529)",

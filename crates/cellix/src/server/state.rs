@@ -3172,6 +3172,14 @@ impl Link {
                         .map_err(|why| (Outcome::Rejected, why))
                 }
             }
+            Action::Citations => app
+                .state_citations(id)
+                .map(|rows| {
+                    let (serial, hint) = (act.serial, "Cite".into());
+                    let list = cellix_wire::git::List { serial, hint, rows };
+                    self.programs.pending.push(Change::Git(list));
+                })
+                .map_err(|why| (Outcome::Rejected, why)),
             Action::Learn(word) => app
                 .state_learn(&word)
                 .map_err(|why| (Outcome::Rejected, why)),

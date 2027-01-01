@@ -396,9 +396,13 @@ fn command(a: &mut StateClient, named: cellix_input::Command) {
 
 /// Presses `name` on the bar over the page.
 fn press(a: &mut StateClient, name: &str) {
+    press_on(a, Bar::Page, name);
+}
+
+fn press_on(a: &mut StateClient, bar: Bar, name: &str) {
     let tabs = a.state.window.layout().tabs;
     let row = cellix_render::Rect::new(tabs.x, 1, tabs.w, 1);
-    let button = (cellix_components::toolbar::layout(row, Bar::Page).into_iter())
+    let button = (cellix_components::toolbar::layout(row, bar).into_iter())
         .find(|b| b.name == name)
         .unwrap_or_else(|| panic!("no {name}"));
     for kind in [cellix_wire::MouseKind::Left, cellix_wire::MouseKind::Up] {
@@ -1218,4 +1222,44 @@ fn spell_check_is_turned_off_from_a_state_windows_palette_and_says_so() {
     );
     assert!(drawn(&a, "mispelled").is_some());
     assert!(!marked(&a, "mispelled"));
+}
+
+/// A paper's Cite lists the keys of the project's bibliography, read on the workspace's
+/// machine, and puts the one picked in where the caret is.
+#[test]
+fn cite_on_a_state_page_lists_the_bibliography_and_puts_the_key_in() {
+    let bib = "@book{knuth84, author={Donald E. Knuth}, title={The TeXbook}, year={1984}}\n\
+               @article{lamport94, author={Leslie Lamport}, title={LaTeX}, year={1994}}\n";
+    let (_dir, mut core) = core_with(&[("main.tex", "See\n"), ("references/refs.bib", bib)]);
+    let mut a = StateClient::attach(&mut core, (150, 45));
+    settle(&mut core, &mut [&mut a]);
+    a.key(Key::End, false);
+    press_on(&mut a, Bar::Latex, "Cite");
+    settle(&mut core, &mut [&mut a]);
+    let shown = a.grid.text();
+    for words in ["knuth84", "lamport94", "The TeXbook"] {
+        assert!(shown.contains(words), "{words}\n{shown}");
+    }
+    a.typed("lamp");
+    a.key(Key::Enter, false);
+    settle(&mut core, &mut [&mut a]);
+    assert_eq!(buffer_text(&core, "main.tex"), "See\\cite{lamport94}\n");
+}
+
+#[test]
+fn cite_says_when_the_project_has_no_bibliography() {
+    let (_dir, mut core) = core_with(&[("main.tex", "See\n")]);
+    let mut a = StateClient::attach(&mut core, (150, 45));
+    settle(&mut core, &mut [&mut a]);
+    press_on(&mut a, Bar::Latex, "Cite");
+    settle(&mut core, &mut [&mut a]);
+    assert!(
+        a.grid.text().contains("No .bib file in this project yet"),
+        "{}",
+        a.grid.text()
+    );
+    // The list it opened is gone, so a letter goes to the page.
+    a.typed("x");
+    settle(&mut core, &mut [&mut a]);
+    assert_eq!(buffer_text(&core, "main.tex"), "xSee\n");
 }

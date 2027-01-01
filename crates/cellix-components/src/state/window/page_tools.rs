@@ -323,6 +323,7 @@ impl Window {
                 ];
                 (3, items)
             }
+            Tool::Cite => return self.open_citations(replica),
             Tool::Build => {
                 let id = crate::commands::id_of(Command::BuildPdf);
                 return id.map_or_else(Vec::new, |id| {
@@ -338,10 +339,6 @@ impl Window {
                     export("Export to Word", Command::ExportWord),
                 ];
                 (3, items)
-            }
-            _ => {
-                self.said = Some("That isn't in this window yet".into());
-                return Vec::new();
             }
         };
         let screen = Rect::new(0, 0, self.size.0, self.size.1);

@@ -44,6 +44,8 @@ pub enum Insert {
     Cells(cellix_core::cells::CellEdit),
     ImageWidth(u32),
     RemoveImage,
+    /// A paper's citation, by its key.
+    Cite(String),
     /// What the spell check would put at the caret, by its place among those.
     Fix(usize),
     /// A notebook's cell, of code or of words, after the one the caret is in.
@@ -78,6 +80,8 @@ pub trait Document: Debug {
     fn set_measure(&mut self, measure: &Rc<dyn Measure>);
     /// Sets its words at `size` percent of their own, keeping what stands at the top of `area`.
     fn set_zoom(&mut self, _size: u16, _area: Rect) {}
+    /// What a level of indentation is in its file: tabs or spaces, and how many columns.
+    fn set_indentation(&mut self, _tabs: bool, _size: usize) {}
     /// Its lines' numbers beside it, or none.
     fn set_line_numbers(&mut self, _on: bool) {}
     /// The text as the window has it, its own unanswered edits in it, and the selection.

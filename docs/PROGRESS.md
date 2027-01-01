@@ -12548,3 +12548,18 @@ written, whose message covered the words it looks for, so it now waits for the r
 - `comment_is_attached_to_line` pressed on a line's words to comment on it, which only worked by the fault #550 fixed (the
   first letters counted as the line's number): it presses the number now.
 - Not done: a state window doesn't say that spelling is still being checked (`App::settling`), which only the tour reads.
+
+## 2027-01-01: Cite on a paper's page in a state window (#553)
+
+- Cite on a paper's toolbar said "That isn't in this window yet". It lists the keys of the paper's bibliographies and the
+  project's, read on the workspace's machine (`Action::Citations`, answered as Git's lists are), and the key picked goes in
+  at the caret. Every button of a page's toolbar now does its work in a state window.
+- `citations_come_from_the_bibliography` and `..._the_paper_names` pass on the state route too.
+
+## 2027-01-01: A state window indents by the file's own settings (#554)
+
+- Tab, Enter after an opening bracket, Outdent, several carets and Vim's `o` put in or took four spaces
+  whatever `.editorconfig` said, so a project of tabs or of two spaces got lines indented another way. They go by the
+  facts the window is already sent of each file. On 0.41.9 this is only with the state route on.
+- Tab on a page is four spaces, or two in a list, in both renderers: that's the page's own and stays.
+- Cite's pictures (`55-state-paper-cite`) are the editor's, in light and on plain cells.

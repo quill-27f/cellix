@@ -313,7 +313,11 @@ impl Window {
             self.page.open.insert(key, open);
         }
         let area = self.panes[i].area();
+        let level = super::typing::Level::of(
+            (replica.shell.tabs.iter().find(|t| t.id == id)).and_then(|t| t.facts.as_ref()),
+        );
         let open = self.page.open.get_mut(&key).expect("opened above");
+        open.page.set_indentation(level.tabs, level.size);
         let moved = open.at != at && open.doc.head.revision == doc.head.revision;
         open.page.set(&text, anchor, head);
         // In the batch of the text that numbered them, so they're under the right cells.

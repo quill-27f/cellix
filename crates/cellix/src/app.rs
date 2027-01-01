@@ -257,6 +257,8 @@ const QUIT_TIP: &str = "Quit Cellix (Ctrl+Q)";
 const SETTINGS_WIDTH: u16 = BELL_WIDTH;
 pub(crate) const SETTINGS_MARK: &str = "⚙";
 const SETTINGS_TIP: &str = "Settings";
+/// What Cite says where there's nothing to cite.
+pub(crate) const NO_BIBLIOGRAPHY: &str = "No .bib file in this project yet";
 /// Columns the bar's "%" stops short of its advance, by which the zoom's chip is moved back
 /// to be as far from the words' ink on each side.
 const PERCENT_BEARING: f32 = 0.18;
@@ -33508,8 +33510,22 @@ impl App {
     /// The keys in the project's bibliographies, to pick one to cite: the ones the paper names,
     /// from its root's folder, then any in the usual places.
     fn show_citations(&mut self) {
+        let found = self.citations(self.active());
+        if found.is_empty() {
+            self.say(NO_BIBLIOGRAPHY);
+            return;
+        }
+        let items = (found.into_iter())
+            .map(|(key, note)| Item::Citation(key, note))
+            .collect();
+        self.view.overlay = Overlay::Palette(Palette::asking(items, "Cite"));
+    }
+
+    /// The keys of the bibliographies of the paper in editor `index` and of its project, each
+    /// with its authors, year and title, or its file where it has none.
+    pub(crate) fn citations(&self, index: usize) -> Vec<(String, String)> {
         let root = self.workspace.root().to_path_buf();
-        let editor = self.editors.get(self.active());
+        let editor = self.editors.get(index);
         let path = editor.and_then(|e| e.buffer.path()).map(Path::to_path_buf);
         let named = match (editor, &path) {
             (Some(editor), Some(path)) if editor.dialect() == Dialect::Latex => {
@@ -33547,21 +33563,15 @@ impl App {
             let entries = cellix_doc::latex::bib_entries(&text);
             items.extend(entries.into_iter().map(|e| {
                 let note = format!("{}: {}", e.short(), e.title);
-                Item::Citation(
-                    e.key,
-                    if e.title.is_empty() {
-                        name.clone()
-                    } else {
-                        note
-                    },
-                )
+                let note = if e.title.is_empty() {
+                    name.clone()
+                } else {
+                    note
+                };
+                (e.key, note)
             }));
         }
-        if items.is_empty() {
-            self.say("No .bib file in this project yet");
-            return;
-        }
-        self.view.overlay = Overlay::Palette(Palette::asking(items, "Cite"));
+        items
     }
 
     #[cfg(test)]

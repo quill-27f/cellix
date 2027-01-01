@@ -4542,6 +4542,13 @@ fn golden_marks() -> Vec<Either> {
         })),
         Either::Client(ClientMsg::Act(Act {
             epoch: 3,
+            serial: 17,
+            target: 12,
+            revision: 5,
+            action: Action::Citations,
+        })),
+        Either::Client(ClientMsg::Act(Act {
+            epoch: 3,
             serial: 11,
             target: 12,
             revision: 5,

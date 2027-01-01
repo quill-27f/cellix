@@ -1612,6 +1612,9 @@ pub enum Action {
     CommentPage(crate::preview::Note),
     /// The same on a line of a diff page, or an answer to a suggestion there (1.107).
     CommentLine(crate::review::LineNote),
+    /// Lists what the paper's bibliography has, to cite: `Change::Git` answers, each row's label
+    /// a key (1.107).
+    Citations,
     /// Adds a word to the dictionary of the machine the workspace is on (1.107).
     Learn(String),
     /// As `Command` on a document, with the window's own selection in it, in bytes, as `Edit`

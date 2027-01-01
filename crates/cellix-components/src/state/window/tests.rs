@@ -1373,12 +1373,8 @@ fn enter_in_a_state_window_ends_a_line_as_the_files_own_do() {
         f.key(Key::Enter, false);
         f.input(Input::Text("x".into()));
         let said = edits(&mut f);
-        assert_eq!(
-            said[1].2,
-            format!("{end}{}{end}", typing::INDENT),
-            "{end:?}"
-        );
-        let caret = 1 + long + typing::INDENT.len() as u64;
+        assert_eq!(said[1].2, format!("{end}    {end}"), "{end:?}");
+        let caret = 1 + long + 4;
         assert_eq!(said[2], (caret, 0, "x".into()), "{end:?}");
 
         let mut f = fixture_named(&format!("a{end}"), "a.rs");

@@ -6821,6 +6821,8 @@ with scene_home.tour_root(binary) as made:
     build = [BUILD, ["wait", 45]]
     shoot("54-paper-pdf", build, PAPER_FILE, size="170x44", background="eff1f5")
     shoot("55-paper-cite", [["click", *ON("[", 0)]], PAPER_FILE, size="150x44", background="eff1f5")
+    shoot("55-state-paper-cite", [["click", *ON("[", 0)], ["wait", 1.0]], PAPER_FILE, size="150x44", background="eff1f5",
+          env={"CELLIX_STATE": "on"})
     shoot("55-paper-menu", [["right", 70, 14]], PAPER_FILE, size="150x44", background="eff1f5")
     # Cells merged across and down, and coloured: a paper's table, and a page's HTML table.
     shoot("221-table-merged-tex", [["wait", 1.0]], TABLES_TEX_FILE, size="150x44",

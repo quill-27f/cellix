@@ -208,7 +208,7 @@ impl Window {
                         forward: *key == Key::Delete,
                     },
                     Key::Enter if !ctrl => CaretStep::Insert("\n".into()),
-                    Key::Tab if !ctrl => CaretStep::Insert(super::typing::INDENT.into()),
+                    Key::Tab if !ctrl => CaretStep::Insert(self.level(replica).unit()),
                     Key::Left | Key::Right | Key::Home | Key::End | Key::Up | Key::Down
                         if multiple && !mods.alt =>
                     {

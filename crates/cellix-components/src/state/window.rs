@@ -3662,7 +3662,10 @@ impl Window {
                 let outdent = cellix_input::Command::Outdent;
                 self.edit_command(replica, outdent).unwrap_or_default()
             }
-            Key::Tab => self.type_text(replica, typing::INDENT, false),
+            Key::Tab => {
+                let unit = self.level(replica).unit();
+                self.type_text(replica, &unit, false)
+            }
             Key::Backspace => self.delete(replica, false),
             Key::Delete => self.delete(replica, true),
             Key::Left | Key::Right | Key::Up | Key::Down | Key::Home | Key::End => {

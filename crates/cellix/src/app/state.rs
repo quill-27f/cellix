@@ -7,6 +7,8 @@ use super::*;
 use cellix_lang::lsp::Ask;
 use cellix_wire::state::{Facts, Mark, ObjectId, ProgramTab, Shell, Tab};
 
+/// The most entries of a bibliography listed to cite.
+const MOST_CITATIONS: usize = 5000;
 /// The most words of one document a window is told the spell check found.
 const MOST_FLAGS: usize = 4096;
 
@@ -820,6 +822,24 @@ impl App {
     #[cfg(test)]
     pub(crate) fn check_spelling(&mut self) {
         self.spell_on = true;
+    }
+
+    /// What the bibliographies of document `id` have to cite, as the list a window shows.
+    pub(crate) fn state_citations(
+        &self,
+        id: ObjectId,
+    ) -> Result<Vec<cellix_wire::git::Row>, String> {
+        let index = self.state_index(id).ok_or("That file was closed")?;
+        let found = self.citations(index);
+        if found.is_empty() {
+            return Err(NO_BIBLIOGRAPHY.into());
+        }
+        let row = |(label, note): (String, String)| cellix_wire::git::Row {
+            label,
+            note: note.chars().take(300).collect(),
+            apart: false,
+        };
+        Ok(found.into_iter().take(MOST_CITATIONS).map(row).collect())
     }
 
     /// The documents state windows have open now, whose words are checked as a page's are.

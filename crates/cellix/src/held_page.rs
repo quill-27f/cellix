@@ -266,6 +266,7 @@ impl Document for HeldPage {
         editor.top = self.editor.top;
         editor.keep_zoom(self.editor.zoom_asked());
         editor.page_line_numbers = self.editor.page_line_numbers;
+        editor.indentation = self.editor.indentation;
         editor.selections = std::mem::take(&mut self.editor.selections);
         editor.issues = (
             editor.buffer.revision(),
@@ -279,6 +280,10 @@ impl Document for HeldPage {
         if self.editor.zoom_asked() != size {
             self.editor.set_zoom(area, size);
         }
+    }
+
+    fn set_indentation(&mut self, tabs: bool, size: usize) {
+        self.editor.indentation = crate::editorconfig::Indentation { tabs, size };
     }
 
     fn set_line_numbers(&mut self, on: bool) {
@@ -531,6 +536,7 @@ impl Document for HeldPage {
                 }
                 Insert::ImageWidth(width) => editor.set_image_width(width),
                 Insert::RemoveImage => editor.remove_image(),
+                Insert::Cite(key) => editor.insert_text(&format!("\\cite{{{key}}}")),
                 Insert::Fix(index) => {
                     let found = editor.issue_at_caret().and_then(|issue| {
                         Some((issue.start, issue.end, issue.fixes.get(index)?.clone()))

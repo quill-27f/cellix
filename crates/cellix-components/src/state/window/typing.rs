@@ -8,12 +8,45 @@ use std::path::Path;
 
 use super::{Out, Window};
 use crate::state::replica::{Doc, Replica};
+use cellix_wire::state::Facts;
 
-/// What Tab types, and the level Enter adds after an opening bracket.
-pub(super) const INDENT: &str = "    ";
+/// A level of a file's indentation, as its `.editorconfig` or the default has it: what Tab
+/// types, what Enter adds after an opening bracket and the most Outdent takes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Level {
+    pub tabs: bool,
+    pub size: usize,
+}
+
+impl Level {
+    /// Four spaces where the server doesn't say. No file means more than `MOST`.
+    pub(super) fn of(facts: Option<&Facts>) -> Self {
+        const MOST: u32 = 64;
+        let facts = facts.filter(|f| f.indent > 0);
+        Self {
+            tabs: facts.is_some_and(|f| f.tabs),
+            size: facts.map_or(4, |f| f.indent.min(MOST) as usize),
+        }
+    }
+
+    pub(super) fn unit(self) -> String {
+        if self.tabs {
+            "\t".into()
+        } else {
+            " ".repeat(self.size)
+        }
+    }
+}
 
 impl Window {
+    /// How the file in front is indented.
+    pub(super) fn level(&self, replica: &Replica) -> Level {
+        let tab = (self.file()).and_then(|id| replica.shell.tabs.iter().find(|t| t.id == id));
+        Level::of(tab.and_then(|t| t.facts.as_ref()))
+    }
+
     pub(super) fn newline(&mut self, replica: &Replica) -> Vec<Out> {
+        let unit = self.level(replica).unit();
         self.edit_placing(replica, false, |doc, from, to| {
             let (line, _) = doc.position_of(from)?;
             let indent: String = (doc.line(line)?.chars())
@@ -26,7 +59,7 @@ impl Window {
                 (before, after),
                 (Some('{'), Some('}')) | (Some('('), Some(')')) | (Some('['), Some(']'))
             );
-            let inner = format!("{indent}{}", if opens { INDENT } else { "" });
+            let inner = format!("{indent}{}", if opens { &*unit } else { "" });
             let end = doc.line_end();
             let insert = if closes {
                 format!("{end}{inner}{end}{indent}")
