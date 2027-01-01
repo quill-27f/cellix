@@ -13,6 +13,8 @@ use crate::tabs;
 
 #[derive(Debug, Default)]
 pub struct Chrome {
+    /// The Task page's tab: what it says, and whether it's the one in front.
+    pub task: Option<(String, bool)>,
     /// The tabs in this window's order, which it keeps when the shell changes.
     pub order: Vec<ObjectId>,
     /// The shell's hint of the document in front has been taken.
@@ -57,6 +59,11 @@ impl Chrome {
             1..=8 => self.order.get(usize::from(n) - 1).copied(),
             _ => None,
         }
+    }
+
+    /// How many files have a tab here.
+    pub fn count(&self) -> usize {
+        self.order.len()
     }
 
     pub fn step(&self, from: Option<ObjectId>, by: i64) -> Option<ObjectId> {
@@ -133,7 +140,11 @@ impl Chrome {
         // Its last columns are for what stands at the window's top right.
         let area = strip;
         let shown = self.shown(replica);
-        let each: Vec<tabs::Tab> = (shown.iter().enumerate())
+        // The Task page's tab comes after every file's.
+        let task = self.task.clone();
+        let ahead = task.as_ref().is_some_and(|(_, front)| *front);
+        let active = active.filter(|_| !ahead);
+        let mut each: Vec<tabs::Tab> = (shown.iter().enumerate())
             .map(|(i, tab)| tabs::Tab {
                 name: &tab.label,
                 mark: if tab.remote {
@@ -146,16 +157,32 @@ impl Chrome {
                 key: tabs::key(i, &tab.label),
             })
             .collect();
+        if let Some((name, front)) = &task {
+            each.push(tabs::Tab {
+                name,
+                mark: tabs::Mark::Task,
+                dirty: false,
+                front: *front,
+                key: tabs::key(each.len(), name),
+            });
+        }
         let widths: Vec<u16> = each.iter().map(|t| tabs::width(look.measure, t)).collect();
-        let front = Self::front_index(&shown, active);
+        let front = if ahead {
+            shown.len()
+        } else {
+            Self::front_index(&shown, active)
+        };
         let strip = tabs::strip(look.measure, area, &widths, front, self.turned);
         tabs::draw(grid, look, area, &each, &strip, hover);
         for &(i, x, w) in &strip.tabs {
-            let id = shown[i].id;
+            let (shut, tab) = match shown.get(i) {
+                Some(tab) => (Hit::Close(tab.id), Hit::Tab(tab.id)),
+                None => (Hit::TaskClose, Hit::TaskTab),
+            };
             // Its × and a little round it, so it isn't a pixel hunt, as `Strip::at` has it.
             let close = (x + w).saturating_sub(3).max(x);
-            hits.push((Rect::new(close, area.y, x + w - close, 1), Hit::Close(id)));
-            hits.push((Rect::new(x, area.y, w, 1), Hit::Tab(id)));
+            hits.push((Rect::new(close, area.y, x + w - close, 1), shut));
+            hits.push((Rect::new(x, area.y, w, 1), tab));
         }
         self.strip = strip;
     }

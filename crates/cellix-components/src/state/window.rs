@@ -55,6 +55,7 @@ mod start;
 mod start_page;
 mod stopped;
 mod suggesting;
+pub mod task;
 mod todos;
 mod tree;
 mod typing;
@@ -183,6 +184,9 @@ pub enum Hit {
     PortsClose,
     Problems,
     ProblemsClose,
+    /// The Task page's tab among the files', and its ×.
+    TaskTab,
+    TaskClose,
     Comments,
     CommentsClose,
     Preview(ObjectId),
@@ -318,6 +322,7 @@ pub struct Window {
     multiple: Option<carets::Multiple>,
     definition: Option<definition::Jump>,
     project: project::Project,
+    task: Option<Box<task::Part>>,
     outline: outline::Panel,
     source: source::Panel,
     todos: todos::Panel,
@@ -486,6 +491,7 @@ impl Window {
             multiple: None,
             definition: None,
             project: project::Project::default(),
+            task: None,
             outline: outline::Panel::default(),
             source: source::Panel::default(),
             todos: todos::Panel::default(),
@@ -690,6 +696,9 @@ impl Window {
         self.clear_carets();
         self.opening = None;
         self.going = None;
+        if id.is_some() {
+            self.task_behind();
+        }
         self.set_active(id);
     }
 
@@ -938,6 +947,7 @@ impl Window {
             {
                 self.set_active(Some(tab.id));
                 self.opening = None;
+                self.task_behind();
             }
             self.resume(replica);
             if self.bound != replica.shell.keybindings {
@@ -1056,6 +1066,7 @@ impl Window {
         }
         self.clamp(replica);
         let mut out: Vec<Out> = self.copied(replica).into_iter().collect();
+        out.extend(self.take_task(replica, applied));
         if applied.brought.is_some() {
             // Out from behind a page, as on frames. The server settles whether Review goes: a
             // proposal an agent waits on stays.
@@ -1063,7 +1074,7 @@ impl Window {
                 Some(Over::Compass) => self.close_compass(replica),
                 Some(Over::Setup) => self.close_setup(replica),
                 Some(Over::Settings) => self.close_settings(replica),
-                Some(Over::Review) | None => Vec::new(),
+                Some(Over::Review | Over::Task) | None => Vec::new(),
             });
         }
         // What a program copied after this window's key or press (1.30).
@@ -1560,6 +1571,7 @@ impl Window {
             Some(Over::Settings) => _ = self.draw_settings(look, replica, layout.tabs, grid),
             Some(Over::Compass) => _ = self.draw_compass(look, replica, &layout, grid),
             Some(Over::Review) => _ = self.draw_review(look, replica, &layout, grid),
+            Some(Over::Task) => self.draw_task(look, grid),
             None => {}
         }
         // Nothing of Review is read while it's behind another page, or something floats over it.
@@ -1578,6 +1590,10 @@ impl Window {
         if !page {
             self.draw_remote(grid, layout.tabs, measure);
             self.draw_path(replica, grid, layout.tabs, measure);
+        }
+        if !page || over == Some(Over::Task) {
+            self.chrome.task =
+                (self.task.as_ref()).map(|task| (task.title(measure), over == Some(Over::Task)));
             chrome::Chrome::draw_tab_row(look, layout.tabs, grid);
             let mut strip = self.file_strip(replica, measure);
             // Desktop has the button in its own bar.
@@ -2763,6 +2779,10 @@ impl Window {
             out.extend(self.watch(replica));
             return out;
         }
+        if let Some(mut out) = self.task_input(replica, input, measure) {
+            out.extend(self.watch(replica));
+            return out;
+        }
         // Review's page's: the wheel over it (#134).
         if let Some(mut out) = self.review_input(replica, input) {
             out.extend(self.watch(replica));
@@ -3526,6 +3546,9 @@ impl Window {
                 Vec::new()
             }
             Command::ShowTab(n) => {
+                if self.show_task_tab(n).is_some() {
+                    return Some(Vec::new());
+                }
                 if let Some(id) = self.chrome.nth(n) {
                     self.pick(Some(id));
                 }
@@ -3826,6 +3849,8 @@ impl Window {
                     | Hit::PortsClose
                     | Hit::Problems
                     | Hit::ProblemsClose
+                    | Hit::TaskTab
+                    | Hit::TaskClose
                     | Hit::Comments
                     | Hit::CommentsClose
                     | Hit::Preview(_)
@@ -4118,6 +4143,7 @@ impl Window {
         } else {
             self.side.focused = false;
         }
+        self.task_behind();
         self.set_active(Some(id));
         let Some(line) = line else {
             return;

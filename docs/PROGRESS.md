@@ -12197,3 +12197,15 @@ Reviewed 68 pictures in target/tour-askb-{frame,state}-{cells,pixels}. Both rout
 
 - View: Show Notifications and Show Workspaces open their pages over the workspaces from a state window, as Show Machine
   does. Desktop has them in its own window, so its palette doesn't list them.
+
+## 2027-01-01: An agent's task in a state window (#519)
+
+- Show Agent Task opens the Task page in a state window: a tab after the files', drawn by the same
+  `cellix_components::agent_task`. The workspace sends the task (`cellix_wire::task::Page`), and the window steps through
+  it and scrolls by itself, so only a press that does something waits for the connection.
+- Each window has a task page of its own; a frame window's is still the workspace's. A press names the task and the step
+  it was drawn with. Undo asks the question frames ask.
+- Prompts, notes and plans are cut to what the page can show, and a turn lists its first 1,000 files with how many more
+  there are. A plan's text is sent once its version is chosen.
+- The project tasks' tests were overwritten by mistake while this was written and restored from the last commit before
+  anything was committed.

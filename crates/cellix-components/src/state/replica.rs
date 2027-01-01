@@ -710,6 +710,7 @@ pub struct Applied {
     pub quick_list: Option<cellix_wire::state::QuickList>,
     pub folder_list: Option<cellix_wire::folders::List>,
     pub branches: Option<cellix_wire::branches::List>,
+    pub task: Option<Box<cellix_wire::task::Page>>,
     pub quick_picked: Option<QuickPick>,
     pub words: Option<cellix_wire::state::Words>,
     pub reviewers: Option<cellix_wire::state::Reviewers>,
@@ -1391,6 +1392,7 @@ impl Replica {
                 Change::QuickList(list) => applied.quick_list = Some(list),
                 Change::Folders(list) => applied.folder_list = Some(list),
                 Change::Branches(list) => applied.branches = Some(list),
+                Change::Task(page) => applied.task = Some(page),
                 Change::QuickPicked { serial, id, place } => {
                     applied.quick_picked = Some((serial, id, place))
                 }

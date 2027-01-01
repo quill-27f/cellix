@@ -1084,6 +1084,17 @@ fn golden_program() -> Vec<Either> {
         })),
         Either::Client(ClientMsg::Act(Act {
             epoch: 9,
+            serial: 28,
+            target: cellix_wire::state::SHELL,
+            revision: 0,
+            action: Action::Task(Box::new(cellix_wire::task::Press::Do {
+                task: "s1@5".into(),
+                step: cellix_wire::task::At { plan: false, at: 5 },
+                what: cellix_wire::task::Do::File("src/lib.rs".into()),
+            })),
+        })),
+        Either::Client(ClientMsg::Act(Act {
+            epoch: 9,
             serial: 26,
             target: cellix_wire::state::SHELL,
             revision: 0,
@@ -3769,6 +3780,25 @@ fn golden_quick() -> Vec<Either> {
         }))
     };
     vec![
+        say(
+            21,
+            8,
+            Change::Task(Box::new(cellix_wire::task::Page {
+                list: vec![cellix_wire::task::Listed {
+                    id: "s1@5".into(),
+                    name: "Add a route".into(),
+                    agent: "Claude Code".into(),
+                    turns: 1,
+                    waiting: false,
+                }],
+                plan: Some(cellix_wire::task::Plan {
+                    at: 4,
+                    text: Some("# Route".into()),
+                }),
+                in_git: true,
+                ..Default::default()
+            })),
+        ),
         say(
             21,
             8,

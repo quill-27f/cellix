@@ -6027,7 +6027,21 @@ fn the_foots_bell_says_where_what_waits_is_and_the_rest_say_what_they_lack() {
         said.starts_with("Claude asks to run a command: in demo, on the workspaces' bar"),
         "{said:?}"
     );
+    // An older server sends no branches and no list of problems.
+    f.replica.minor = cellix_wire::branches::SINCE - 1;
     let branch = spot_of(&f, FootItem::Branch);
+    f.press(branch, 7);
+    assert_eq!(
+        f.window.said.take().as_deref(),
+        Some("Update the server to switch branches from here")
+    );
+    let problems = spot_of(&f, FootItem::Problems);
+    f.press(problems, 7);
+    assert_eq!(
+        f.window.said.take().as_deref(),
+        Some("Update the server to list problems here")
+    );
+    f.replica.minor = cellix_wire::branches::SINCE;
     f.press(branch, 7);
     assert!(f.window.palette.is_open(), "the list of branches");
     f.window.palette.close();

@@ -89,6 +89,28 @@ pub struct Context<'a> {
 /// after where the transcript says it.
 pub type Prompts = Vec<(String, Option<(u64, u64)>)>;
 
+/// What a window drawn from data was sent of a task, in place of what the page works out from
+/// the log, the transcripts and the plan's files, which aren't on its machine.
+#[derive(Clone, Debug, Default)]
+pub struct Given {
+    /// How full the context was as each turn began and ended, by when the turn began.
+    pub contexts: HashMap<u64, (u64, u64)>,
+    /// The text of one version of the plan, by when it was sent, or that it's gone.
+    pub plan: Option<(u64, Option<String>)>,
+    /// How many files each turn changed, and the lines added and removed, by `turn_key`:
+    /// `View::changes` has the first of them.
+    pub tallies: HashMap<String, (usize, usize, usize)>,
+    /// There are other tasks to switch to.
+    pub switches: bool,
+}
+
+/// A version of a plan, as the page has it.
+enum PlanText {
+    Read(String),
+    Reading,
+    Gone,
+}
+
 /// What the Task page shows and where it stands: the tasks, the one and the step in view,
 /// how far each side is scrolled, and what's been read of each turn's changes and each
 /// session's context. The app's `TaskPage` fills it from the log, git and the transcripts.
@@ -111,6 +133,8 @@ pub struct View {
     pub in_git: bool,
     /// Whether a prompt sent from here isn't in the log yet: no turn's end is sure till it is.
     pub log_behind: bool,
+    /// In a window drawn from data, what it was sent.
+    pub given: Option<Given>,
 }
 
 impl Default for View {
@@ -126,6 +150,7 @@ impl Default for View {
             hover: Cell::new(None),
             in_git: true,
             log_behind: false,
+            given: None,
         }
     }
 }
@@ -136,6 +161,9 @@ impl View {
     /// transcript's by its words and by which time in the session those words were said: the
     /// third "continue" logged is the transcript's third "continue".
     pub fn context_of(&self, task: &Task, turn: &TurnStep) -> Option<(u64, u64)> {
+        if let Some(given) = &self.given {
+            return given.contexts.get(&turn.at).copied();
+        }
         let name = cellix_wire::review::name_from(&turn.text);
         let said_before = self
             .tasks
@@ -256,6 +284,35 @@ impl View {
         let same: Vec<&PlanStep> = task.plans().filter(|p| p.file == plan.file).collect();
         let index = same.iter().position(|p| p.at == plan.at)?;
         tasks::plan_versions(task, plan).get(index).cloned()
+    }
+    fn switches(&self) -> bool {
+        (self.given.as_ref()).map_or(self.tasks.len() > 1, |given| given.switches)
+    }
+    /// The text of a version of the plan, None where it's no longer on disk.
+    pub fn plan_words(&self, task: &Task, plan: &PlanStep) -> Option<String> {
+        std::fs::read_to_string(self.plan_path(task, plan)?).ok()
+    }
+    fn plan_text(&self, task: &Task, plan: &PlanStep) -> PlanText {
+        let words = match &self.given {
+            Some(given) => match &given.plan {
+                Some((at, words)) if *at == plan.at => words.clone(),
+                _ => return PlanText::Reading,
+            },
+            None => self.plan_words(task, plan),
+        };
+        words.map_or(PlanText::Gone, PlanText::Read)
+    }
+    /// How many files a turn changed, and the lines added and removed.
+    fn tally(&self, turn: &TurnStep, files: &[Changed]) -> (usize, usize, usize) {
+        let given = self.given.as_ref();
+        let sent = given.and_then(|g| g.tallies.get(&turn_key(turn)).copied());
+        sent.unwrap_or_else(|| {
+            (
+                files.len(),
+                files.iter().map(|f| f.added).sum(),
+                files.iter().map(|f| f.removed).sum(),
+            )
+        })
     }
     /// The event that starts a new task at the chosen turn, unless it starts one already.
     pub fn split_here(&self) -> Option<Event> {
@@ -482,7 +539,7 @@ impl View {
             .map(|(_, _, width)| *width + BUTTON_GAP)
             .sum::<u16>()
             .saturating_sub(BUTTON_GAP);
-        let switch_room = if self.tasks.len() > 1 { 3 } else { 0 };
+        let switch_room = if self.switches() { 3 } else { 0 };
         let own_row =
             area.w < NARROW || actions_width + 16 > right.saturating_sub(left + switch_room);
         let mut buttons = Vec::new();
@@ -620,7 +677,7 @@ impl View {
             end = end.max(painted_end.min(header.title_right));
             y += 1;
         }
-        if self.tasks.len() > 1 {
+        if self.switches() {
             let row = y.saturating_sub(1).max(area.y);
             pen.row(
                 Rect::new(end + 1, row, 2, 1),
@@ -694,9 +751,7 @@ impl View {
                 let mut parts = Vec::new();
                 match self.changes_of(turn) {
                     Some(files) if !files.is_empty() => {
-                        let added: usize = files.iter().map(|f| f.added).sum();
-                        let removed: usize = files.iter().map(|f| f.removed).sum();
-                        let n = files.len();
+                        let (n, added, removed) = self.tally(turn, files);
                         parts.push(format!(
                             "{n} file{} +{added} -{removed}",
                             if n == 1 { "" } else { "s" }
@@ -848,7 +903,7 @@ impl View {
                 lines.push(Line::Gap);
                 match self.changes_of(turn) {
                     Some(files) => {
-                        let n = files.len();
+                        let n = self.tally(turn, files).0;
                         lines.push(Line::Heading(format!(
                             "CHANGED  {n} file{}",
                             if n == 1 { "" } else { "s" }
@@ -857,6 +912,10 @@ impl View {
                             lines.push(Line::Dim("Nothing changed in this turn.".to_string()));
                         }
                         lines.extend(files.iter().map(Line::File));
+                        if n > files.len() {
+                            let more = n - files.len();
+                            lines.push(Line::Dim(format!("…and {more} more, in Review Turn")));
+                        }
                     }
                     None if turn.commit.is_none() => {
                         lines.push(Line::Heading("CHANGED".to_string()));
@@ -912,16 +971,14 @@ impl View {
                     lines.extend(measured(note, room, context).into_iter().map(Line::Said));
                     lines.push(Line::Gap);
                 }
-                match self
-                    .plan_path(task, plan)
-                    .and_then(|p| std::fs::read_to_string(p).ok())
-                {
-                    Some(text) => lines.extend(
+                match self.plan_text(task, plan) {
+                    PlanText::Read(text) => lines.extend(
                         under_headings(measured(&text, width, context))
                             .into_iter()
                             .map(Line::Text),
                     ),
-                    None => lines.push(Line::Dim(
+                    PlanText::Reading => lines.push(Line::Dim("Reading…".to_string())),
+                    PlanText::Gone => lines.push(Line::Dim(
                         "This version is no longer on disk; it went with the agent's session."
                             .to_string(),
                     )),
@@ -1052,7 +1109,11 @@ impl View {
                         );
                     }
                 }
-                if self.plan_path(task, plan).is_some_and(|p| p.exists()) {
+                let there = match &self.given {
+                    Some(_) => matches!(self.plan_text(task, plan), PlanText::Read(_)),
+                    None => self.plan_path(task, plan).is_some_and(|p| p.exists()),
+                };
+                if there {
                     let at = if buttons == right {
                         right
                     } else {

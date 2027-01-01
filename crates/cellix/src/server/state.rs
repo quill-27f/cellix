@@ -173,6 +173,8 @@ pub(super) struct Link {
     pub comments: CommentsLink,
     pub ask: Box<crate::app::StateAsk>,
     setup: super::state_setup::SetupLink,
+    /// What the Task page last sent was made of.
+    task: Option<crate::app::state_task::Made>,
     /// The diff page of the file its view's Review shows (#134).
     pub review: ReviewLink,
     /// The pages the window shows over its files.
@@ -807,6 +809,7 @@ impl Link {
             shows: Shows::default(),
             settings: SettingsLink::default(),
             comments: CommentsLink::default(),
+            task: None,
             setup: Default::default(),
             review: ReviewLink::default(),
             bindings: false,
@@ -1749,6 +1752,12 @@ impl Link {
             pages.setup = Some(matches!(change, Change::Setup(_)));
             changes.push(change);
         }
+        if self.agents
+            && let Some((made, page)) = app.state_task(self.task.as_ref())
+        {
+            self.task = Some(made);
+            changes.push(Change::Task(Box::new(page)));
+        }
         if let Some(change) = self.settings.change(app) {
             pages.settings = Some(matches!(change, Change::Settings(_)));
             changes.push(change);
@@ -2027,6 +2036,26 @@ impl Link {
                         if let Some(note) = note {
                             self.tell(note);
                         }
+                    }
+                })
+                .map_err(|why| (Outcome::Rejected, why))
+            }
+            Action::Task(press) if self.agents && id == SHELL => {
+                use cellix_wire::task::Press;
+                if matches!(*press, Press::Open(_) | Press::Close) {
+                    self.task = None;
+                }
+                let before = app.take_said();
+                let done = app.state_task_press(*press);
+                // Why a turn can't be undone or reviewed is said, not refused.
+                let said = app.take_said();
+                app.say(before);
+                if !said.is_empty() {
+                    self.tell(said);
+                }
+                done.map(|opened| {
+                    if let Some((id, line)) = opened {
+                        self.programs.pending.push(Change::Opened { id, line });
                     }
                 })
                 .map_err(|why| (Outcome::Rejected, why))
@@ -3006,6 +3035,7 @@ impl Link {
             | Action::Folders(_)
             | Action::Branches(_)
             | Action::Problems(_)
+            | Action::Task(_)
             | Action::Port { .. }
             | Action::Plan { .. }
             | Action::Setup(_)

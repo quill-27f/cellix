@@ -200,6 +200,7 @@ pub struct Palette {
     branches: bool,
     /// The bar's own pages open over the workspaces: Desktop has them in its window.
     layer: bool,
+    task: bool,
     walking: bool,
     preview: Option<quick::Origin>,
     pub(super) loading: Option<(cellix_wire::state::ObjectId, super::Place)>,
@@ -307,6 +308,7 @@ impl Palette {
                 || (self.start && super::start_page::command(command))
                 || (self.start && self.framed && command == Command::OpenWorkspace)
                 || (self.branches && command == Command::SwitchBranch)
+                || (self.task && command == Command::ShowAgentTask)
                 || (self.recent && command == Command::OpenRecent)
                 || (self.tasks
                     && matches!(
@@ -836,6 +838,7 @@ impl Window {
     pub(super) fn open_commands(&mut self, replica: &Replica) {
         self.palette.recent = replica.minor >= RECENT_SINCE;
         self.palette.layer = self.foot.framed && replica.minor >= cellix_wire::LAYER_SINCE;
+        self.palette.task = replica.minor >= cellix_wire::task::SINCE;
         self.palette.branches = replica.minor >= cellix_wire::branches::SINCE;
         self.palette.framed = self.foot.framed;
         self.palette.start = replica.minor >= cellix_wire::start_page::SINCE;
@@ -1134,6 +1137,9 @@ impl Window {
         if command == Command::GoToLine {
             return self.key_command(replica, command);
         }
+        if command == Command::ShowAgentTask {
+            return Some(self.show_task(replica));
+        }
         if command == Command::ShowMachine
             && self.foot.framed
             && replica.minor >= cellix_wire::state::MACHINE_SINCE
@@ -1380,6 +1386,9 @@ impl Window {
             }
             Command::NextTab | Command::PreviousTab => {
                 let by = if command == Command::NextTab { 1 } else { -1 };
+                if self.step_past_task(by).is_some() {
+                    return Some(Vec::new());
+                }
                 let next = self.chrome.step(self.active(), by);
                 self.pick(next.or(self.active()));
                 Vec::new()

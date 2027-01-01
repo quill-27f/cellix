@@ -30543,6 +30543,41 @@
     "passes": true
   },
   {
+    "id": "state-task-page",
+    "milestone": 17,
+    "title": "The agent's task page is the same in a state window as in a frame one (#134, #519)",
+    "test": "the_task_page_is_the_same_on_both_routes",
+    "passes": true
+  },
+  {
+    "id": "state-task-steps",
+    "milestone": 17,
+    "title": "A state window steps through a task by itself, and its tab stays till it's closed (#134, #519)",
+    "test": "a_state_window_steps_through_a_task_by_itself",
+    "passes": true
+  },
+  {
+    "id": "state-task-acts",
+    "milestone": 17,
+    "title": "A state window's task page opens a test's output, reviews a turn and undoes it after a question (#134, #519)",
+    "test": "a_state_windows_task_page_reviews_and_undoes_the_turn_shown",
+    "passes": true
+  },
+  {
+    "id": "state-task-plan",
+    "milestone": 17,
+    "title": "A state window's task page shows a plan's words and opens it (#134, #519)",
+    "test": "a_state_windows_task_page_shows_a_plans_words",
+    "passes": true
+  },
+  {
+    "id": "state-task-switch",
+    "milestone": 17,
+    "title": "A state window switches to another task and renames one (#134, #519)",
+    "test": "a_state_window_switches_and_renames_tasks",
+    "passes": true
+  },
+  {
     "id": "state-panel-button",
     "milestone": 17,
     "title": "A button at a narrow state window's top right hides the pane under the file and shows it (#134, #502)",

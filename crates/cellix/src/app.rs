@@ -129,6 +129,7 @@ pub(crate) mod start;
 pub(crate) mod start_page;
 mod state;
 mod state_ask;
+pub(crate) mod state_task;
 pub(crate) use state::{Behalf, Over};
 pub(crate) use state_ask::StateAsk;
 pub(crate) mod state_agents;
@@ -5824,7 +5825,8 @@ impl App {
         let searched = self.search.poll();
         let reviewed = self.review.as_mut().is_some_and(Review::poll)
             | self.poll_state_reviews()
-            | self.poll_task_page();
+            | self.poll_task_page()
+            | self.poll_state_tasks();
         let installed = self.poll_install()
             | self.poll_browser()
             | self.poll_browser_socket()
@@ -8920,6 +8922,7 @@ impl App {
             }
             self.refresh_state_reviews();
             self.refresh_task_page();
+            self.refresh_state_tasks();
         }
     }
 
@@ -12282,6 +12285,7 @@ impl App {
                     review.refresh();
                 }
                 self.refresh_task_page();
+                self.refresh_state_tasks();
             }
             Choice::Undo(commit, asked) => {
                 use cellix_review::tasks;
@@ -12301,6 +12305,7 @@ impl App {
                     review.refresh();
                 }
                 self.refresh_task_page();
+                self.refresh_state_tasks();
             }
         }
     }

@@ -1049,6 +1049,8 @@ pub enum Change {
     QuickList(QuickList),
     /// What the folder finder lists, for the window that searched (1.107).
     Folders(crate::folders::List),
+    /// This window's Task page (1.107).
+    Task(Box<crate::task::Page>),
     Branches(crate::branches::List),
     QuickPicked {
         serial: u64,
@@ -1346,6 +1348,8 @@ pub enum Action {
     },
     Quick(Quick),
     Folders(crate::folders::Press),
+    /// A press on this window's Task page (1.107).
+    Task(Box<crate::task::Press>),
     Branches(crate::branches::Press),
     Problems(crate::problems::Press),
     ReviewWith(ReviewWith),

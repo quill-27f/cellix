@@ -22,6 +22,8 @@ pub enum Over {
     Compass,
     /// Review's, while the view's Review shows a file (#134).
     Review,
+    /// An agent's task (1.107): a tab among the files', under the pages opened over it.
+    Task,
 }
 
 impl Window {
@@ -35,6 +37,8 @@ impl Window {
             Some(Over::Compass)
         } else if self.review.id.is_some() {
             Some(Over::Review)
+        } else if self.task.as_ref().is_some_and(|task| task.front) {
+            Some(Over::Task)
         } else {
             None
         }
@@ -73,6 +77,8 @@ impl Window {
                 return Some(self.close_review(replica));
             }
             Over::Setup if command == Command::CloseTab => return Some(self.close_setup(replica)),
+            Over::Task if command == Command::CloseTab => return Some(self.close_task(replica)),
+            Over::Task => "The task",
             Over::Setup => "Project setup",
             Over::Settings => "Settings",
             Over::Compass => "Compass",

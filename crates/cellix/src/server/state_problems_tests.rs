@@ -111,8 +111,9 @@ fn the_problems_list_is_the_same_on_both_routes_and_a_row_goes_there() {
     let path = core.root.join("notes.txt");
     core.app_mut()
         .put_diagnostics(path, vec![found(0, 1, "Found later")]);
-    settle(&mut core, &mut [&mut state]);
-    state.draw();
+    settle_until(&mut core, &mut [&mut state], |c| {
+        c[0].grid.text().contains("Found later")
+    });
     assert!(
         state.grid.text().contains("Found later"),
         "{}",

@@ -125,6 +125,8 @@ pub struct View {
     /// which frame windows share and a proposal waits in (codex-review, 8 on #134).
     pub(super) state_review: Option<Review>,
     pub(super) state_setup: Option<crate::setup_page::Page>,
+    /// A state window's Task page.
+    pub(super) state_task: Option<crate::agent_task::TaskPage>,
     pub(crate) draws_setup: bool,
     pub(crate) draws_previews: bool,
     /// The one picture explicitly opened beside the file in this window.
@@ -430,6 +432,7 @@ impl View {
             behalf: None,
             state_review: None,
             state_setup: None,
+            state_task: None,
             draws_setup: false,
             draws_previews: false,
             state_image: None,

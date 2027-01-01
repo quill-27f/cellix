@@ -3756,6 +3756,8 @@ mod state_start_tests;
 #[cfg(test)]
 mod state_tabs_tests;
 #[cfg(test)]
+mod state_task_page_tests;
+#[cfg(test)]
 mod state_task_tests;
 #[cfg(test)]
 mod state_tests;
