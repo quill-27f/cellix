@@ -3513,14 +3513,7 @@ impl Core {
                     .pending
                     .push(cellix_wire::state::Change::Copy { id, text });
             }
-            link.request_outline(app);
-            link.request_hints(app);
-            link.take_turns(app);
-            link.take_maps(app);
-            link.take_timeline(app);
-            link.take_offers(app);
-            link.take_change(app);
-            link.take_first_words(app);
+            link.follow(app);
             link.due(app, shared)
         });
         app.stand_for(view, was);

@@ -1383,6 +1383,18 @@ impl Link {
         Some((q.walking(), q.file_count()?))
     }
 
+    /// What a window follows of the App by itself, each time it's to be told what changed.
+    pub fn follow(&mut self, app: &mut App) {
+        self.request_outline(app);
+        self.request_hints(app);
+        self.take_turns(app);
+        self.take_maps(app);
+        self.take_timeline(app);
+        self.take_offers(app);
+        self.take_change(app);
+        self.take_first_words(app);
+    }
+
     pub fn request_outline(&mut self, app: &mut App) {
         if let Some(s) = &mut self.source {
             s.request(app);

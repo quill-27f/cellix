@@ -978,9 +978,7 @@ impl Route {
             }
             let pages = self.link.watching().collect();
             app.state_proofread(pages);
-            self.link.request_outline(app);
-            self.link.request_hints(app);
-            self.link.take_turns(app);
+            self.link.follow(app);
             self.link.ask.poll(app);
             self.link.poll_comment_delivery(app);
             app.stand_for(view, was);
