@@ -7193,6 +7193,19 @@ with scene_home.tour_root(binary) as made:
     # Once its spelling has come back, which draws its dotted marks a moment after the page.
     spelled = [["wait", 1.0], ["settled", "spelling", 60]]
     shoot("160-reading-width", spelled, WIDE_FILE, **wide)
+    # Spelling on a page in both renderers (#552). A state window isn't told what's still being
+    # checked, so its marks are given their time.
+    SPELLED = "docs/spelled.md"
+    with open(f"{ROOT}/{SPELLED}", "w") as f:
+        f.write("# Notes\n\nThis sentence has a mispelled word in it.\n\n- A list can be mispelled too\n")
+    marks = [["wait", 6.0]]
+    # Its words are painted, so the press is given its place.
+    fixes = [*marks, ["right", *(ON("mispelled", 3) if CELLS else (50, 6))], ["until", "Add to Dictionary"]]
+    for route in ("", "state-"):
+        on = {"env": {"CELLIX_STATE": "on" if route else "off"}}
+        shoot(f"177-{route}spelling", marks, SPELLED, **on)
+        shoot(f"177-{route}spelling-menu", fixes, SPELLED, **on)
+    shoot("177-state-spelling-menu-light", fixes, SPELLED, background="eff1f5", **on)
     shoot("161-reading-width-across", [["wait", 1.0], ["tip", 100, 22 if CELLS else 19, 6], ["tip", 100, 29, 4],
                                        ["wait", 0.5]], WIDE_FILE, **wide)
     shoot("162-reading-width-note", spelled, NOTE_FILE, background="eff1f5", **wide)

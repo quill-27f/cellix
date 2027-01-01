@@ -558,6 +558,7 @@ pub fn says(command: Command) -> bool {
             | Command::PutBackKeptEdits
             | Command::RestartServer
             | Command::ReviewPass
+            | Command::ToggleSpelling
             | Command::TryReview
     )
 }
@@ -656,6 +657,7 @@ pub fn runs(command: Command) -> Runs {
         | SmallerInterface
         | ResetInterfaceSize
         | TogglePageLineNumbers
+        | ToggleSpelling
         | AbortMerge
         | CopyReview
         | OpenTranscript
@@ -683,8 +685,8 @@ pub fn runs(command: Command) -> Runs {
         | CompassAsk | CompassWhyFile | ZoomIn | ZoomOut | ResetZoom | ShowComments | ShowInbox
         | ShowWorkspaces | ShowMachine | ShowPorts | RunCell | ClearOutputs | RunAllCells
         | InterruptKernel | RestartKernel | ShowGuide | CommentPage | AskPage | AnchorNext
-        | AnchorPrevious | NewDocument | ToggleTracking | ToggleSpelling | ReviewPreviousTurn
-        | ReviewWith | ReviewWaiting | ReviewRemoteDoc | ShowAgentTask | Commit | NextWorkspace
+        | AnchorPrevious | NewDocument | ToggleTracking | ReviewPreviousTurn | ReviewWith
+        | ReviewWaiting | ReviewRemoteDoc | ShowAgentTask | Commit | NextWorkspace
         | PreviousWorkspace | NewWorktree | ShowAllTurns | FindAllTurns | RenamePaneTab
         | SplitSideRight | SplitSideDown | ZoomSplit | LayoutMenu | Layout(..) | SaveLayout
         | ManageLayouts | NextLayout | PreviousLayout | SwitchBranch | OpenRecent | RunTask

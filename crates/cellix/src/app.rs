@@ -2939,8 +2939,8 @@ pub struct App {
     /// Checks spelling and grammar, started when a page first needs it.
     spell: Option<crate::spell::Spell>,
     spell_on: bool,
-    /// When the text last changed, so checks wait for a pause.
-    last_edit: (u64, std::time::Instant),
+    /// The documents state windows have open, whose words are checked as a page's in front are.
+    state_pages: Vec<cellix_wire::state::ObjectId>,
     /// Where pieces of LaTeX built for pages are kept, and what builds them.
     built_folder: PathBuf,
     snippets: Option<crate::snippets::Worker>,
@@ -3175,7 +3175,7 @@ impl App {
             kept_names: std::collections::BTreeMap::new(),
             spell: None,
             spell_on: cfg!(not(test)) && settings.spell_check != Some(false),
-            last_edit: (0, std::time::Instant::now()),
+            state_pages: Vec::new(),
             built_folder: crate::snippets::default_folder(),
             snippets: None,
             snippet_limit: crate::snippets::LIMIT,
@@ -4329,11 +4329,11 @@ impl App {
     /// text to wait for (`CELLIX_SCREEN_TEXT`, beside which the loop writes it): "spelling"
     /// while the page in front is checked, whose marks come a moment after the page.
     pub fn settling(&self) -> Vec<&'static str> {
-        let Some(editor) = self.editors.get(self.active()) else {
-            return Vec::new();
+        let waits = |i: usize| {
+            let editor = &self.editors[i];
+            editor.spelled != Some(editor.buffer.revision())
         };
-        let checks = self.spell_on && editor.rendered && editor.dialect().is_writing();
-        if checks && editor.spelled != Some(editor.buffer.revision()) {
+        if self.spell_on && self.proofread().into_iter().any(waits) {
             vec!["spelling"]
         } else {
             Vec::new()
@@ -4355,33 +4355,51 @@ impl App {
                 changed = true;
             }
         }
-        let Some(editor) = self.editors.get(self.active()) else {
-            return changed;
-        };
-        let revision = editor.buffer.revision();
-        if self.last_edit.0 != revision {
-            self.last_edit = (revision, std::time::Instant::now());
+        for index in self.proofread() {
+            let editor = &mut self.editors[index];
+            let revision = editor.buffer.revision();
+            if editor.edited.0 != revision {
+                editor.edited = (revision, std::time::Instant::now());
+            }
+            let due = editor.checked != revision + 1
+                && (revision == 0 || editor.edited.1.elapsed() >= PAUSE);
+            let Some(file) = editor.buffer.path().filter(|_| due).map(Path::to_path_buf) else {
+                continue;
+            };
+            let (text, source) = (editor.buffer.text(), editor.prose_source());
+            let spell = self
+                .spell
+                .get_or_insert_with(|| crate::spell::Spell::start(Settings::words_file()));
+            spell.check(file, revision, text, source);
+            editor.checked = revision + 1;
         }
-        let due = editor.rendered
-            && editor.dialect().is_writing()
-            && editor.checked != revision + 1
-            && self.last_edit.1.elapsed()
-                >= if revision == 0 {
-                    Default::default()
-                } else {
-                    PAUSE
-                };
-        let Some(file) = editor.buffer.path().filter(|_| due).map(Path::to_path_buf) else {
-            return changed;
-        };
-        let (text, source) = (editor.buffer.text(), editor.prose_source());
-        let spell = self
-            .spell
-            .get_or_insert_with(|| crate::spell::Spell::start(Settings::words_file()));
-        spell.check(file, revision, text, source);
-        let active = self.active();
-        self.editors[active].checked = revision + 1;
         changed
+    }
+
+    /// Adds a word to the dictionary, and takes it off what's marked everywhere.
+    fn learn(&mut self, word: &str) {
+        if let Some(spell) = &self.spell {
+            spell.learn(word);
+        }
+        for editor in &mut self.editors {
+            editor.forget_issues(word);
+        }
+    }
+
+    /// The pages whose words are checked: the one in front here, and those the state windows
+    /// have open.
+    fn proofread(&self) -> Vec<usize> {
+        let active =
+            Some(self.active()).filter(|i| self.editors.get(*i).is_some_and(|e| e.rendered));
+        let pages = self
+            .state_pages
+            .iter()
+            .filter_map(|id| self.state_index(*id));
+        let mut all: Vec<_> = active.into_iter().chain(pages).collect();
+        all.sort_unstable();
+        all.dedup();
+        all.retain(|i| self.editors[*i].dialect().is_writing());
+        all
     }
 
     fn active_file(&self) -> Option<PathBuf> {
@@ -5537,10 +5555,9 @@ impl App {
     /// wakes it.
     pub fn soon(&self) -> bool {
         let spell = self.spell_on
-            && self.editors.get(self.active()).is_some_and(|editor| {
-                editor.rendered
-                    && editor.dialect().is_writing()
-                    && editor.checked != editor.buffer.revision() + 1
+            && self.proofread().into_iter().any(|i| {
+                let editor = &self.editors[i];
+                editor.checked != editor.buffer.revision() + 1
             });
         let pan_hint = self.dock.pan_hint.is_some() && !self.dock.pan_hint_done;
         self.pending_ask.is_some()
@@ -28894,32 +28911,16 @@ impl App {
             items.push(run("Show Page", Command::MarkdownPreview));
         }
         if editor.rendered {
-            if let Some(issue) = editor.issue_at_caret() {
-                let word = editor.words_in(issue.start, issue.end);
-                for fix in &issue.fixes {
-                    let shown = if fix.is_empty() {
-                        "Remove"
-                    } else {
-                        fix.as_str()
-                    };
-                    let action = MenuAction::Fix {
-                        editor: editor.object,
-                        revision: editor.buffer.revision(),
-                        start: issue.start,
-                        end: issue.end,
-                        text: fix.clone(),
-                    };
-                    items.push(MenuItem::new(shown.to_string(), action));
-                }
-                if issue.spelling {
-                    items.push(
-                        MenuItem::new("Add to Dictionary", MenuAction::Learn(word)).after_rule(),
-                    );
-                }
-                let last = items.last_mut();
-                if let Some(item) = last.filter(|_| !issue.spelling) {
-                    item.rule = false;
-                }
+            if let Some((issue, found)) = editor.issue_at_caret().zip(editor.flagged()) {
+                let fix = |i: usize| MenuAction::Fix {
+                    editor: editor.object,
+                    revision: editor.buffer.revision(),
+                    start: issue.start,
+                    end: issue.end,
+                    text: issue.fixes[i].clone(),
+                };
+                let learn = MenuAction::Learn(found.word.clone());
+                items.extend(cellix_components::page_menu::spelling(&found, fix, learn));
             }
             items.extend(cellix_components::page_menu::items(
                 editor.menu_about(notebook),
@@ -29214,14 +29215,7 @@ impl App {
                 }
             }
             MenuAction::Task(act) => self.run_task_act(act),
-            MenuAction::Learn(word) => {
-                if let Some(spell) = &self.spell {
-                    spell.learn(&word);
-                }
-                for editor in &mut self.editors {
-                    editor.forget_issues(&word);
-                }
-            }
+            MenuAction::Learn(word) => self.learn(&word),
             MenuAction::InPane(name, argv) => {
                 let root = self.workspace.root().to_path_buf();
                 self.start_session(&name, &argv, &[], &root);
@@ -40551,8 +40545,9 @@ mod tests {
     fn comment_is_attached_to_line() {
         let (dir, mut app) = reviewed();
         app.run(Command::OpenDiff);
+        // On its line's number: a press on the words themselves only places the caret.
         let (x, y) = find(&screen(&app), "CHANGED");
-        app.handle(mouse(MouseKind::Left, x, y));
+        app.handle(mouse(MouseKind::Left, x - 2, y));
         typed(&mut app, "why this");
         enter(&mut app);
         let comment = app.comments.lock().unwrap()[0].clone();

@@ -29,6 +29,29 @@ pub enum Pick {
     Tool(Tool),
 }
 
+/// What the spell check found at a place on a page.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Flagged {
+    pub word: String,
+    pub spelling: bool,
+    pub fixes: Vec<String>,
+}
+
+/// The rows that come first where the spell check found something: what it could be instead,
+/// and for a word spelled wrong the dictionary.
+pub fn spelling<A: Choice>(found: &Flagged, fix: impl Fn(usize) -> A, learn: A) -> Vec<Item<A>> {
+    let mut items: Vec<_> = (found.fixes.iter().enumerate())
+        .map(|(i, words)| {
+            let shown = if words.is_empty() { "Remove" } else { words };
+            Item::new(shown.to_string(), fix(i))
+        })
+        .collect();
+    if found.spelling {
+        items.push(Item::new("Add to Dictionary", learn).after_rule());
+    }
+    items
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct About {
     pub selected: bool,

@@ -20,13 +20,23 @@ pub struct Target {
     revision: u64,
     text: Rc<str>,
     selection: (super::Place, super::Place),
-    pick: Pick,
+    pick: Chosen,
+}
+
+/// A row of the menu, or what the spell check put over them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Chosen {
+    Page(Pick),
+    /// What could be there instead, by its place among those.
+    Fix(usize),
+    /// Adds the word there to the dictionary.
+    Learn,
 }
 
 impl Target {
     pub fn keys(&self) -> Option<&'static str> {
         match self.pick {
-            Pick::Run(command) => crate::commands::keys_of(command),
+            Chosen::Page(Pick::Run(command)) => crate::commands::keys_of(command),
             _ => None,
         }
     }
@@ -157,20 +167,26 @@ impl Window {
         }
         let open = &self.page.open[&(pane, id)];
         let text: Rc<str> = text.into();
-        let items = page_menu::items(
-            open.page.menu_about(),
-            self.size.0 < page_menu::DOCK_WIDTH,
-            |pick| {
-                LinkPick::Page(Target {
-                    pane,
-                    id,
-                    revision: doc.head.revision,
-                    text: text.clone(),
-                    selection: open.at,
-                    pick,
-                })
-            },
-        );
+        let choice = |pick| {
+            LinkPick::Page(Target {
+                pane,
+                id,
+                revision: doc.head.revision,
+                text: text.clone(),
+                selection: open.at,
+                pick,
+            })
+        };
+        let docked = self.size.0 < page_menu::DOCK_WIDTH;
+        let mut items = match open.page.flagged() {
+            Some(found) => {
+                page_menu::spelling(&found, |i| choice(Chosen::Fix(i)), choice(Chosen::Learn))
+            }
+            None => Vec::new(),
+        };
+        items.extend(page_menu::items(open.page.menu_about(), docked, |pick| {
+            choice(Chosen::Page(pick))
+        }));
         let (items, at) = if let Some(link) = link {
             let leading = page_menu::link(
                 link.kind,
@@ -208,7 +224,7 @@ impl Window {
         {
             return true;
         }
-        let why = if target.pick == Pick::Run(Command::AddComment) {
+        let why = if target.pick == Chosen::Page(Pick::Run(Command::AddComment)) {
             "The selection changed. Open the menu again"
         } else {
             "The page changed. Open the menu again"
@@ -227,13 +243,23 @@ impl Window {
         if !self.check_page(replica, &target) {
             return Vec::new();
         }
-        let insert = match target.pick {
+        let pick = match target.pick {
+            Chosen::Page(pick) => pick,
+            Chosen::Fix(index) => return self.page_insert(replica, Insert::Fix(index)),
+            Chosen::Learn => {
+                let Some(found) = self.page_shown().and_then(|p| p.flagged()) else {
+                    return Vec::new();
+                };
+                return self.act_on(replica, target.id, Action::Learn(found.word));
+            }
+        };
+        let insert = match pick {
             Pick::Run(Command::Cut | Command::Copy) => {
                 let Some(copy) = self.copy(replica) else {
                     return Vec::new();
                 };
                 let mut out = vec![copy];
-                if target.pick == Pick::Run(Command::Cut) {
+                if pick == Pick::Run(Command::Cut) {
                     out.extend(self.type_text(replica, "", false));
                 }
                 return out;

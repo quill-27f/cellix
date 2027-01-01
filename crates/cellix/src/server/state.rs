@@ -111,6 +111,8 @@ struct Watched {
     cells: Option<state_notebook::Told>,
     /// What it holds of a paper's project (1.107).
     paper: Option<state_paper::Told>,
+    /// What it holds of the spell check (1.107): the revision, and how many it was told.
+    spelling: Option<(u64, usize)>,
 }
 
 impl Watched {
@@ -1013,6 +1015,7 @@ impl Link {
                     search: None,
                     cells: None,
                     paper: None,
+                    spelling: None,
                 },
             );
         }
@@ -1105,6 +1108,7 @@ impl Link {
             watched.coloured = None;
             watched.diagnostics = None;
             watched.problem_words = None;
+            watched.spelling = None;
             watched.edited = None;
             watched.folds = Default::default();
             watched.need.clear();
@@ -1190,6 +1194,11 @@ impl Link {
         }
     }
 
+    /// The documents its windows have open.
+    pub(super) fn watching(&self) -> impl Iterator<Item = ObjectId> {
+        self.watched.keys().copied()
+    }
+
     pub fn watch_figures(&mut self, watch: cellix_wire::figures::Watch) {
         if let Some(view) = &mut self.preview {
             view.figures.watch(watch);
@@ -1237,6 +1246,7 @@ impl Link {
             search: None,
             cells: None,
             paper: None,
+            spelling: None,
         });
         if watch.generation < entry.generation {
             return;
@@ -1729,6 +1739,16 @@ impl Link {
                 && let Some(paper) = state_paper::changed(*id, &read, &mut watched.paper)
             {
                 changes.push(Change::Paper(Box::new(paper)));
+            }
+            // Words learnt since leave fewer at the same revision.
+            if self.notebooks
+                && let Some(found) = app.state_spelling(*id)
+            {
+                let told = (found.revision, found.flags.len());
+                if watched.spelling.map_or(told.1 > 0, |held| held != told) {
+                    watched.spelling = Some(told);
+                    changes.push(Change::Spelling(found));
+                }
             }
             watched.revision = Some(now);
             watched.lines = buffer.rope().len_lines() as u32;
@@ -3152,6 +3172,9 @@ impl Link {
                         .map_err(|why| (Outcome::Rejected, why))
                 }
             }
+            Action::Learn(word) => app
+                .state_learn(&word)
+                .map_err(|why| (Outcome::Rejected, why)),
             Action::CommentLine(note)
                 if self.review.around && matches!(self.shows.over(), Some(Over::Review)) =>
             {

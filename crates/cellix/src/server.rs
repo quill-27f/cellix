@@ -3454,6 +3454,11 @@ impl Core {
             .flat_map(|link| link.programs.watching())
             .collect();
         self.app.state_count(&watched);
+        let pages = (self.clients.iter())
+            .filter_map(|c| c.state.as_ref())
+            .flat_map(|link| link.watching())
+            .collect();
+        self.app.state_proofread(pages);
     }
 
     fn look_for_state(&mut self, now: Instant) -> bool {

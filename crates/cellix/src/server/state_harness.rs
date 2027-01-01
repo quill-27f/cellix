@@ -958,6 +958,8 @@ impl Route {
                 let copy = cellix_wire::state::Change::Copy { id, text };
                 self.link.programs.pending.push(copy);
             }
+            let pages = self.link.watching().collect();
+            app.state_proofread(pages);
             self.link.request_outline(app);
             self.link.request_hints(app);
             self.link.take_turns(app);

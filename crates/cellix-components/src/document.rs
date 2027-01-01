@@ -44,11 +44,17 @@ pub enum Insert {
     Cells(cellix_core::cells::CellEdit),
     ImageWidth(u32),
     RemoveImage,
+    /// What the spell check would put at the caret, by its place among those.
+    Fix(usize),
     /// A notebook's cell, of code or of words, after the one the caret is in.
     Cell {
         code: bool,
     },
 }
+
+/// The longest text a window lays out as a page, in bytes. It's laid out from its first line, all
+/// of it held, so a longer one is its source.
+pub const MOST: u64 = 256 << 10;
 
 /// Opens documents as pages.
 pub trait Documents: Debug {
@@ -96,6 +102,13 @@ pub trait Document: Debug {
 
     /// What a paper's page needs beside its text. None for any other file.
     fn set_paper(&mut self, _paper: Option<&Rc<cellix_wire::paper::Paper>>) {}
+
+    /// What the spell check found in the text last `set`. It shows until that text changes.
+    fn set_spelling(&mut self, _found: &Rc<cellix_wire::state::Spelling>) {}
+    /// What the spell check found at the caret, if anything.
+    fn flagged(&self) -> Option<crate::page_menu::Flagged> {
+        None
+    }
 
     /// A press on row `y`, where the whole row is one: the file it names, by its path from
     /// this one's folder, or None once the page has done it, as a paper's preamble opens.

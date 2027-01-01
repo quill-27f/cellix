@@ -15,14 +15,10 @@ use cellix_wire::figures::{self, Want};
 use cellix_wire::state::{Edited, Lines, ObjectId};
 
 use super::{Doc, Out, Place, Window};
-use crate::document::{Document, Documents, Edit};
+use crate::document::{Document, Documents, Edit, MOST};
 use crate::margin;
 use crate::state::replica::Replica;
 use crate::theme::Theme;
-
-/// The longest text laid out as a page, in bytes. It's laid out from its first line, all of it
-/// held, so a longer one is its source.
-const MOST: u64 = 256 << 10;
 
 /// Which layout of a page was actually shown. Another batch can be drawn
 /// under a press before the terminal has put it on the screen.
@@ -326,6 +322,13 @@ impl Window {
         // Also seed a second pane opened on this document at the same width.
         // Its visible set can be identical to the one already requested.
         (open.page).set_paper(replica.doc(id).and_then(|d| d.paper.as_ref()));
+        // Only for the text it was found in: the page drops it itself once that changes.
+        if let Some(found) = replica.doc(id).and_then(|d| d.spelling.as_ref())
+            && found.revision == doc.head.revision
+            && !self.prediction.waits(id)
+        {
+            open.page.set_spelling(found);
+        }
         for (want, picture, note) in &self.page.shown {
             if want.id == id && want.revision == doc.head.revision {
                 (open.page).set_figure(want.slot, *picture, note.clone());

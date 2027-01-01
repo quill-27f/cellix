@@ -3339,6 +3339,16 @@ fn golden_paper() -> Vec<Either> {
                     style: "unsrt".into(),
                     references: vec![pair("knuth84", "Knuth. 1984. The TeXbook.")],
                 })),
+                Change::Spelling(cellix_wire::state::Spelling {
+                    id: 33,
+                    revision: 6,
+                    flags: vec![cellix_wire::state::Flag {
+                        start: 20,
+                        end: 29,
+                        spelling: true,
+                        fixes: vec!["misspelled".into()],
+                    }],
+                }),
                 Change::ProblemWords {
                     id: 33,
                     revision: 6,
@@ -4522,6 +4532,13 @@ fn golden_marks() -> Vec<Either> {
             target: 14,
             revision: 5,
             action: Action::CommentLine(LineNote::Open { line: 5 }),
+        })),
+        Either::Client(ClientMsg::Act(Act {
+            epoch: 3,
+            serial: 16,
+            target: 12,
+            revision: 5,
+            action: Action::Learn("cellix".into()),
         })),
         Either::Client(ClientMsg::Act(Act {
             epoch: 3,

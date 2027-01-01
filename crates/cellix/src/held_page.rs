@@ -14,12 +14,14 @@ use cellix_core::diagram::TEMPLATES;
 use cellix_core::{Buffer, Rope, Selection};
 use cellix_doc::latex::{Counters, Macro, Project, Theorem};
 use cellix_doc::notebook::{Cells, Output, Shown};
+use cellix_doc::prose::Issue;
 use cellix_input::{Command, Format};
 use cellix_lang::Registry;
 use cellix_render::{Grid, Measure, Rect};
 use cellix_review::LineChange;
 use cellix_wire::notebook::{Cell, Kind, digest};
 use cellix_wire::paper::{self, Paper};
+use cellix_wire::state::Spelling;
 
 use crate::editor::{Editor, Marks};
 use crate::rendered::{Dialect, Target};
@@ -149,6 +151,7 @@ struct HeldPage {
     name: PathBuf,
     notebook: Option<Rc<Notebook>>,
     paper: Option<Rc<Paper>>,
+    spelling: Option<Rc<Spelling>>,
     measure: Rc<dyn Measure>,
     editor: Editor,
     /// The lines with open comments, counting from one.
@@ -192,6 +195,7 @@ impl HeldPage {
             name,
             notebook: None,
             paper: None,
+            spelling: None,
             comments: Vec::new(),
             measure,
             editor,
@@ -263,6 +267,10 @@ impl Document for HeldPage {
         editor.keep_zoom(self.editor.zoom_asked());
         editor.page_line_numbers = self.editor.page_line_numbers;
         editor.selections = std::mem::take(&mut self.editor.selections);
+        editor.issues = (
+            editor.buffer.revision(),
+            self.editor.current_issues().to_vec(),
+        );
         self.editor = editor;
         self.tell();
     }
@@ -286,6 +294,31 @@ impl Document for HeldPage {
             self.notebook = notebook.cloned();
             self.tell();
         }
+    }
+
+    fn set_spelling(&mut self, found: &Rc<Spelling>) {
+        if self
+            .spelling
+            .as_ref()
+            .is_some_and(|held| Rc::ptr_eq(held, found))
+        {
+            return;
+        }
+        let issues = (found.flags.iter())
+            .map(|flag| Issue {
+                start: self.char(flag.start),
+                end: self.char(flag.end),
+                message: String::new(),
+                fixes: flag.fixes.clone(),
+                spelling: flag.spelling,
+            })
+            .collect();
+        self.editor.issues = (self.editor.buffer.revision(), issues);
+        self.spelling = Some(found.clone());
+    }
+
+    fn flagged(&self) -> Option<cellix_components::page_menu::Flagged> {
+        self.editor.flagged()
     }
 
     fn set_paper(&mut self, paper: Option<&Rc<Paper>>) {
@@ -498,6 +531,14 @@ impl Document for HeldPage {
                 }
                 Insert::ImageWidth(width) => editor.set_image_width(width),
                 Insert::RemoveImage => editor.remove_image(),
+                Insert::Fix(index) => {
+                    let found = editor.issue_at_caret().and_then(|issue| {
+                        Some((issue.start, issue.end, issue.fixes.get(index)?.clone()))
+                    });
+                    if let Some((start, end, words)) = found {
+                        editor.apply_fix(start, end, &words);
+                    }
+                }
                 Insert::Cell { code } => editor.insert_cell(code),
                 Insert::Diagram(index) => {
                     if let Some((_, language, source)) = TEMPLATES.get(index) {

@@ -12534,3 +12534,17 @@ written, whose message covered the words it looks for, so it now waits for the r
   the count of files it has no room for, and the row under Review's tab is grey on plain cells, its ▸ clear of the edge.
   The "Comment on line N" box covers parts of buttons in both renderers, as every box at the top does: left as it is.
 - App tests on the state route have a plan's buttons answer as a test without waits expects, and select in the window.
+
+## 2027-01-01: Misspelled words marked on a state window's pages (#552)
+
+- A page in a state window has the spell check's dotted marks, and a right click on one offers its corrections and Add to
+  Dictionary first, as in the editor. The server checks every document a window has open, once typing pauses, and sends
+  where the words stand (`Change::Spelling`, 1.107); typing takes the marks away at once until it's checked again.
+  The dictionary is that of the machine the workspace is on (`Action::Learn`).
+- Document: Toggle Spell Check is in the command palette of a state window.
+- The two renderers share the menu's rows, and each document now waits for its own pause in the typing: before, one open
+  beside another shared a clock.
+- Pictures `177-*`: the two renderers are the same but for 30 pixels, in dark with the menu open and without it.
+- `comment_is_attached_to_line` pressed on a line's words to comment on it, which only worked by the fault #550 fixed (the
+  first letters counted as the line's number): it presses the number now.
+- Not done: a state window doesn't say that spelling is still being checked (`App::settling`), which only the tour reads.

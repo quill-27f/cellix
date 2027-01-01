@@ -30466,6 +30466,34 @@
     "passes": true
   },
   {
+    "id": "state-page-spelling",
+    "milestone": 17,
+    "title": "A page in a state window marks misspelled words, and its menu corrects them (#552)",
+    "test": "a_state_page_marks_a_misspelled_word_and_its_menu_fixes_it",
+    "passes": true
+  },
+  {
+    "id": "state-page-dictionary",
+    "milestone": 17,
+    "title": "Add to Dictionary on a state page takes the word's marks away in every window (#552)",
+    "test": "a_word_added_to_the_dictionary_loses_its_marks_in_every_state_window",
+    "passes": true
+  },
+  {
+    "id": "state-page-spelling-typed",
+    "milestone": 17,
+    "title": "Typing on a state page takes the spell check's marks away until it's checked again (#552)",
+    "test": "a_letter_typed_on_a_state_page_takes_the_spell_checks_marks_until_its_checked_again",
+    "passes": true
+  },
+  {
+    "id": "state-spelling-toggle",
+    "milestone": 17,
+    "title": "A state window's palette turns the spell check off and on, and says which (#552)",
+    "test": "spell_check_is_turned_off_from_a_state_windows_palette_and_says_so",
+    "passes": true
+  },
+  {
     "id": "state-rename",
     "milestone": 17,
     "title": "Rename Symbol changes open and closed files from a state window (#529)",

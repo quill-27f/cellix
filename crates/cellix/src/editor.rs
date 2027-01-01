@@ -295,6 +295,8 @@ pub struct Editor {
     pub issues: (u64, Vec<Issue>),
     /// The revision last sent to be checked.
     pub checked: u64,
+    /// The revision last seen, and since when: a check waits for a pause in the typing.
+    pub edited: (u64, std::time::Instant),
     /// The revision whose spelling and grammar have come back, once any have.
     pub spelled: Option<u64>,
     /// Where built pieces of LaTeX are kept.
@@ -710,6 +712,7 @@ impl Editor {
             issues: (0, Vec::new()),
             checked: 0,
             spelled: None,
+            edited: (0, std::time::Instant::now()),
             built: None,
             wanted: RefCell::default(),
             quoted: RefCell::default(),
@@ -4777,7 +4780,7 @@ impl Editor {
     }
 
     /// What's wrong with this revision of the text.
-    fn current_issues(&self) -> &[Issue] {
+    pub fn current_issues(&self) -> &[Issue] {
         if self.issues.0 == self.buffer.revision() {
             &self.issues.1
         } else {
@@ -4798,6 +4801,16 @@ impl Editor {
         let head = self.selections.primary().head;
         let holds = |issue: &&Issue| issue.start <= head && head <= issue.end;
         self.current_issues().iter().find(holds)
+    }
+
+    /// The same with its words, as the page's menu offers it.
+    pub fn flagged(&self) -> Option<cellix_components::page_menu::Flagged> {
+        let issue = self.issue_at_caret()?;
+        Some(cellix_components::page_menu::Flagged {
+            word: self.words_in(issue.start, issue.end),
+            spelling: issue.spelling,
+            fixes: issue.fixes.clone(),
+        })
     }
 
     /// The words of a range of the document.

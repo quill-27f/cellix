@@ -817,6 +817,18 @@
   "177-code-comment-mark": {
     "'/// Refuses work once it's full, so a fast producer can't outrun its c' left of a line": 2
   },
+  "177-spelling-menu": {
+    "'A stcanbem spled' left of a line": 0,
+    "'mspe misspelled' left of a line": 0
+  },
+  "177-state-spelling-menu": {
+    "'A stcanbem spled' left of a line": 0,
+    "'mspe misspelled' left of a line": 0
+  },
+  "177-state-spelling-menu-light": {
+    "'A stcanbem spled' left of a line": 0,
+    "'mspe misspelled' left of a line": 0
+  },
   "19-dialog": {
     "'/// Refuses work once it's full, so a fast producer can't outrun its' left of a line": 2,
     "'ull> {' right of a line": 2
@@ -3354,6 +3366,16 @@
   },
   "cells-177-code-comment-mark": {
     "'◆' right of a line": 2
+  },
+  "cells-177-spelling-menu": {
+    "'This sentence has a mis' above a line": 7,
+    "'This sentence has a mis' left of a line": 4,
+    "'• A list can be mispell' above a line": 7
+  },
+  "cells-177-state-spelling-menu": {
+    "'This sentence has a mis' above a line": 7,
+    "'This sentence has a mis' left of a line": 4,
+    "'• A list can be mispell' above a line": 7
   },
   "cells-201-compass-side-tracked": {
     "'[Yes, record it]' left of a line": 7,

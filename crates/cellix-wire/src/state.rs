@@ -851,6 +851,27 @@ pub enum LanguageAnswer {
     Unknown(rmpv::Value),
 }
 
+/// Words on a page the spell check would have changed, by where they stand in the document.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Flag {
+    /// In bytes.
+    pub start: u64,
+    pub end: u64,
+    /// A word spelled wrong, which the dictionary can take; otherwise grammar.
+    pub spelling: bool,
+    /// What it could be instead.
+    pub fixes: Vec<String>,
+}
+
+/// What the spell check found in a document at a revision, in the place of what it found
+/// before (`Change::Spelling`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Spelling {
+    pub id: ObjectId,
+    pub revision: u64,
+    pub flags: Vec<Flag>,
+}
+
 /// Where a file's code folds (`Change::Folds`).
 pub const FOLDS_SINCE: u16 = 107;
 
@@ -1191,6 +1212,8 @@ pub enum Change {
     Notebook(crate::notebook::Cells),
     /// The same of a watched paper, as it is now (1.107).
     Paper(Box<crate::paper::Paper>),
+    /// What the spell check found in a watched document (1.107).
+    Spelling(Spelling),
     /// What the first problem on each watched line says, for the status row, in the place of
     /// those sent before (1.107).
     ProblemWords {
@@ -1589,6 +1612,8 @@ pub enum Action {
     CommentPage(crate::preview::Note),
     /// The same on a line of a diff page, or an answer to a suggestion there (1.107).
     CommentLine(crate::review::LineNote),
+    /// Adds a word to the dictionary of the machine the workspace is on (1.107).
+    Learn(String),
     /// As `Command` on a document, with the window's own selection in it, in bytes, as `Edit`
     /// counts them: the command works there (1.107).
     CommandAt {
