@@ -30431,6 +30431,13 @@
     "passes": true
   },
   {
+    "id": "state-review-list-place",
+    "milestone": 17,
+    "title": "Review's list has the sidebar's place in a state window with no room for both, and gives it back (#549)",
+    "test": "a_state_reviews_list_stands_where_the_sidebar_is_when_both_dont_fit",
+    "passes": true
+  },
+  {
     "id": "state-rename",
     "milestone": 17,
     "title": "Rename Symbol changes open and closed files from a state window (#529)",

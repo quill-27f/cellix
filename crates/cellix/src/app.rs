@@ -5557,6 +5557,8 @@ impl App {
     }
 
     pub fn poll(&mut self) -> bool {
+        #[cfg(test)]
+        self.route.polling.set(true);
         // The tour's made-up machine, and the PTY test's, for the sign (#381).
         #[cfg(debug_assertions)]
         let scene = self.scene_totals();
@@ -15142,6 +15144,11 @@ impl App {
 
     /// The side pane's rectangle, title row included.
     fn dock_area(&self) -> Option<Rect> {
+        // A test on the state route asks where the window it looks at has its pane (#134).
+        #[cfg(test)]
+        if let Some(area) = self.route.pane_area() {
+            return area;
+        }
         if self.agents_layout() {
             let rail = self.agents_rail();
             return Some(Rect::new(

@@ -143,6 +143,7 @@ fn a_dark_window_wears_herdrs_graphite() {
     // At the foot, once the hint about the pane has gone, what says so is in that colour, and
     // the file's details stay quiet.
     app.say("");
+    app.route.unsay();
     let grid = screen(&app);
     let foot = grid.height() - 1;
     let said = place_of(&grid, "An agent needs you")

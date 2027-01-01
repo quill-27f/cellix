@@ -886,6 +886,40 @@ fn colours_wait_for_the_rows_after_a_page_is_let_go_of() {
     assert!(any(&client));
 }
 
+/// In a window with no room for the sidebar and Review's list, the list has the sidebar's place
+/// while Review is up, as on frames: test runs and what to compare with are only there. Ctrl+B
+/// brings the sidebar over it, and it's back once Review closes.
+#[test]
+fn a_state_reviews_list_stands_where_the_sidebar_is_when_both_dont_fit() {
+    let (_dir, mut core, _) = repo(4, 4);
+    let mut a = StateClient::attach(&mut core, (120, 30));
+    settle(&mut core, &mut [&mut a]);
+    assert!(a.state.window.layout().tree.is_some());
+    open_review(&mut core, &mut a);
+    settle(&mut core, &mut [&mut a]);
+    assert!(text_of(&a.grid).contains("CHANGES"), "{}", a.grid.text());
+    assert!(a.state.window.layout().tree.is_none());
+    a.key(Key::Char('b'), true);
+    settle(&mut core, &mut [&mut a]);
+    assert!(a.state.window.layout().tree.is_some());
+    a.key(Key::Char('b'), true);
+    settle(&mut core, &mut [&mut a]);
+    assert!(text_of(&a.grid).contains("CHANGES"), "{}", a.grid.text());
+    a.key(Key::Char('b'), true);
+    settle(&mut core, &mut [&mut a]);
+
+    // Closed while the list has its place, the sidebar comes back by itself.
+    let mut b = StateClient::attach(&mut core, (120, 30));
+    settle(&mut core, &mut [&mut b]);
+    open_review(&mut core, &mut b);
+    settle(&mut core, &mut [&mut b]);
+    assert!(b.state.window.layout().tree.is_none());
+    b.key(Key::Char('w'), true);
+    settle(&mut core, &mut [&mut b]);
+    assert!(b.state.window.review.id.is_none());
+    assert!(b.state.window.layout().tree.is_some());
+}
+
 /// Only the selected diff's rows travel, but the list, count and the file after
 /// it belong to the same window and every changed file must be reachable.
 #[test]

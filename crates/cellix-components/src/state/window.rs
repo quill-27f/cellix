@@ -902,6 +902,7 @@ impl Window {
     }
 
     fn lay_out(&mut self) {
+        self.take_sidebar_back();
         let layout = self.layout();
         for (pane, area) in self.panes.iter_mut().zip(layout.panes) {
             pane.set_area(area);

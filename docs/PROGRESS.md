@@ -12514,3 +12514,7 @@ written, whose message covered the words it looks for, so it now waits for the r
 - What's selected in a terminal of a state window is copied as it's let go of, as in the editor, and Shift+click takes its
   end further. Find's bar and the buttons by selected output stood a column left of the editor's, and the match Find is
   on had no outline (`terminal::ring_match`, now shared).
+- In a state window of about 95 to 125 columns Review had no list, so its test runs, evidence and what to compare with
+  couldn't be reached. Its list has the sidebar's place there, as on frames, and gives it back once Review closes (#549).
+- The App suite on the state route: 3,138 pass and 981 fail (3,073 and 1,033 before). Most of what's left asks the old
+  window for what the new one holds. Its helpers now ask the window for the side pane's place and for a whole answer.

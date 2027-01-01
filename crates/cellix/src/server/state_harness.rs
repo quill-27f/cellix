@@ -560,6 +560,8 @@ pub(crate) struct RouteCell {
     pub(crate) hold_picture: bool,
     /// The route is taking a turn: what the App does meanwhile is the server's own.
     busy: std::cell::Cell<bool>,
+    /// The App is polling, which is the server's own work too.
+    pub(crate) polling: std::cell::Cell<bool>,
     route: std::cell::RefCell<Option<Box<Route>>>,
 }
 
@@ -593,6 +595,20 @@ impl RouteCell {
             return None;
         }
         self.route.borrow().as_ref().map(|r| read(&r.client.window))
+    }
+
+    /// Where the window's side pane stands, its tab row included: None while the App is at the
+    /// server's own work, on the frame route, or before the window has drawn.
+    pub(crate) fn pane_area(&self) -> Option<Option<cellix_render::Rect>> {
+        if !self.on || self.busy.get() || self.polling.get() {
+            return None;
+        }
+        let route = self.route.try_borrow().ok()?;
+        let side = route.as_ref()?.client.window.layout().side;
+        Some(side.map(|side| cellix_render::Rect {
+            h: side.body.bottom() - side.tabs.y,
+            ..side.tabs
+        }))
     }
 
     pub(crate) fn quick_walk(&self) -> Option<(bool, usize)> {
@@ -634,6 +650,13 @@ impl RouteCell {
                     .id,
             );
             window.side.bring();
+        }
+    }
+
+    /// Takes back what the window's foot says, as `app.say("")` does on the frame route.
+    pub(crate) fn unsay(&mut self) {
+        if let Some(r) = self.route.get_mut() {
+            r.client.window.said = None;
         }
     }
 
@@ -730,6 +753,7 @@ pub(crate) fn selected_text(app: &App) -> Option<Option<String>> {
 /// window copied reaches `outgoing_clipboard`, where a test reads a copy, as a terminal
 /// client takes the window's clipboard to the terminal (#134).
 pub(crate) fn polled(app: &mut App) {
+    app.route.polling.set(false);
     if !app.route.on || app.route.busy.get() {
         return;
     }

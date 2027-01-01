@@ -29,6 +29,8 @@ pub struct ReviewPart {
     /// The page closed here last: what the server sent of it before it heard doesn't bring
     /// it back.
     closed: Option<ObjectId>,
+    /// The sidebar made way for its list, and comes back once it closes.
+    lent: bool,
     /// What draws it: the frame route's view, given the page in place of the files.
     pub view: View<Token>,
     /// The row the cards' top line stands on, by its place, and how many drawn lines into it:
@@ -63,6 +65,7 @@ impl Default for ReviewPart {
         Self {
             id: None,
             closed: None,
+            lent: false,
             // A state window is told what's kept, and never reads git's index.
             view: View::new(PathBuf::new(), token_colour, |_, _| String::new()),
             anchor: None,
@@ -319,6 +322,7 @@ impl Window {
                 self.review.anchor = None;
                 self.review.asked.clear();
                 self.review.view.top = 0;
+                self.lend_sidebar();
             }
         }
         let Some(id) = self.review.id else {
@@ -386,6 +390,29 @@ impl Window {
         // The row it stands on by its place has come: from now on it's found by who it is.
         if replica.diff(id).is_some_and(|d| !d.rows.anchored()) {
             self.review.anchor_here(replica);
+        }
+    }
+
+    /// Review's list stands where the sidebar is in a window with no room for both, as on
+    /// frames: what to compare with, test runs and evidence are in it alone. A view's icon or
+    /// Ctrl+B brings the sidebar back over it.
+    fn lend_sidebar(&mut self) {
+        let wide = |w: &Self| {
+            Self::compass_area(&w.layout()).is_some_and(|a| a.w >= crate::review::MIN_SIDE_BY_SIDE)
+        };
+        let panel = self.source.beside && self.source.shown;
+        if self.tree_hidden || panel || self.layout().tree.is_none() || wide(self) {
+            return;
+        }
+        self.tree_hidden = true;
+        self.review.lent = wide(self);
+        self.tree_hidden = self.review.lent;
+    }
+
+    pub(super) fn take_sidebar_back(&mut self) {
+        if self.review.lent && (self.review.id.is_none() || !self.tree_hidden) {
+            self.review.lent = false;
+            self.tree_hidden = false;
         }
     }
 
