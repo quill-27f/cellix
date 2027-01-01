@@ -392,6 +392,7 @@ impl App {
             branch: self.branch.clone(),
             memory_tip: self.memory_tip().map(Into::into),
             page_numbers: self.settings.page_line_numbers == Some(true),
+            wide_pages: self.settings.reading_width == Some(false),
             steady_caret: self.settings.cursor_blink == Some(false),
             pane_left: self.pane_side_left(),
             start: (self.editors.is_empty()).then(|| Box::new(self.start_facts())),

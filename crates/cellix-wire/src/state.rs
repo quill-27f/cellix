@@ -779,6 +779,9 @@ pub struct Shell {
     /// Pages show their lines' numbers, a setting of the machine's (1.107).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub page_numbers: bool,
+    /// Pages run across their whole pane, its Reading width off (1.107).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub wide_pages: bool,
     /// The caret stays shown, a setting of the machine's (1.107).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub steady_caret: bool,

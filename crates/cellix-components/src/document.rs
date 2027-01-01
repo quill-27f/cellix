@@ -90,6 +90,8 @@ pub trait Document: Debug {
     fn set_tracking(&mut self, _on: bool) {}
     /// Its lines' numbers beside it, or none.
     fn set_line_numbers(&mut self, _on: bool) {}
+    /// Whether it keeps to a reading width in a wider pane, or runs across it.
+    fn set_reading_width(&mut self, _on: bool) {}
     /// The text as the window has it, its own unanswered edits in it, and the selection.
     fn set(&mut self, text: &str, anchor: u64, head: u64);
     /// What stands under a notebook's cells. None for any other file, and one the server can't

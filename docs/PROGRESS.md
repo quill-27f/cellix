@@ -12640,6 +12640,8 @@ The `71-state-track-*` scenes wait for the page rather than the source's marks, 
     out for a file with no columns. The tour's left-pane scenes found it.
   - The sidebar's button: over Settings and Project setup too, and at the foot of the rail on cells, where it stays to bring
     the sidebar back. Two tests looked for it under the views, where it was by mistake.
+- Settings' Reading width off now lets a state window's pages run across their pane, as on frames (`wide_pages` in the
+  shell, 1.107). Every other display setting was checked against what the window is told, and reaches it.
 - Tests changed for what the new window shows by design: a change accepted only once read to its end, a server's window that
   takes state and not frames, each window's own file in front, and Review plan before Approve.
 - Left: files copied on the person's computer and pasted over kitty's SSH aren't fetched there as on frames.

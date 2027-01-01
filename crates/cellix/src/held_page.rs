@@ -294,6 +294,10 @@ impl Document for HeldPage {
         self.editor.page_line_numbers = on;
     }
 
+    fn set_reading_width(&mut self, on: bool) {
+        self.editor.reading_width = on;
+    }
+
     fn set_notebook(&mut self, notebook: Option<&Rc<Notebook>>) {
         let same = match (&self.notebook, notebook) {
             (Some(held), Some(new)) => Rc::ptr_eq(held, new),

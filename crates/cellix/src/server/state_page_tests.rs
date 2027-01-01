@@ -1526,3 +1526,28 @@ fn page_keys_move_the_caret_and_down_keeps_its_column_in_a_state_window() {
     let chosen = a.state.window.panes[0].selection();
     assert_eq!(chosen, Some(((2, 0), (2 + page, 0))));
 }
+
+/// With Settings' Reading width off a page runs across its pane, as on frames, and with it on
+/// it stands in the middle.
+#[test]
+fn a_state_page_runs_across_its_pane_with_the_reading_width_off() {
+    let text = "word ".repeat(200);
+    let (_dir, mut core, mut a) = opened(&text, (170, 30));
+    let ends = |a: &StateClient| {
+        let area = a.state.window.layout().panes[0];
+        let rows = page_of(&a.grid, area);
+        let row = rows
+            .iter()
+            .find(|row| row.contains("word"))
+            .expect("its text");
+        let start = row.chars().take_while(|c| *c == ' ').count() as u16;
+        (start, area.w - row.chars().count() as u16)
+    };
+    let (left, right) = ends(&a);
+    assert!(left > 8 && right > 8, "in the middle: {left} {right}");
+    core.app_mut().settings.reading_width = Some(false);
+    core.stale_all();
+    settle(&mut core, &mut [&mut a]);
+    let (left, right) = ends(&a);
+    assert!(left <= 4 && right < 12, "across the pane: {left} {right}");
+}

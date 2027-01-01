@@ -30704,6 +30704,13 @@
     "passes": true
   },
   {
+    "id": "state-reading-width",
+    "milestone": 17,
+    "title": "Settings' Reading width off lets a state window's pages run across their pane (#134)",
+    "test": "a_state_page_runs_across_its_pane_with_the_reading_width_off",
+    "passes": true
+  },
+  {
     "id": "state-reject-why",
     "milestone": 17,
     "title": "Reject on a proposed change's title asks why in a state window, and its agent is told (#134)",
