@@ -453,8 +453,10 @@ impl App {
         }
         if let Some(target) = self.workflow.tasks.targets.remove(label) {
             target.say(note.clone());
+            self.say_to_one(note);
+        } else {
+            self.say(note);
         }
-        self.say(note);
     }
 
     /// Every problem known, from the language servers and from tasks, by file.

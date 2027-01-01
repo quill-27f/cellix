@@ -78,6 +78,15 @@ impl Window {
         self.act_on(replica, id, Action::Git(Press::Conflict { line, how }))
     }
 
+    /// Every commit that changed document `id`, to pick one.
+    pub(in crate::state::window) fn file_history(
+        &mut self,
+        replica: &Replica,
+        id: u64,
+    ) -> Vec<Out> {
+        self.open_git_list(replica, id, Press::History)
+    }
+
     fn open_git_list(&mut self, replica: &Replica, id: u64, press: Press) -> Vec<Out> {
         let out = self.act_on(replica, id, Action::Git(press));
         self.palette.open = Some(Open {

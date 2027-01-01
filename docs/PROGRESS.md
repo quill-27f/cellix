@@ -12421,3 +12421,52 @@ Reviewed 68 pictures in target/tour-askb-{frame,state}-{cells,pixels}. Both rout
 - The Comments tab's menu copies or saves the review, and a program's tab moves its agent to another machine or back.
   Review Changes from the other machine isn't in a state window's menu yet: what it reads arrives after the press, and
   would show in the shared review. Moving is tested by the PTY tests in today's windows only.
+
+## 2027-01-01: The minimap in a state window (#538)
+
+- Code in a pane of 90 columns or more has its map at the right, as the editor's: a bar for each word in its colour, the
+  part in view, and the changed lines down the edge. A press or a drag on it scrolls. Both renderers draw it with
+  `cellix_components::minimap`.
+- The server works the bars out and sends only the rows that changed (`Action::Map`, `Change::Map`, 1.107), at most five
+  times a second, so a letter typed costs a row.
+- A page (Markdown or LaTeX as it reads) has no map in a state window yet.
+- Unverified: real use over SSH.
+
+## 2027-01-01: The Timeline in a state window (#539)
+
+- The Explorer has the history of the file in front under it, as the editor's: the newest six commits, who made each where
+  an agent did, and Show all. A commit opens what it did to the file in that window's own Review
+  (`Action::Timeline`, `Change::Timeline`, 1.107). Each window follows its own file.
+- It's read again after Git moves the files from inside Cellix, as in the editor; a commit made elsewhere shows once
+  another file has been in front.
+
+## 2027-01-01: What the workspace says by itself, in a state window (#541)
+
+- "Reloaded alpha.txt", and whatever else the workspace says with no window having asked, now shows in every state
+  window's status bar. Only windows drawn by the server had it.
+
+## 2027-01-01: The offer to install a language's support, in a state window (#542)
+
+- The corner's card is `cellix_components::offer`, which both renderers now lay out and draw. A state window has it for
+  the file it has in front, and for the browser (`Change::Offers`, `Action::Offer`, 1.107). An answer names the card's
+  title, so a press on one that has changed does nothing but say so.
+- Not in a state window yet: the card that says agents stop at logout.
+
+## 2027-01-01: A middle click closes a file's tab in a state window (#543)
+
+- It closed a program's tab, the Comments tab and the Task page's, and did nothing on a file's or the Preview's.
+
+## 2027-01-01: Dragging a file's tab in a state window (#544)
+
+- A file's tab goes to another place in its strip, onto a pane, or to a pane of its own beside one, with the bar, the wash
+  and the words the editor has (`cellix_components::tab_drag`, which the editor now draws by too).
+- The order is each window's own, where frames share one. The server keeps the last (`Action::MoveTab`, 1.107) for a new
+  window and the next run.
+- The audit's window (`harness/x test-state`) now does each turn what the server does for a real one. It skipped hints,
+  the map, the Timeline, offers, what the workspace says by itself and comments on their way to an agent, so some of what
+  it counted as missing wasn't.
+- Not yet: a program's tab to another place in its own strip, and the side pane moved under the file by dragging.
+
+The full check found two things, both fixed: a build's end, which the window that ran it is told, went to every state window
+too (#541 had told them all); and `a_state_windows_review_stands_as_it_does_on_frames` raced the reload of a file it had just
+written, whose message covered the words it looks for, so it now waits for the reload first.

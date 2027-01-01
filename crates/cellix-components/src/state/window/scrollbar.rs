@@ -9,7 +9,10 @@ impl Window {
     /// The pane whose scrollbar is at a cell.
     pub(super) fn scrollbar_at(&self, x: u16, y: u16) -> Option<usize> {
         self.page_bar(x, y).or_else(|| {
-            let track = |i: &usize| self.panes[*i].track().filter(|_| !self.on_page(*i));
+            let track = |i: &usize| {
+                let pane = &self.panes[*i];
+                (pane.map_track().or_else(|| pane.track())).filter(|_| !self.on_page(*i))
+            };
             (0..self.panes.len()).find(|i| track(i).is_some_and(|t| t.contains(x, y)))
         })
     }
@@ -18,6 +21,15 @@ impl Window {
     /// far as the file goes: the thumb is drawn by line against the track's rows.
     pub(super) fn scroll_to_row(&mut self, replica: &Replica, pane: usize, y: u16) {
         if self.page_to_row(pane, y) {
+            return;
+        }
+        if let Some(track) = self.panes[pane].map_track() {
+            let lines = self.total(replica, pane);
+            let row = usize::from(y.saturating_sub(track.y));
+            let line = crate::minimap::line_at(track, lines as usize, row) as u32;
+            let pane = &mut self.panes[pane];
+            let row = pane.row_of_line(line).saturating_sub(pane.rows() / 2);
+            pane.scroll_to(lines, row);
             return;
         }
         let Some(track) = self.panes[pane].track() else {

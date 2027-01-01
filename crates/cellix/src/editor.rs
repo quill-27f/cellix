@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use cellix_components::margin::{self, Edited};
+use cellix_components::minimap;
 pub use cellix_core::cells::{CellBlock, CellForm};
 use cellix_core::{Buffer, Motion, Selection, Selections};
 use cellix_doc::cells::{Area, CellEdit, Package};
@@ -52,16 +53,6 @@ const NARROW_PANE: u16 = 60;
 /// Left margin of a rendered page, which also carries comment marks.
 /// Heading levels the toolbar steps through before going back to plain text.
 const MAX_HEADING_CYCLE: usize = 3;
-const MINIMAP_WIDTH: u16 = 13;
-/// A column of air between code and the minimap: code cut off at the pane's minimap ran to its
-/// edge with none (#126, 02-code-other-terminal).
-const MINIMAP_AIR: u16 = 1;
-/// Lines of code a minimap fits in one row of the grid.
-const MINIMAP_LINES_PER_ROW: usize = 6;
-/// Columns of code a minimap shows, past which lines are cut off.
-const MINIMAP_COLUMNS: usize = 96;
-/// Narrower panes spend every column on the code, as beside an agent.
-const MIN_MINIMAP_PANE: u16 = 90;
 /// Files up to this size highlight as they're drawn. Past it, a background thread does it,
 /// because a full reparse on each key starts to show.
 const MAX_INLINE_HIGHLIGHT: usize = 32 * 1024;
@@ -172,12 +163,6 @@ fn blocks_of(rows: &[Row]) -> Vec<Option<(usize, f32, bool)>> {
 }
 
 /// One open document and where the view is within it.
-/// A colour pulled towards the background, as text is at a minimap's size.
-fn dimmed(color: Rgb, bg: Rgb) -> Rgb {
-    let mix = |a: u8, b: u8| ((a as u16 * 3 + b as u16 * 2) / 5) as u8;
-    Rgb(mix(color.0, bg.0), mix(color.1, bg.1), mix(color.2, bg.2))
-}
-
 /// Bracket pairs, with the revision they were found at and whether strings were known.
 type Pairs = ((u64, bool), Rc<Vec<Bracket>>);
 
@@ -770,7 +755,7 @@ impl Editor {
 
     /// Whether a pane has room for a minimap, which only pixels can draw.
     fn shows_minimap(&self, area: Rect) -> bool {
-        if !self.minimap_on || self.measure.in_cells() || area.w < MIN_MINIMAP_PANE {
+        if !self.minimap_on || self.measure.in_cells() || area.w < minimap::LEAST_PANE {
             return false;
         }
         if !self.rendered {
@@ -779,7 +764,12 @@ impl Editor {
         // A page not laid out yet is, as it would stand beside a minimap, so the answer is
         // the same before its first frame as after: one that fits that way fits without.
         if self.page.borrow().is_none() {
-            let beside = Rect::new(area.x, area.y, area.w - MINIMAP_WIDTH - MINIMAP_AIR, area.h);
+            let beside = Rect::new(
+                area.x,
+                area.y,
+                area.w - minimap::WIDTH - minimap::AIR,
+                area.h,
+            );
             let _ = self.page(beside);
         }
         // A document that fits has nothing for a minimap to show.
@@ -808,7 +798,7 @@ impl Editor {
     /// Where text goes in `area` on the screen, in its cells.
     fn screen_area(&self, area: Rect) -> Rect {
         let side = if self.shows_minimap(area) {
-            MINIMAP_WIDTH + MINIMAP_AIR
+            minimap::WIDTH + minimap::AIR
         } else {
             1
         };
@@ -893,11 +883,16 @@ impl Editor {
     }
 
     /// The words of a line of code, as (column, length, colour).
-    fn code_words(&self, line: usize, spans: &[Span], theme: &Theme) -> Vec<(usize, usize, Rgb)> {
+    fn code_words<C>(
+        &self,
+        line: usize,
+        spans: &[Span],
+        color: impl Fn(Option<Token>) -> C,
+    ) -> Vec<(usize, usize, C)> {
         let start = self.buffer.rope().line_to_byte(line);
         let slice = self.buffer.rope().line(line);
         let text = slice
-            .slice(..slice.len_chars().min(MINIMAP_COLUMNS))
+            .slice(..slice.len_chars().min(minimap::COLUMNS))
             .to_string();
         let mut words = Vec::new();
         let (mut column, mut byte) = (0, 0);
@@ -907,8 +902,7 @@ impl Editor {
                 let at = start + byte;
                 let found = spans.partition_point(|s| s.end <= at);
                 let span = spans.get(found).filter(|s| s.start <= at);
-                let color = span.map_or(theme.text.fg, |s| theme.token(s.token));
-                words.push((column, size, color));
+                words.push((column, size, color(span.map(|s| s.token))));
             }
             column += word.chars().count();
             byte += word.len();
@@ -948,30 +942,59 @@ impl Editor {
         let lines = page
             .as_ref()
             .map_or_else(|| self.buffer.rope().len_lines(), |p| p.len());
-        let capacity = rows as usize * MINIMAP_LINES_PER_ROW;
-        let shown = lines.min(capacity);
-        let mut out = vec![Vec::new(); rows as usize];
         let spans = self.spans.borrow();
         let no_spans = Vec::new();
         let spans = spans.as_ref().map_or(&no_spans, |(_, spans)| spans);
-        for slot in 0..shown {
-            let line = slot * lines / shown.max(1);
-            let words = match &page {
-                Some(page) => Self::page_words(&page[line], theme),
-                None => self.code_words(line, spans, theme),
-            };
-            let row = slot / MINIMAP_LINES_PER_ROW;
-            let y = ((slot % MINIMAP_LINES_PER_ROW) * 256 / MINIMAP_LINES_PER_ROW) as u8;
-            for (column, size, color) in words {
-                if column < MINIMAP_COLUMNS {
-                    let x = (column * 256 / MINIMAP_COLUMNS) as u8;
-                    let w = (size.min(MINIMAP_COLUMNS - column) * 256 / MINIMAP_COLUMNS) as u8;
-                    let color = dimmed(color, theme.text.bg);
-                    out[row].push(Strip { x, y, w, color });
-                }
-            }
-        }
-        out
+        let color = |token: Option<Token>| token.map_or(theme.text.fg, |t| theme.token(t));
+        let words = |line: usize| match &page {
+            Some(page) => Self::page_words(&page[line], theme),
+            None => self.code_words(line, spans, color),
+        };
+        minimap::bars(rows, lines, words, |x, y, w, color| Strip {
+            x,
+            y,
+            w,
+            color: minimap::dimmed(color, theme.text.bg),
+        })
+    }
+
+    /// What the map of its code was made from: another is made once this is another.
+    pub(crate) fn map_stamp(&self) -> (u64, Option<u64>, Option<(usize, usize)>) {
+        let spans = self.spans.borrow().as_ref().map(|(revision, _)| *revision);
+        let committed = self.committed.as_ref();
+        let committed = committed.map(|old| (old.as_ptr() as usize, old.len()));
+        (self.buffer.revision(), spans, committed)
+    }
+
+    /// The bars of a map of its code `rows` tall, by token, for a state window.
+    pub(crate) fn map_bars(
+        &self,
+        rows: u16,
+        token: impl Fn(Token) -> cellix_wire::state::Token,
+    ) -> Vec<Vec<cellix_wire::map::Bar>> {
+        let spans = self.spans.borrow();
+        let no_spans = Vec::new();
+        // Colours of an older text stand at other words.
+        let now = self.buffer.revision();
+        let spans = (spans.as_ref())
+            .filter(|(revision, _)| *revision == now)
+            .map_or(&no_spans, |(_, spans)| spans);
+        let words = |line| self.code_words(line, spans, |t| t.map(&token));
+        let lines = self.buffer.rope().len_lines();
+        minimap::bars(rows, lines, words, |x, y, w, token| cellix_wire::map::Bar {
+            x,
+            y,
+            w,
+            token,
+        })
+    }
+
+    /// Every line that differs from the last commit, in order.
+    pub(crate) fn every_line_change(&self) -> Vec<(usize, LineChange)> {
+        let changes = self.line_changes();
+        let mut all: Vec<_> = changes.1.iter().map(|(l, c)| (*l, *c)).collect();
+        all.sort_unstable_by_key(|(line, _)| *line);
+        all
     }
 
     /// Pictures in the map, small, where they stand in the document.
@@ -987,7 +1010,7 @@ impl Editor {
         }
         // The pane again, from the text's width and the air before the track: a column short,
         // its page was laid out a third time each frame and pushed the other window's out.
-        let before = self.view_width.get() + MINIMAP_AIR;
+        let before = self.view_width.get() + minimap::AIR;
         let area = self.text_area(Rect::new(
             track.x.saturating_sub(before),
             track.y,
@@ -996,10 +1019,10 @@ impl Editor {
         ));
         let page = self.page(area);
         let figures = self.figures();
-        let per_row = MINIMAP_LINES_PER_ROW as f32;
+        let per_row = minimap::LINES_PER_ROW as f32;
         let capacity = track.h as f32 * per_row;
         let squeeze = (capacity / page.len().max(1) as f32).min(1.0);
-        let column = width / MINIMAP_COLUMNS as f32;
+        let column = width / minimap::COLUMNS as f32;
         let clip = Bounds::cells(
             track.x as f32,
             track.y as f32,
@@ -1024,7 +1047,7 @@ impl Editor {
                 bounds,
                 clip,
                 bitmap: figure.bitmap.clone(),
-                color: dimmed(theme.text.fg, theme.text.bg),
+                color: minimap::dimmed(theme.text.fg, theme.text.bg),
             });
         }
     }
@@ -1034,7 +1057,7 @@ impl Editor {
         let screen = self.screen_area(full);
         let side = Rect::new(screen.right(), full.y, full.w - screen.w, full.h);
         grid.fill(side, theme.text);
-        let track = Rect::new(side.x + MINIMAP_AIR, full.y, side.w - MINIMAP_AIR, full.h);
+        let track = Rect::new(side.x + minimap::AIR, full.y, side.w - minimap::AIR, full.h);
         let total = if self.rendered {
             self.page(text).len()
         } else {
@@ -1058,62 +1081,36 @@ impl Editor {
                 *self.minimap_other.borrow_mut() = old.filter(|((r, ..), _)| *r == revision);
             }
         }
-        let height = track.h as f32;
-        let filled = (total as f32 / MINIMAP_LINES_PER_ROW as f32).min(height);
-        let span = (text.h as f32 * filled / total as f32).clamp(1.0, height);
-        // Past the fold the marker's top stops short, so the end of the file meets the end
-        // of the map rather than sliding off it.
-        let range = total.saturating_sub(text.h as usize).max(1) as f32;
-        let travel = (filled - span).max(0.0);
+        let filled = minimap::filled(track, total);
         let first = if self.rendered {
             self.top
         } else {
             self.code_rows(text.w).get(self.top).map_or(0, |r| r.line)
         };
-        let top = track.y as f32 + (first as f32 / range).min(1.0) * travel;
-        let margin = 0.6;
-        let width = track.w as f32 - margin * 1.5;
-        let view = Bounds::cells(track.x as f32 + margin - 0.3, top, width + 0.6, span);
-        // Only where there's somewhere to scroll to: over a file that's all in view the marker
-        // was a slab a row tall over three lines of map.
-        if total > text.h as usize {
-            grid.panel(view, 12, Some(theme.minimap_view), Some(theme.popup_border));
-        }
+        let (margin, width) = (minimap::MARGIN, minimap::width(track));
+        minimap::draw_view(grid, track, (total, first, text.h as usize), theme);
         self.draw_minimap_pictures(grid, track, (margin, width), theme);
         if let Some((_, rows)) = self.minimap.borrow().as_ref() {
-            for (row, strips) in rows.iter().enumerate().filter(|(_, s)| !s.is_empty()) {
-                let bounds = Bounds::cells(
-                    track.x as f32 + margin,
-                    track.y as f32 + row as f32,
-                    width,
-                    1.0,
-                );
-                grid.paint.push(cellix_render::Paint::Strips {
-                    bounds,
-                    strips: strips.clone(),
-                });
+            for (row, strips) in rows.iter().enumerate() {
+                minimap::draw_bars(grid, track, row, strips.clone());
             }
         }
         // Changes down the edge, so they're findable in a long file.
         let lines = self.buffer.rope().len_lines().max(1);
-        let fill_lines = lines as f32;
         for (line, change) in &self.line_changes().1 {
-            let y = track.y as f32 + *line as f32 * filled / fill_lines;
-            let color = match change {
-                LineChange::Added => theme.git_added,
-                LineChange::Modified => theme.git_modified,
-                LineChange::DeletedAbove => theme.error,
+            let how = match change {
+                LineChange::Added => Edited::Added,
+                LineChange::Modified => Edited::Modified,
+                LineChange::DeletedAbove => Edited::DeletedAbove,
             };
-            let height = (filled / fill_lines).max(0.1);
-            let mark = Bounds::cells(track.right() as f32 - 0.45, y, 0.3, height);
-            grid.panel(mark, 0, Some(color), None);
+            minimap::draw_edited(grid, track, (*line, 1, lines), how, (filled, theme));
         }
     }
 
     /// Scrolls to a point on the minimap or scrollbar.
     fn map_filled(&self, area: Rect, lines: usize) -> usize {
         if self.shows_minimap(area) {
-            (lines.div_ceil(MINIMAP_LINES_PER_ROW)).clamp(1, area.h as usize)
+            (lines.div_ceil(minimap::LINES_PER_ROW)).clamp(1, area.h as usize)
         } else {
             area.h.max(1) as usize
         }

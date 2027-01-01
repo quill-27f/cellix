@@ -26,7 +26,9 @@ mod go_to_line;
 mod language;
 mod launch;
 mod link_menu;
+mod maps;
 mod moves;
+mod offers;
 mod outline;
 mod over;
 mod page;
@@ -60,7 +62,9 @@ mod start_page;
 mod stopped;
 mod suggesting;
 mod tab_menu;
+mod tab_move;
 pub mod task;
+mod timeline;
 mod todos;
 mod tree;
 mod tree_menu;
@@ -161,6 +165,8 @@ pub enum Hit {
     Close(ObjectId),
     /// A row of the tree, counted from the first shown.
     Entry(usize),
+    /// The history under the tree.
+    Timeline(crate::timeline::Hit),
     /// A place in a pane's text, by line and column in chars.
     Text {
         pane: usize,
@@ -291,6 +297,8 @@ pub struct Window {
     pub tree: Tree,
     /// Explorer file and whether the pointer has left the tree.
     file_drag: Option<FileDrag>,
+    /// A file's tab held by the pointer.
+    tab_held: Option<(ObjectId, crate::tab_drag::Held)>,
     readers: preview::Readers,
     drawn_cell: Option<(u32, u32)>,
     /// A success message only after the agent accepted the name.
@@ -341,6 +349,10 @@ pub struct Window {
     task: Option<Box<task::Part>>,
     outline: outline::Panel,
     agent_context: agent_context::Panel,
+    maps: maps::Maps,
+    timeline: timeline::Timeline,
+    /// What there is to offer to install, and the card as drawn.
+    offers: offers::Part,
     source: source::Panel,
     todos: todos::Panel,
     /// Compass's page, this window's own tab over the panes while it's open (1.32).
@@ -485,6 +497,7 @@ impl Window {
             pastes: paste::Pastes::default(),
             tree: Tree::default(),
             file_drag: None,
+            tab_held: None,
             readers: Default::default(),
             drawn_cell: None,
             file_drop: None,
@@ -516,6 +529,9 @@ impl Window {
             task: None,
             outline: outline::Panel::default(),
             agent_context: agent_context::Panel::default(),
+            maps: maps::Maps::default(),
+            timeline: timeline::Timeline::default(),
+            offers: Default::default(),
             source: source::Panel::default(),
             todos: todos::Panel::default(),
             compass: CompassPart::default(),
@@ -1075,6 +1091,9 @@ impl Window {
         self.take_offer(replica, applied);
         self.take_turns(applied);
         self.take_synctex(replica, applied);
+        self.take_maps(applied);
+        self.take_timeline(applied);
+        self.take_offers(replica, applied);
         self.outline.take(applied);
         self.agent_context.take(applied);
         self.take_source(replica, applied);
@@ -1315,6 +1334,8 @@ impl Window {
             self.watched.insert(id, ranges.clone());
             out.push(Out::Send(ClientMsg::Watch(replica.watch(id, ranges))));
         }
+        out.extend(self.watch_maps(replica));
+        out.extend(self.watch_timeline(replica));
         out.extend(self.watch_programs(replica));
         out.extend(self.watch_comment_pictures(replica));
         out.extend(self.watch_review(replica));
@@ -1614,6 +1635,7 @@ impl Window {
                 let new_keys =
                     (self.bindings).hint(cellix_input::Command::NewDocument, "Ctrl+N", false);
                 let about = (hover, new_keys.as_deref());
+                let area = self.draw_timeline(grid, area, look);
                 (self.tree).draw(look, replica, area, about, grid, &mut self.hits);
             }
             if area.y > 1 {
@@ -1737,8 +1759,11 @@ impl Window {
                 self.panes[i].indent = facts.map_or(0, |f| f.indent as usize);
                 self.panes[i].hover = hover.filter(|_| !floats);
                 self.panes[i].sticky = facts.map_or(0, |f| usize::from(f.sticky));
+                self.panes[i].map =
+                    !page && !prose && !measure.in_cells() && facts.is_some_and(|f| f.map);
                 if !page {
                     self.panes[i].draw(look, &doc, *area, (focused, keys, finding), grid);
+                    self.draw_map(i, doc.head.lines, grid, &theme);
                 }
                 if !page && replica.minor >= cellix_wire::source::SINCE && stable && !prose {
                     self.source
@@ -2082,11 +2107,14 @@ impl Window {
         {
             self.todos.draw_tip(grid, area, hover, measure, &theme);
         }
+        self.offers.clear();
         if !floats {
+            self.draw_offer(grid, look, replica);
             self.draw_consent(grid, look, replica);
         }
         if !floats && question::asked(replica).is_none() {
             self.draw_held_tab(look, replica, grid);
+            self.draw_held_file(look, replica, grid);
         }
         if !floats
             && self.menu.is_none()
@@ -2242,6 +2270,13 @@ impl Window {
         }
         let over = |r: Rect| r.contains(x, y);
         if let Some(button) = self.over_consent() {
+            return if button {
+                Pointer::Pointer
+            } else {
+                Pointer::Default
+            };
+        }
+        if let Some(button) = self.over_offer() {
             return if button {
                 Pointer::Pointer
             } else {
@@ -2768,6 +2803,9 @@ impl Window {
         if let Some(out) = self.press_consent(replica, input) {
             return out;
         }
+        if let Some(out) = self.press_offer(replica, input) {
+            return out;
+        }
         if self.opening_setup.is_some() {
             return self
                 .setup_input(replica, input, measure)
@@ -2802,9 +2840,16 @@ impl Window {
             y,
             ..
         } = input
-            && let Some(Hit::Program(id)) = self.hit(*x as u16, *y as u16)
+            && let Some(hit) = self.hit(*x as u16, *y as u16)
         {
-            return self.close_program(replica, id);
+            // A middle click on a tab closes it, wherever on it.
+            match hit {
+                Hit::Program(id) => return self.close_program(replica, id),
+                Hit::Tab(id) | Hit::Close(id) | Hit::Preview(id) | Hit::PreviewClose(id) => {
+                    return self.act_on(replica, id, Action::Close);
+                }
+                _ => {}
+            }
         }
         if let Input::Mouse {
             kind: MouseKind::Left,
@@ -2909,6 +2954,12 @@ impl Window {
             return out;
         }
         if let Some(out) = self.plan_mouse(replica, input) {
+            return out;
+        }
+        if let Some(mut out) = self.drag_tab(replica, input) {
+            self.lay_out();
+            self.clamp(replica);
+            out.extend(self.watch(replica));
             return out;
         }
         if let Some(mut drag) = file_drag
@@ -3942,6 +3993,7 @@ impl Window {
             MouseKind::Left => match self.hit_at(x, at.1) {
                 Some(Hit::Tab(id)) => {
                     self.pick(Some(id));
+                    self.tab_held = Some((id, crate::tab_drag::Held::new(at)));
                     if self.count_press(at) == 2 {
                         self.maximize_editor();
                     }
@@ -3949,6 +4001,7 @@ impl Window {
                 }
                 Some(Hit::Close(id)) => self.act_on(replica, id, Action::Close),
                 Some(Hit::Start(what)) => self.press_start(replica, what),
+                Some(Hit::Timeline(spot)) => self.press_timeline(replica, spot),
                 Some(Hit::Entry(row)) => {
                     match self.tree.press(replica, row, (mods.ctrl, mods.shift)) {
                         // The file comes in front of Compass's page or Review's, which closes.
@@ -4201,7 +4254,8 @@ impl Window {
     }
 
     fn cancel_file_drag(&mut self) {
-        let tab = self.let_go_of_tab();
+        let file = self.tab_held.take().is_some_and(|(_, held)| held.moving);
+        let tab = self.let_go_of_tab() || file;
         if self.file_drag.take().is_some_and(|drag| drag.moved) || tab {
             self.said = Some("The window changed size: drag it again".into());
         }

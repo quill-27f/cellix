@@ -301,7 +301,7 @@ pub struct ProblemMark {
 }
 
 /// Lines `first..first + lines` that differ from the last commit in one way (1.107).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct EditedLines {
     pub first: u32,
     pub lines: u32,
@@ -319,7 +319,7 @@ pub struct Fold {
     pub key: u32,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Edited {
     Added,
     Modified,
@@ -577,6 +577,9 @@ pub struct Facts {
     pub served: bool,
     #[serde(default, skip_serializing_if = "is_false")]
     pub formats: bool,
+    /// Its code has a map beside it where there's room (1.107).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub map: bool,
 }
 
 /// The active document's word count and this window's selection, since 1.89.
@@ -1144,6 +1147,12 @@ pub enum Change {
     Branches(crate::branches::List),
     /// A list of Git's this window asked for (1.107).
     Git(crate::git::List),
+    /// The commits that changed a file (1.107).
+    Timeline(crate::timeline::Told),
+    /// What there is to offer to install, for the corner's card (1.107).
+    Offers(Vec<crate::offer::Offer>),
+    /// Bars of a file's map (1.107).
+    Map(Box<crate::map::Map>),
     /// Where a line of a paper came out in its PDF (1.107).
     Synctex(crate::synctex::Shown),
     /// What came of reading or searching every turn of a chat (1.107).
@@ -1495,6 +1504,15 @@ pub enum Action {
     Branches(crate::branches::Press),
     /// Stashes, a file's history and comparing it, on that file or the workspace (1.107).
     Git(crate::git::Press),
+    /// A file's history under the Explorer (1.107).
+    Timeline(crate::timeline::Press),
+    /// A file's tab was dragged before this one's, or after them all (1.107). Each window has
+    /// its own order; the server keeps the last for a new window and the next run.
+    MoveTab(Option<ObjectId>),
+    /// The answer to the corner's offer for this file, or the workspace's (1.107).
+    Offer(crate::offer::Answer),
+    /// The rows this window has for the file's map; 0 for none (1.107).
+    Map(u16),
     /// From a paper's line to its PDF, or from a place on the PDF to its line (1.107).
     Synctex(crate::synctex::Press),
     /// Every turn of a big chat, to its transcript's page; a stop or a pick to the shell (1.107).

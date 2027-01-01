@@ -144,6 +144,12 @@ fn a_state_windows_review_lists_what_frames_list() {
 fn a_state_windows_review_stands_as_it_does_on_frames() {
     let (_dir, mut core) = worked();
     let mut a = StateClient::attach(&mut core, SIZE);
+    // The open file was written to. Read again later, it would say so over Review's words.
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while !buffer_text(&core, "cart.rs").contains("cart") {
+        assert!(Instant::now() < deadline, "never read again");
+        settle(&mut core, &mut [&mut a]);
+    }
     open(&mut core, &mut a);
     let mut frame = FrameClient::attach(&mut core, SIZE);
     frame.settle(&mut core);

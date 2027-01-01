@@ -1087,6 +1087,37 @@ fn golden_program() -> Vec<Either> {
         })),
         Either::Client(ClientMsg::Act(Act {
             epoch: 9,
+            serial: 33,
+            target: 3,
+            revision: 3,
+            action: Action::Timeline(cellix_wire::timeline::Press::Open("abc123".into())),
+        })),
+        Either::Client(ClientMsg::Act(Act {
+            epoch: 9,
+            serial: 33,
+            target: 3,
+            revision: 3,
+            action: Action::MoveTab(Some(2)),
+        })),
+        Either::Client(ClientMsg::Act(Act {
+            epoch: 9,
+            serial: 33,
+            target: 3,
+            revision: 3,
+            action: Action::Offer(cellix_wire::offer::Answer {
+                title: "Install Java support?".into(),
+                button: "Not Now".into(),
+            }),
+        })),
+        Either::Client(ClientMsg::Act(Act {
+            epoch: 9,
+            serial: 32,
+            target: 3,
+            revision: 3,
+            action: Action::Map(40),
+        })),
+        Either::Client(ClientMsg::Act(Act {
+            epoch: 9,
             serial: 31,
             target: 9,
             revision: 3,
@@ -4125,6 +4156,53 @@ fn golden_quick() -> Vec<Either> {
             }),
         ),
         say(
+            28,
+            8,
+            Change::Offers(vec![cellix_wire::offer::Offer {
+                file: 4,
+                title: "Install Java support?".into(),
+                words: "jdtls adds completion, errors and rename. Runs `brew install jdtls`."
+                    .into(),
+                buttons: vec!["Install".into(), "Not Now".into(), "Never".into()],
+                busy: Some(("Installing Java support…".into(), "Keep working.".into())),
+            }]),
+        ),
+        say(
+            27,
+            8,
+            Change::Timeline(cellix_wire::timeline::Told {
+                id: 3,
+                name: "queue.rs".into(),
+                reading: false,
+                total: 9,
+                commits: vec![cellix_wire::timeline::Commit {
+                    hash: "abc123".into(),
+                    summary: "Start the queue".into(),
+                    time: 1_700_000_000,
+                    agent: Some("Codex".into()),
+                }],
+            }),
+        ),
+        say(
+            26,
+            8,
+            Change::Map(Box::new(cellix_wire::map::Map {
+                id: 3,
+                rows: 40,
+                lines: 120,
+                changed: vec![(
+                    2,
+                    vec![cellix_wire::map::Bar {
+                        x: 10,
+                        y: 42,
+                        w: 21,
+                        token: Some(cellix_wire::state::Token::Keyword),
+                    }],
+                )],
+                edited: Some(Vec::new()),
+            })),
+        ),
+        say(
             25,
             8,
             Change::Synctex(cellix_wire::synctex::Shown {
@@ -4414,6 +4492,7 @@ fn golden_facts() -> Vec<Either> {
                             sticky: 5,
                             served: true,
                             formats: true,
+                            map: true,
                         }),
                         ..Tab::default()
                     }],
@@ -4943,6 +5022,7 @@ fn a_shell_reads_across_1_13_and_1_16_both_ways() {
                 sticky: 0,
                 served: false,
                 formats: false,
+                map: false,
             }),
         }],
         active: Some(7),

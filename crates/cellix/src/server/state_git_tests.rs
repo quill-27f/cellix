@@ -112,17 +112,12 @@ fn a_state_window_opens_a_files_history_and_compares_it_as_it_is() {
         "{text}"
     );
     pick(&mut core, &mut a, "Start");
-    assert!(
-        a.grid.text().contains("Start the queue"),
-        "{}",
-        a.grid.text()
-    );
+    assert!(a.grid.text().contains("Review ×"), "{}", a.grid.text());
     settle(&mut core, &mut [&mut b]);
     b.draw();
-    assert!(
-        !b.grid.text().contains("Start the queue"),
-        "its own window's"
-    );
+    // The other has the commit in its Timeline, and no Review of it.
+    let text = b.grid.text();
+    assert!(!text.contains("Review ×"), "its own window's: {text}");
     run(&mut core, &mut a, Command::CloseTab);
     // What's typed and not saved counts, and so does what this window copied.
     a.key(Key::Char('a'), true);

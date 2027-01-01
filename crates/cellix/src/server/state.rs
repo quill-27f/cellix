@@ -163,8 +163,12 @@ struct Searching {
 mod carets;
 #[path = "state_language.rs"]
 mod language;
+#[path = "state_maps.rs"]
+mod maps;
 #[path = "state_project.rs"]
 mod project;
+#[path = "state_timeline.rs"]
+mod timeline;
 
 /// The state route of one client.
 #[derive(Debug)]
@@ -246,6 +250,12 @@ pub(super) struct Link {
     opened_workspace: Option<cellix_wire::WorkspaceAsk>,
     /// Every turn of a chat, being read or searched for this window.
     pub turns: crate::app::turns::Turns,
+    /// The maps beside the code it shows.
+    pub maps: maps::Maps,
+    /// The file whose history stands under its Explorer.
+    pub follows: timeline::Follows,
+    /// The offers to install something, as last sent.
+    pub offers: Vec<cellix_wire::offer::Offer>,
     /// Agent Context while the window shows it, and whether what it holds was sent.
     context: Option<(crate::context::ContextPanel, bool)>,
     /// What the window was last told its Explorer's menu offers.
@@ -657,11 +667,7 @@ fn edited_lines(app: &App, id: ObjectId, watched: &Watched) -> Vec<EditedLines> 
         let Some(change) = app.state_line_change(id, line as usize) else {
             continue;
         };
-        let how = match change {
-            cellix_review::LineChange::Added => Edited::Added,
-            cellix_review::LineChange::Modified => Edited::Modified,
-            cellix_review::LineChange::DeletedAbove => Edited::DeletedAbove,
-        };
+        let how = edited_as(change);
         match out.last_mut() {
             Some(last) if last.how == how && last.first + last.lines == line => last.lines += 1,
             _ => out.push(EditedLines {
@@ -672,6 +678,14 @@ fn edited_lines(app: &App, id: ObjectId, watched: &Watched) -> Vec<EditedLines> 
         }
     }
     out
+}
+
+fn edited_as(change: cellix_review::LineChange) -> Edited {
+    match change {
+        cellix_review::LineChange::Added => Edited::Added,
+        cellix_review::LineChange::Modified => Edited::Modified,
+        cellix_review::LineChange::DeletedAbove => Edited::DeletedAbove,
+    }
 }
 
 /// Where `query` is in the document, as Find's switches say, from a line and column in chars
@@ -897,6 +911,9 @@ impl Link {
             worktree: None,
             opened_workspace: None,
             turns: Default::default(),
+            maps: Default::default(),
+            follows: Default::default(),
+            offers: Vec::new(),
             context: None,
             explorer_facts: Default::default(),
             review_with: false,
@@ -2342,6 +2359,26 @@ impl Link {
                 }
                 done.map_err(|why| (Outcome::Rejected, why))
             }
+            Action::Offer(answer) if self.agents => {
+                let before = app.take_said();
+                let done = app.state_offer_answer(id, &answer);
+                let said = app.take_said();
+                app.say(before);
+                if !said.is_empty() {
+                    self.tell(said);
+                }
+                done.map_err(|why| (Outcome::Rejected, why))
+            }
+            Action::MoveTab(before) => app
+                .state_move_tab(id, before)
+                .map_err(|why| (Outcome::Rejected, why)),
+            Action::Timeline(press) if self.agents => self
+                .timeline_press(app, id, press)
+                .map_err(|why| (Outcome::Rejected, why)),
+            Action::Map(rows) if self.agents && (rows == 0 || app.state_mapped(id).is_some()) => {
+                self.maps.ask(id, rows);
+                Ok(())
+            }
             Action::Synctex(press) if self.agents => app
                 .state_synctex(id, press)
                 .map(|went| {
@@ -3483,6 +3520,9 @@ impl Link {
             | Action::Explorer(_)
             | Action::Turns(_)
             | Action::Synctex(_)
+            | Action::Map(_)
+            | Action::Offer(_)
+            | Action::Timeline(_)
             | Action::Context(_)
             | Action::Problems(_)
             | Action::Task(_)

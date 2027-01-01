@@ -23,7 +23,7 @@ const VIEWS: [(Icon, Command); 7] = [
 
 // The last view control toggles the current sidebar, leaving its contents alone.
 const SIDEBAR_BUTTON: usize = VIEWS.len();
-const MENU_BUTTON: u16 = 3;
+use crate::tabs::MENU_BUTTON;
 
 /// Whether an agent here asks the person something, or a plan waits for their review.
 pub(super) fn needs_you(replica: &Replica) -> bool {

@@ -120,3 +120,88 @@ pub fn draw_held(
     let colour = (theme.text.fg, false);
     grid.text_run((left + 3.0, top), left + wide, name, colour, font);
 }
+
+/// The narrowest a file's pane is cut.
+pub const LEAST_PANE: u16 = 20;
+/// What the status bar says while a file's tab is over its strip, over the middle of a pane and
+/// over neither.
+pub const DROP_TAB: &str = "Drop to move the tab here";
+pub const DROP_SHOW: &str = "Drop to show it in this pane";
+pub const DROP_NOWHERE: &str =
+    "Drop on the tab bar to move it, or on a pane to split it · Esc cancels";
+
+/// What it says over a pane's side.
+pub fn drop_split(right: bool) -> String {
+    let side = if right { "right" } else { "left" };
+    format!("Drop to split {side} · on the tab bar to move it there")
+}
+
+/// What a file's tab let go over a pane does there.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OnPane {
+    Show,
+    /// A pane of its own is cut, at the right or the left.
+    Split(bool),
+}
+
+/// Where a file's tab let go at column `x` of the pane `area` goes: shown in it from its middle
+/// third, and beside it from either side where there's `room` for one more pane. `here` is
+/// whether the pane shows it already.
+pub fn on_pane(area: Rect, x: u16, here: bool, room: bool) -> Option<OnPane> {
+    let third = area.w / 3;
+    let middle = x >= area.x + third && x < area.right() - third;
+    if !here && (middle || !room) {
+        return Some(OnPane::Show);
+    }
+    room.then_some(OnPane::Split(x >= area.x + area.w / 2))
+}
+
+/// The part of the pane `area` the tab would take there.
+pub fn pane_zone(area: Rect, on: OnPane) -> Rect {
+    let half = area.w / 2;
+    match on {
+        OnPane::Show => area,
+        OnPane::Split(right) => {
+            let x = if right { area.x + half } else { area.x };
+            Rect::new(x, area.y, area.w - half, area.h)
+        }
+    }
+}
+
+/// The accent bar at column `x` of a strip's row `y`, where a tab let go would stand.
+pub fn draw_bar(grid: &mut Grid, look: Look, (x, y): (f32, u16), right: u16) {
+    let Look { theme, measure } = look;
+    if measure.in_cells() {
+        let style = Style {
+            fg: theme.accent,
+            ..theme.tab
+        };
+        grid.put_str(x.round() as u16, y, "▏", style, right);
+        return;
+    }
+    let bounds = Bounds::cells(x - 0.06, f32::from(y) + 0.18, 0.12, 0.64);
+    grid.panel(bounds, 6, Some(theme.accent), None);
+}
+
+/// The accent wash, with a border, over where a dragged tab would land.
+pub fn draw_zone(grid: &mut Grid, look: Look, zone: Rect) {
+    let Look { theme, measure } = look;
+    if zone.w < 3 || zone.h < 2 {
+        return;
+    }
+    if measure.in_cells() {
+        grid.set_style(zone, |style| Style {
+            bg: theme.tint,
+            ..style
+        });
+        return;
+    }
+    // Clear of the edges, as the design's 12 px are.
+    let bounds = Bounds::cells(
+        f32::from(zone.x) + 0.7,
+        f32::from(zone.y) + 0.35,
+        f32::from(zone.w) - 1.4,
+        f32::from(zone.h) - 0.7,
+    );
+    grid.wash(bounds, 28, (theme.accent, DROP_WASH), Some(theme.accent));
+}
