@@ -11,6 +11,7 @@ mod agent_context;
 mod agents;
 mod ask;
 mod carets;
+mod changes;
 mod chrome;
 mod clicks;
 mod comments;
@@ -25,6 +26,7 @@ mod foot;
 mod go_to_line;
 mod language;
 mod launch;
+mod line_note;
 mod link_menu;
 mod maps;
 mod moves;
@@ -902,6 +904,7 @@ impl Window {
     }
 
     fn lay_out(&mut self) {
+        self.take_sidebar_back();
         let layout = self.layout();
         for (pane, area) in self.panes.iter_mut().zip(layout.panes) {
             pane.set_area(area);
@@ -1426,6 +1429,7 @@ impl Window {
         }
         self.todo_reply(reply);
         self.comment_reply(reply);
+        self.line_note_reply(reply);
         self.compass.reply(reply);
         self.launch_reply(reply);
         self.layout_reply(reply);
@@ -3658,7 +3662,10 @@ impl Window {
                 let outdent = cellix_input::Command::Outdent;
                 self.edit_command(replica, outdent).unwrap_or_default()
             }
-            Key::Tab => self.type_text(replica, typing::INDENT, false),
+            Key::Tab => {
+                let unit = self.level(replica).unit();
+                self.type_text(replica, &unit, false)
+            }
             Key::Backspace => self.delete(replica, false),
             Key::Delete => self.delete(replica, true),
             Key::Left | Key::Right | Key::Up | Key::Down | Key::Home | Key::End => {

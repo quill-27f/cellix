@@ -183,7 +183,11 @@ fn answered(app: &mut App) -> Grid {
     let deadline = Instant::now() + PATIENCE;
     loop {
         app.poll();
-        if app.side.as_ref().is_some_and(|s| s.running.is_none()) {
+        let whole = match app.route.window(|w| w.asked_whole()) {
+            Some(whole) => whole,
+            None => app.side.as_ref().is_some_and(|s| s.running.is_none()),
+        };
+        if whole {
             return screen(app);
         }
         assert!(

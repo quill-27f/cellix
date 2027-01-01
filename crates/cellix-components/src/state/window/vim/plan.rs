@@ -32,6 +32,7 @@ struct Trial {
     prefix: usize,
     suffix: usize,
     copy: Option<String>,
+    unit: String,
     first: bool,
     last: bool,
 }
@@ -181,7 +182,7 @@ impl Trial {
                         .take_while(|c| matches!(c, ' ' | '\t'))
                         .collect();
                     let opens = s.head > 0 && matches!(self.rope.char(s.head - 1), '{' | '(' | '[');
-                    let extra = if opens { typing::INDENT } else { "" };
+                    let extra = if opens { &*self.unit } else { "" };
                     self.replace(&format!("{eol}{indent}{extra}"))?;
                 }
                 _ => unreachable!("only built-in Vim editing commands"),
@@ -285,6 +286,7 @@ pub(super) fn plan(
     commands: &[Command],
     register: &str,
     pairs: bool,
+    level: typing::Level,
 ) -> Result<Plan, Need> {
     let head = view.caret;
     let anchor = view.anchor.unwrap_or(head);
@@ -318,6 +320,7 @@ pub(super) fn plan(
             prefix: usize::MAX,
             suffix: usize::MAX,
             copy: None,
+            unit: level.unit(),
             first: lo == 0,
             last: hi == last,
         };

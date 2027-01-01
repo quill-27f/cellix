@@ -83,6 +83,14 @@ impl Window {
         if of_window || on_workspace(command) || on_window(command) || on_review(command) {
             return None;
         }
+        // Unsaved edits are what's told of, as on frames: a file with none needs no word.
+        if command == Command::Save {
+            let tab = (self.active()).and_then(|id| replica.shell.tabs.iter().find(|t| t.id == id));
+            if let Some(tab) = tab.filter(|tab| tab.dirty) {
+                self.said = Some(format!("Not saved: go back to {} to save it", tab.label));
+            }
+            return Some(Vec::new());
+        }
         let page = match over {
             Over::Settings if command == Command::CloseTab => {
                 return Some(self.close_settings(replica));

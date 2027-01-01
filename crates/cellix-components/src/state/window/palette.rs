@@ -198,6 +198,8 @@ struct Open {
     git: Option<cellix_wire::git::List>,
     /// The list is of a chat's turns.
     turns: bool,
+    /// The list is of what the page of this document can cite.
+    cites: Option<cellix_wire::state::ObjectId>,
     files: Option<Box<quick::Files>>,
     tasks: Option<TaskList>,
     recent: Option<RecentList>,
@@ -440,6 +442,7 @@ impl Palette {
             branches: None,
             git: None,
             turns: false,
+            cites: None,
             files: None,
             quick_commands: false,
             agents: None,
@@ -472,6 +475,7 @@ impl Palette {
             branches: None,
             git: None,
             turns: false,
+            cites: None,
             files: None,
             quick_commands: false,
             agents: None,
@@ -660,6 +664,7 @@ impl Open {
                     "Looking for folders…"
                 }
                 _ if self.branches.is_some() && self.items.is_empty() => "Looking for branches…",
+                _ if self.cites.is_some() && self.items.is_empty() => "Reading the bibliography…",
                 _ if self.git.is_some() && self.items.is_empty() => "Asking Git…",
                 _ if self.tasks.as_ref().is_some_and(|t| t.rows.is_empty()) => {
                     "Looking for project commands…"
@@ -1115,6 +1120,7 @@ impl Window {
         }
         let picked = (self.pick_branch(replica))
             .or_else(|| self.pick_turn(replica))
+            .or_else(|| self.pick_citation(replica))
             .or_else(|| self.pick_git(replica));
         if let Some(out) = picked {
             return out;

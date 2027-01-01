@@ -396,9 +396,13 @@ fn command(a: &mut StateClient, named: cellix_input::Command) {
 
 /// Presses `name` on the bar over the page.
 fn press(a: &mut StateClient, name: &str) {
+    press_on(a, Bar::Page, name);
+}
+
+fn press_on(a: &mut StateClient, bar: Bar, name: &str) {
     let tabs = a.state.window.layout().tabs;
     let row = cellix_render::Rect::new(tabs.x, 1, tabs.w, 1);
-    let button = (cellix_components::toolbar::layout(row, Bar::Page).into_iter())
+    let button = (cellix_components::toolbar::layout(row, bar).into_iter())
         .find(|b| b.name == name)
         .unwrap_or_else(|| panic!("no {name}"));
     for kind in [cellix_wire::MouseKind::Left, cellix_wire::MouseKind::Up] {
@@ -1132,4 +1136,130 @@ fn the_state_selection_bar_fills_the_whole_comment_button_in_light_cells() {
     for column in x - 1..=x + label.len() as u16 {
         assert_eq!(a.grid.cell(column, y).style.bg, fill, "column {column}");
     }
+}
+
+/// Whether the page's word at `text` has the spell check's mark under it.
+fn marked(a: &StateClient, text: &str) -> bool {
+    drawn(a, text).is_some_and(|(x, y)| a.grid.cell(x, y).style.underline)
+}
+
+fn drawn(a: &StateClient, text: &str) -> Option<(u16, u16)> {
+    (0..a.grid.height()).find_map(|y| {
+        let row = a.grid.row_text(y);
+        row.find(text).map(|i| (row[..i].chars().count() as u16, y))
+    })
+}
+
+const MISSPELT: &str = "This sentence has a mispelled word in it.\n\nIt is mispelled twice.\n";
+
+/// Opens a page whose words have been checked for real.
+fn checked() -> (tempfile::TempDir, Core, StateClient) {
+    let (dir, mut core, mut a) = opened(MISSPELT, (120, 45));
+    assert!(!marked(&a, "mispelled"));
+    core.app_mut().check_spelling();
+    settle_until(&mut core, &mut [&mut a], |c| marked(c[0], "mispelled"));
+    (dir, core, a)
+}
+
+#[test]
+fn a_state_page_marks_a_misspelled_word_and_its_menu_fixes_it() {
+    let (_dir, mut core, mut a) = checked();
+    assert!(!marked(&a, "sentence"));
+    page_mouse(&mut a, "pelled", MouseKind::Right, Default::default());
+    let menu = a.grid.text();
+    assert!(menu.contains("Add to Dictionary"), "{menu}");
+    press_word(&mut a, "misspelled");
+    settle(&mut core, &mut [&mut a]);
+    let fixed = MISSPELT.replacen("mispelled", "misspelled", 1);
+    assert_eq!(buffer_text(&core, "README.md"), fixed);
+    // The caret is after the word, as on frames.
+    assert_eq!(caret(&a), (0, "This sentence has a misspelled".len()));
+    // The other is marked again once the page has been checked as it is now.
+    settle_until(&mut core, &mut [&mut a], |c| marked(c[0], "mispelled"));
+    assert!(!marked(&a, "misspelled"));
+}
+
+#[test]
+fn a_word_added_to_the_dictionary_loses_its_marks_in_every_state_window() {
+    let (_dir, mut core, mut a) = checked();
+    let mut b = StateClient::attach(&mut core, (120, 45));
+    settle_until(&mut core, &mut [&mut a, &mut b], |c| {
+        marked(c[1], "mispelled")
+    });
+    page_mouse(&mut a, "pelled", MouseKind::Right, Default::default());
+    press_word(&mut a, "Add to Dictionary");
+    settle(&mut core, &mut [&mut a, &mut b]);
+    assert!(drawn(&a, "mispelled").is_some() && drawn(&b, "mispelled").is_some());
+    assert!(!marked(&a, "mispelled"));
+    assert!(!marked(&b, "mispelled"));
+    assert_eq!(buffer_text(&core, "README.md"), MISSPELT);
+}
+
+/// What the spell check found is of a text that's gone once anyone types, so its marks go at
+/// once, before the server answers, and never stand under other words.
+#[test]
+fn a_letter_typed_on_a_state_page_takes_the_spell_checks_marks_until_its_checked_again() {
+    let (_dir, mut core, mut a) = checked();
+    page_mouse(&mut a, "This", MouseKind::Left, Default::default());
+    a.typed("x");
+    a.draw();
+    assert!(drawn(&a, "mispelled").is_some());
+    assert!(!marked(&a, "mispelled"));
+    settle_until(&mut core, &mut [&mut a], |c| marked(c[0], "mispelled"));
+}
+
+#[test]
+fn spell_check_is_turned_off_from_a_state_windows_palette_and_says_so() {
+    let (_dir, mut core, mut a) = checked();
+    a.key(Key::Char('p'), true);
+    a.typed(">toggle spell");
+    a.key(Key::Enter, false);
+    settle(&mut core, &mut [&mut a]);
+    assert!(
+        a.grid.text().contains("Spell check is off"),
+        "{}",
+        a.grid.text()
+    );
+    assert!(drawn(&a, "mispelled").is_some());
+    assert!(!marked(&a, "mispelled"));
+}
+
+/// A paper's Cite lists the keys of the project's bibliography, read on the workspace's
+/// machine, and puts the one picked in where the caret is.
+#[test]
+fn cite_on_a_state_page_lists_the_bibliography_and_puts_the_key_in() {
+    let bib = "@book{knuth84, author={Donald E. Knuth}, title={The TeXbook}, year={1984}}\n\
+               @article{lamport94, author={Leslie Lamport}, title={LaTeX}, year={1994}}\n";
+    let (_dir, mut core) = core_with(&[("main.tex", "See\n"), ("references/refs.bib", bib)]);
+    let mut a = StateClient::attach(&mut core, (150, 45));
+    settle(&mut core, &mut [&mut a]);
+    a.key(Key::End, false);
+    press_on(&mut a, Bar::Latex, "Cite");
+    settle(&mut core, &mut [&mut a]);
+    let shown = a.grid.text();
+    for words in ["knuth84", "lamport94", "The TeXbook"] {
+        assert!(shown.contains(words), "{words}\n{shown}");
+    }
+    a.typed("lamp");
+    a.key(Key::Enter, false);
+    settle(&mut core, &mut [&mut a]);
+    assert_eq!(buffer_text(&core, "main.tex"), "See\\cite{lamport94}\n");
+}
+
+#[test]
+fn cite_says_when_the_project_has_no_bibliography() {
+    let (_dir, mut core) = core_with(&[("main.tex", "See\n")]);
+    let mut a = StateClient::attach(&mut core, (150, 45));
+    settle(&mut core, &mut [&mut a]);
+    press_on(&mut a, Bar::Latex, "Cite");
+    settle(&mut core, &mut [&mut a]);
+    assert!(
+        a.grid.text().contains("No .bib file in this project yet"),
+        "{}",
+        a.grid.text()
+    );
+    // The list it opened is gone, so a letter goes to the page.
+    a.typed("x");
+    settle(&mut core, &mut [&mut a]);
+    assert_eq!(buffer_text(&core, "main.tex"), "xSee\n");
 }

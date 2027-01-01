@@ -12514,3 +12514,52 @@ written, whose message covered the words it looks for, so it now waits for the r
 - What's selected in a terminal of a state window is copied as it's let go of, as in the editor, and Shift+click takes its
   end further. Find's bar and the buttons by selected output stood a column left of the editor's, and the match Find is
   on had no outline (`terminal::ring_match`, now shared).
+- In a state window of about 95 to 125 columns Review had no list, so its test runs, evidence and what to compare with
+  couldn't be reached. Its list has the sidebar's place there, as on frames, and gives it back once Review closes (#549).
+- The App suite on the state route: 3,138 pass and 981 fail (3,073 and 1,033 before). Most of what's left asks the old
+  window for what the new one holds. Its helpers now ask the window for the side pane's place and for a whole answer.
+
+## 2027-01-01: Comments and suggestions in a state window's Review and on its pages (#550, #551)
+
+- In Review, a press on a line's number asks for a comment there, comments stand under their lines, an agent's suggestion
+  has Keep and Dismiss, and a double press on a line opens the file at it (`LineNote`, `DiffHead.said`, 1.107). A comment on
+  a line that changed while it was written is refused, and comes back to its prompt with its words.
+- Reject and Accept stand by a suggestion on a page, at the caret or under the pointer. Both renderers place, draw and hold
+  them by one code (`selection::ChangeChips`).
+- An agent's new suggestion turns an open side pane to the comments, as in the editor; the pictures showed it didn't.
+- Two faults in both renderers: a comment on a line taken out stood under the line that took its place, or nowhere; and the
+  first three letters of a line of code in Review counted as its number, so a press on them began a comment.
+- Ctrl+S with a page over a file with unsaved edits says "Not saved: go back to … to save it", as in the editor.
+- After a design review: a change's name too long for its card ends with "…" (both renderers), the Comments head leaves out
+  the count of files it has no room for, and the row under Review's tab is grey on plain cells, its ▸ clear of the edge.
+  The "Comment on line N" box covers parts of buttons in both renderers, as every box at the top does: left as it is.
+- App tests on the state route have a plan's buttons answer as a test without waits expects, and select in the window.
+
+## 2027-01-01: Misspelled words marked on a state window's pages (#552)
+
+- A page in a state window has the spell check's dotted marks, and a right click on one offers its corrections and Add to
+  Dictionary first, as in the editor. The server checks every document a window has open, once typing pauses, and sends
+  where the words stand (`Change::Spelling`, 1.107); typing takes the marks away at once until it's checked again.
+  The dictionary is that of the machine the workspace is on (`Action::Learn`).
+- Document: Toggle Spell Check is in the command palette of a state window.
+- The two renderers share the menu's rows, and each document now waits for its own pause in the typing: before, one open
+  beside another shared a clock.
+- Pictures `177-*`: the two renderers are the same but for 30 pixels, in dark with the menu open and without it.
+- `comment_is_attached_to_line` pressed on a line's words to comment on it, which only worked by the fault #550 fixed (the
+  first letters counted as the line's number): it presses the number now.
+- Not done: a state window doesn't say that spelling is still being checked (`App::settling`), which only the tour reads.
+
+## 2027-01-01: Cite on a paper's page in a state window (#553)
+
+- Cite on a paper's toolbar said "That isn't in this window yet". It lists the keys of the paper's bibliographies and the
+  project's, read on the workspace's machine (`Action::Citations`, answered as Git's lists are), and the key picked goes in
+  at the caret. Every button of a page's toolbar now does its work in a state window.
+- `citations_come_from_the_bibliography` and `..._the_paper_names` pass on the state route too.
+
+## 2027-01-01: A state window indents by the file's own settings (#554)
+
+- Tab, Enter after an opening bracket, Outdent, several carets and Vim's `o` put in or took four spaces
+  whatever `.editorconfig` said, so a project of tabs or of two spaces got lines indented another way. They go by the
+  facts the window is already sent of each file. On 0.41.9 this is only with the state route on.
+- Tab on a page is four spaces, or two in a list, in both renderers: that's the page's own and stays.
+- Cite's pictures (`55-state-paper-cite`) are the editor's, in light and on plain cells.

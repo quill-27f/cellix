@@ -328,6 +328,9 @@ pub struct DiffHead {
     /// What the list has beside the files (1.107).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub around: Option<Box<Around>>,
+    /// What's been said of the file (1.107).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub said: Option<Box<Said>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub asking: Option<DiscardAsk>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -415,6 +418,59 @@ pub enum ListPress {
     Worktree(u32, u32),
     Merge,
     Discard,
+    #[serde(untagged)]
+    Unknown(rmpv::Value),
+}
+
+/// What's been said of the file a diff page shows, under its lines.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Said {
+    /// The person's comments that wait for their reader.
+    pub mine: Vec<SaidLine>,
+    /// What agents suggested that nobody has kept or dismissed.
+    pub suggested: Vec<Suggested>,
+}
+
+/// A comment on a line, by its number in the new version, or the old one if it was taken out.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SaidLine {
+    pub line: u32,
+    pub removed: bool,
+    pub text: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Suggested {
+    pub id: u32,
+    pub line: u32,
+    /// The agent that left it.
+    pub by: String,
+    pub kind: String,
+    pub text: String,
+}
+
+/// What a person does on a line of a diff page: comments on it, answers what an agent
+/// suggested there, with the words they saw, or opens the file.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum LineNote {
+    Write {
+        line: u32,
+        removed: bool,
+        quote: String,
+        text: String,
+    },
+    Keep {
+        id: u32,
+        text: String,
+    },
+    Dismiss {
+        id: u32,
+        text: String,
+    },
+    /// Opens the file at a line of it.
+    Open {
+        line: u32,
+    },
     #[serde(untagged)]
     Unknown(rmpv::Value),
 }

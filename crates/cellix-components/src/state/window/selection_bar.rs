@@ -38,6 +38,7 @@ pub(super) struct OutputOffer {
 
 #[derive(Default, Debug)]
 pub(super) struct Part {
+    pub changes: super::changes::Part,
     output: Option<OutputOffer>,
     visible_output: Option<OutputOffer>,
     pub drawn: Option<Offer>,
@@ -52,12 +53,14 @@ impl Part {
     pub fn present(&mut self) {
         self.visible.clone_from(&self.drawn);
         self.visible_output.clone_from(&self.output);
+        self.changes.present();
     }
 
     /// Before the window is drawn again.
     pub fn begin(&mut self) {
         self.drawn = None;
         self.output = None;
+        self.changes.begin();
     }
 
     pub fn points(&self, x: u16, y: f32) -> bool {
@@ -66,6 +69,7 @@ impl Part {
             self.output.as_ref().map(|o| &o.bar),
         ];
         bars.into_iter().flatten().any(|b| b.hit(x, y).is_some())
+            || self.changes.points(x, y.max(0.0) as u16)
     }
 }
 
@@ -173,25 +177,15 @@ impl Window {
         let file = self.file()?;
         let pane = &self.panes[self.focus];
         let selection = pane.selection()?;
-        if self.ask.is_some()
-            || self.selection_bar.dragging
-            || !pane.additional.is_empty()
-            || self.comments.writing.is_some()
+        if !self.bars_stand(replica, file)
             || self.side.focused
-            || self.side.maximized
             || self.project.focused()
             || self.source.view.focused
-            || self.finding.is_some()
-            || self.suggesting.is_some()
-            || self.page.confirm.is_some()
-            || self.opening.is_some()
-            || self.preview_tab(file)
-            || !replica
+            || replica
                 .shell
                 .tabs
                 .iter()
-                .any(|tab| tab.id == file && !tab.path.is_empty())
-            || self.pending() > 0
+                .all(|tab| tab.id != file || tab.path.is_empty())
             || replica.minor < cellix_wire::comments::ADD_SINCE
             || self
                 .lit_comment()
@@ -212,6 +206,23 @@ impl Window {
             bytes,
             place: None,
         })
+    }
+
+    /// Whether buttons may stand by something in the file: nothing is over it, and no typing or
+    /// drag is under way.
+    pub(super) fn bars_stand(&self, replica: &Replica, file: ObjectId) -> bool {
+        self.ask.is_none()
+            && !self.selection_bar.dragging
+            && self.panes[self.focus].additional.is_empty()
+            && self.comments.writing.is_none()
+            && !self.side.maximized
+            && self.finding.is_none()
+            && self.suggesting.is_none()
+            && self.page.confirm.is_none()
+            && self.opening.is_none()
+            && !self.preview_tab(file)
+            && replica.shell.tabs.iter().any(|tab| tab.id == file)
+            && self.pending() == 0
     }
 
     /// What's picked on a PDF's page, which has no lines or bytes.
@@ -251,6 +262,7 @@ impl Window {
         }
         let found = self.selection_target(replica);
         let Some(target) = found.or_else(|| self.pick_target(replica)) else {
+            self.draw_change_chips(replica, grid, look);
             return;
         };
         let comment = self.selection_bar.comment_label.get_or_insert_with(|| {
@@ -297,6 +309,9 @@ impl Window {
         y: f32,
     ) -> Option<Vec<Out>> {
         if let Some(out) = self.press_output_bar(replica, x, y) {
+            return Some(out);
+        }
+        if let Some(out) = self.press_change_chips(replica, x, y.max(0.0) as u16) {
             return Some(out);
         }
         let shown = self.selection_bar.visible.as_ref()?;

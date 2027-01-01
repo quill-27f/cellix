@@ -14,12 +14,14 @@ use cellix_core::diagram::TEMPLATES;
 use cellix_core::{Buffer, Rope, Selection};
 use cellix_doc::latex::{Counters, Macro, Project, Theorem};
 use cellix_doc::notebook::{Cells, Output, Shown};
+use cellix_doc::prose::Issue;
 use cellix_input::{Command, Format};
 use cellix_lang::Registry;
 use cellix_render::{Grid, Measure, Rect};
 use cellix_review::LineChange;
 use cellix_wire::notebook::{Cell, Kind, digest};
 use cellix_wire::paper::{self, Paper};
+use cellix_wire::state::Spelling;
 
 use crate::editor::{Editor, Marks};
 use crate::rendered::{Dialect, Target};
@@ -149,6 +151,7 @@ struct HeldPage {
     name: PathBuf,
     notebook: Option<Rc<Notebook>>,
     paper: Option<Rc<Paper>>,
+    spelling: Option<Rc<Spelling>>,
     measure: Rc<dyn Measure>,
     editor: Editor,
     /// The lines with open comments, counting from one.
@@ -192,6 +195,7 @@ impl HeldPage {
             name,
             notebook: None,
             paper: None,
+            spelling: None,
             comments: Vec::new(),
             measure,
             editor,
@@ -262,7 +266,12 @@ impl Document for HeldPage {
         editor.top = self.editor.top;
         editor.keep_zoom(self.editor.zoom_asked());
         editor.page_line_numbers = self.editor.page_line_numbers;
+        editor.indentation = self.editor.indentation;
         editor.selections = std::mem::take(&mut self.editor.selections);
+        editor.issues = (
+            editor.buffer.revision(),
+            self.editor.current_issues().to_vec(),
+        );
         self.editor = editor;
         self.tell();
     }
@@ -271,6 +280,10 @@ impl Document for HeldPage {
         if self.editor.zoom_asked() != size {
             self.editor.set_zoom(area, size);
         }
+    }
+
+    fn set_indentation(&mut self, tabs: bool, size: usize) {
+        self.editor.indentation = crate::editorconfig::Indentation { tabs, size };
     }
 
     fn set_line_numbers(&mut self, on: bool) {
@@ -286,6 +299,31 @@ impl Document for HeldPage {
             self.notebook = notebook.cloned();
             self.tell();
         }
+    }
+
+    fn set_spelling(&mut self, found: &Rc<Spelling>) {
+        if self
+            .spelling
+            .as_ref()
+            .is_some_and(|held| Rc::ptr_eq(held, found))
+        {
+            return;
+        }
+        let issues = (found.flags.iter())
+            .map(|flag| Issue {
+                start: self.char(flag.start),
+                end: self.char(flag.end),
+                message: String::new(),
+                fixes: flag.fixes.clone(),
+                spelling: flag.spelling,
+            })
+            .collect();
+        self.editor.issues = (self.editor.buffer.revision(), issues);
+        self.spelling = Some(found.clone());
+    }
+
+    fn flagged(&self) -> Option<cellix_components::page_menu::Flagged> {
+        self.editor.flagged()
     }
 
     fn set_paper(&mut self, paper: Option<&Rc<Paper>>) {
@@ -421,6 +459,22 @@ impl Document for HeldPage {
         self.editor.selection_bar(area, labels)
     }
 
+    fn change_at(&self, area: Rect, x: u16, y: u16) -> Option<u64> {
+        let change = self.editor.suggestion_under(area, x, y)?;
+        Some(self.byte(change.start))
+    }
+
+    fn change_chips(
+        &self,
+        area: Rect,
+        pointed: Option<u64>,
+    ) -> Option<(u64, cellix_components::selection::ChangeChips)> {
+        let pointed = pointed.map(|at| self.char(at));
+        let change = self.editor.suggestion_for_chips(pointed)?;
+        let chips = self.editor.change_chips(area, &change)?;
+        Some((self.byte(change.start), chips))
+    }
+
     fn ask_cell(&self, area: Rect, byte: u64, last: bool) -> Option<(f32, u16)> {
         self.editor
             .cell_of(area, self.char(byte).saturating_sub(usize::from(last)))
@@ -482,6 +536,15 @@ impl Document for HeldPage {
                 }
                 Insert::ImageWidth(width) => editor.set_image_width(width),
                 Insert::RemoveImage => editor.remove_image(),
+                Insert::Cite(key) => editor.insert_text(&format!("\\cite{{{key}}}")),
+                Insert::Fix(index) => {
+                    let found = editor.issue_at_caret().and_then(|issue| {
+                        Some((issue.start, issue.end, issue.fixes.get(index)?.clone()))
+                    });
+                    if let Some((start, end, words)) = found {
+                        editor.apply_fix(start, end, &words);
+                    }
+                }
                 Insert::Cell { code } => editor.insert_cell(code),
                 Insert::Diagram(index) => {
                     if let Some((_, language, source)) = TEMPLATES.get(index) {

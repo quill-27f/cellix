@@ -99,6 +99,44 @@ impl Window {
         out
     }
 
+    /// What the page in front can cite, to pick one.
+    pub(in crate::state::window) fn open_citations(&mut self, replica: &Replica) -> Vec<Out> {
+        if replica.minor < cellix_wire::git::SINCE {
+            self.said = Some("Update Cellix on this workspace's machine to cite from here".into());
+            return Vec::new();
+        }
+        let Some(id) = self.file() else {
+            return Vec::new();
+        };
+        let out = self.act_on(replica, id, Action::Citations);
+        self.palette.open = Some(Open {
+            git: Some(List {
+                serial: self.serial,
+                hint: "Cite".into(),
+                ..List::default()
+            }),
+            cites: Some(id),
+            ..Open::default()
+        });
+        out
+    }
+
+    /// Cites the row picked, None where another list is open.
+    pub(super) fn pick_citation(&mut self, replica: &Replica) -> Option<Vec<Out>> {
+        let open = self.palette.open.as_ref()?;
+        let page = open.cites?;
+        let Some(Entry::Git(index)) = open.current() else {
+            return Some(Vec::new());
+        };
+        let key = open.git.as_ref()?.rows.get(index)?.label.clone();
+        self.palette.close();
+        if self.page_in_use(replica) != Some(page) {
+            self.said = Some("The page to cite on isn't in front any more".into());
+            return Some(Vec::new());
+        }
+        Some(self.page_insert(replica, crate::document::Insert::Cite(key)))
+    }
+
     /// The answer to the list asked for; anything else in its place puts the list away.
     pub(super) fn take_git_list(&mut self, replica: &Replica, applied: &Applied) {
         let Some(open) = self.palette.open.as_mut() else {

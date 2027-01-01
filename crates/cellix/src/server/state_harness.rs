@@ -560,6 +560,8 @@ pub(crate) struct RouteCell {
     pub(crate) hold_picture: bool,
     /// The route is taking a turn: what the App does meanwhile is the server's own.
     busy: std::cell::Cell<bool>,
+    /// The App is polling, which is the server's own work too.
+    pub(crate) polling: std::cell::Cell<bool>,
     route: std::cell::RefCell<Option<Box<Route>>>,
 }
 
@@ -593,6 +595,20 @@ impl RouteCell {
             return None;
         }
         self.route.borrow().as_ref().map(|r| read(&r.client.window))
+    }
+
+    /// Where the window's side pane stands, its tab row included: None while the App is at the
+    /// server's own work, on the frame route, or before the window has drawn.
+    pub(crate) fn pane_area(&self) -> Option<Option<cellix_render::Rect>> {
+        if !self.on || self.busy.get() || self.polling.get() {
+            return None;
+        }
+        let route = self.route.try_borrow().ok()?;
+        let side = route.as_ref()?.client.window.layout().side;
+        Some(side.map(|side| cellix_render::Rect {
+            h: side.body.bottom() - side.tabs.y,
+            ..side.tabs
+        }))
     }
 
     pub(crate) fn quick_walk(&self) -> Option<(bool, usize)> {
@@ -634,6 +650,13 @@ impl RouteCell {
                     .id,
             );
             window.side.bring();
+        }
+    }
+
+    /// Takes back what the window's foot says, as `app.say("")` does on the frame route.
+    pub(crate) fn unsay(&mut self) {
+        if let Some(r) = self.route.get_mut() {
+            r.client.window.said = None;
         }
     }
 
@@ -684,7 +707,13 @@ pub(crate) fn draw(app: &App, grid: &mut Grid) -> bool {
     // Only the test's visible grid presents the question. The scratch
     // draws before an input cannot arm an unseen confirmation.
     if !cell.hold_picture && grid.width() >= app.size().0 && grid.height() >= app.size().1 {
-        route.client.presented_at(app.press_clock().0);
+        // As long ago as a test with no wait of its own takes it to have been read, for a plan's
+        // buttons too, which count from here.
+        let (now, arm) = app.press_clock();
+        let read = cellix_components::state::window::QUESTION_WAIT.saturating_sub(arm);
+        route
+            .client
+            .presented_at(now.checked_sub(read).unwrap_or(now));
         if let Some(msg) = route.client.window.watch_figures() {
             route.conn.send(&msg).unwrap();
         }
@@ -730,6 +759,7 @@ pub(crate) fn selected_text(app: &App) -> Option<Option<String>> {
 /// window copied reaches `outgoing_clipboard`, where a test reads a copy, as a terminal
 /// client takes the window's clipboard to the terminal (#134).
 pub(crate) fn polled(app: &mut App) {
+    app.route.polling.set(false);
     if !app.route.on || app.route.busy.get() {
         return;
     }
@@ -928,6 +958,8 @@ impl Route {
                 let copy = cellix_wire::state::Change::Copy { id, text };
                 self.link.programs.pending.push(copy);
             }
+            let pages = self.link.watching().collect();
+            app.state_proofread(pages);
             self.link.request_outline(app);
             self.link.request_hints(app);
             self.link.take_turns(app);

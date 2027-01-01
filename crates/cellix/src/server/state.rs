@@ -111,6 +111,8 @@ struct Watched {
     cells: Option<state_notebook::Told>,
     /// What it holds of a paper's project (1.107).
     paper: Option<state_paper::Told>,
+    /// What it holds of the spell check (1.107): the revision, and how many it was told.
+    spelling: Option<(u64, usize)>,
 }
 
 impl Watched {
@@ -1013,6 +1015,7 @@ impl Link {
                     search: None,
                     cells: None,
                     paper: None,
+                    spelling: None,
                 },
             );
         }
@@ -1105,6 +1108,7 @@ impl Link {
             watched.coloured = None;
             watched.diagnostics = None;
             watched.problem_words = None;
+            watched.spelling = None;
             watched.edited = None;
             watched.folds = Default::default();
             watched.need.clear();
@@ -1190,6 +1194,11 @@ impl Link {
         }
     }
 
+    /// The documents its windows have open.
+    pub(super) fn watching(&self) -> impl Iterator<Item = ObjectId> {
+        self.watched.keys().copied()
+    }
+
     pub fn watch_figures(&mut self, watch: cellix_wire::figures::Watch) {
         if let Some(view) = &mut self.preview {
             view.figures.watch(watch);
@@ -1237,6 +1246,7 @@ impl Link {
             search: None,
             cells: None,
             paper: None,
+            spelling: None,
         });
         if watch.generation < entry.generation {
             return;
@@ -1729,6 +1739,16 @@ impl Link {
                 && let Some(paper) = state_paper::changed(*id, &read, &mut watched.paper)
             {
                 changes.push(Change::Paper(Box::new(paper)));
+            }
+            // Words learnt since leave fewer at the same revision.
+            if self.notebooks
+                && let Some(found) = app.state_spelling(*id)
+            {
+                let told = (found.revision, found.flags.len());
+                if watched.spelling.map_or(told.1 > 0, |held| held != told) {
+                    watched.spelling = Some(told);
+                    changes.push(Change::Spelling(found));
+                }
             }
             watched.revision = Some(now);
             watched.lines = buffer.rope().len_lines() as u32;
@@ -3152,6 +3172,42 @@ impl Link {
                         .map_err(|why| (Outcome::Rejected, why))
                 }
             }
+            Action::Citations => app
+                .state_citations(id)
+                .map(|rows| {
+                    let (serial, hint) = (act.serial, "Cite".into());
+                    let list = cellix_wire::git::List { serial, hint, rows };
+                    self.programs.pending.push(Change::Git(list));
+                })
+                .map_err(|why| (Outcome::Rejected, why)),
+            Action::Learn(word) => app
+                .state_learn(&word)
+                .map_err(|why| (Outcome::Rejected, why)),
+            Action::CommentLine(note)
+                if self.review.around && matches!(self.shows.over(), Some(Over::Review)) =>
+            {
+                let before = app.take_said();
+                let done = if self.review.shown() == Some(id) && app.state_question().is_none() {
+                    app.state_line_note(note)
+                } else {
+                    Err(crate::app::HUNK_CHANGED.to_string())
+                };
+                let said = app.take_said();
+                app.say(before);
+                if !said.is_empty() {
+                    self.tell(said);
+                }
+                done.map(|()| {
+                    self.replies.push(Reply {
+                        serial: act.serial,
+                        revision: act.revision,
+                        outcome: Outcome::Done,
+                        correction: None,
+                        refused: None,
+                    });
+                })
+                .map_err(|why| (Outcome::Conflict, why))
+            }
             Action::CommentPage(note) if self.add_comments => {
                 if self.shows.over().is_some()
                     || app.state_question().is_some()
@@ -3529,6 +3585,7 @@ impl Link {
             | Action::Remote(_)
             | Action::AddComment(_)
             | Action::CommentPage(_)
+            | Action::CommentLine(_)
             | Action::CommandAt { .. }
             | Action::Rewrite { .. }
             | Action::Carets { .. }

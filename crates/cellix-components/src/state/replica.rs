@@ -131,6 +131,8 @@ pub struct Doc {
     pub notebook: Option<Rc<Notebook>>,
     /// What a paper's page needs beside its text (1.107). None for any other file.
     pub paper: Option<Rc<cellix_wire::paper::Paper>>,
+    /// What the spell check last found in it (1.107).
+    pub spelling: Option<Rc<cellix_wire::state::Spelling>>,
 }
 
 /// What Find found in a document at a revision, or why a regular expression found nothing.
@@ -159,6 +161,7 @@ impl Doc {
             searched: None,
             notebook: None,
             paper: None,
+            spelling: None,
         }
     }
 
@@ -1583,6 +1586,17 @@ impl Replica {
                     {
                         marks.sort_unstable();
                         doc.diagnostics = marks;
+                        if !applied.docs.contains(&id) {
+                            applied.docs.push(id);
+                        }
+                    }
+                }
+                Change::Spelling(told) => {
+                    let id = told.id;
+                    if let Some(doc) = staged(&mut work, &self.docs, id)
+                        && doc.head.revision == told.revision
+                    {
+                        doc.spelling = Some(Rc::new(told));
                         if !applied.docs.contains(&id) {
                             applied.docs.push(id);
                         }

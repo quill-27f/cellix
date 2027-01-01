@@ -886,6 +886,215 @@ fn colours_wait_for_the_rows_after_a_page_is_let_go_of() {
     assert!(any(&client));
 }
 
+/// In a window with no room for the sidebar and Review's list, the list has the sidebar's place
+/// while Review is up, as on frames: test runs and what to compare with are only there. Ctrl+B
+/// brings the sidebar over it, and it's back once Review closes.
+#[test]
+fn a_state_reviews_list_stands_where_the_sidebar_is_when_both_dont_fit() {
+    let (_dir, mut core, _) = repo(4, 4);
+    let mut a = StateClient::attach(&mut core, (120, 30));
+    settle(&mut core, &mut [&mut a]);
+    assert!(a.state.window.layout().tree.is_some());
+    open_review(&mut core, &mut a);
+    settle(&mut core, &mut [&mut a]);
+    assert!(text_of(&a.grid).contains("CHANGES"), "{}", a.grid.text());
+    assert!(a.state.window.layout().tree.is_none());
+    a.key(Key::Char('b'), true);
+    settle(&mut core, &mut [&mut a]);
+    assert!(a.state.window.layout().tree.is_some());
+    a.key(Key::Char('b'), true);
+    settle(&mut core, &mut [&mut a]);
+    assert!(text_of(&a.grid).contains("CHANGES"), "{}", a.grid.text());
+    a.key(Key::Char('b'), true);
+    settle(&mut core, &mut [&mut a]);
+
+    // Closed while the list has its place, the sidebar comes back by itself.
+    let mut b = StateClient::attach(&mut core, (120, 30));
+    settle(&mut core, &mut [&mut b]);
+    open_review(&mut core, &mut b);
+    settle(&mut core, &mut [&mut b]);
+    assert!(b.state.window.layout().tree.is_none());
+    b.key(Key::Char('w'), true);
+    settle(&mut core, &mut [&mut b]);
+    assert!(b.state.window.review.id.is_none());
+    assert!(b.state.window.layout().tree.is_some());
+}
+
+/// Codex leaves a suggestion on the first line.
+fn suggest(core: &mut Core, text: &str) {
+    let (made, _id) = std::sync::mpsc::channel();
+    core.app_mut().serve(cellix_agent::Request::Suggest {
+        file: "long.txt".into(),
+        line: 1,
+        kind: String::new(),
+        quote: "row 000 changed".into(),
+        text: text.into(),
+        author: "Codex".into(),
+        made,
+    });
+}
+
+/// An agent's suggestion turns a side pane that's open to the comments, as on frames. One
+/// that's shut stays shut, and a window that comes later isn't turned by an old one.
+#[test]
+fn an_agents_suggestion_turns_an_open_side_pane_to_the_comments() {
+    let (_dir, mut core, _) = repo(4, 4);
+    core.app_mut().start_stand_in("Codex", "exec sleep 300");
+    let mut a = StateClient::attach(&mut core, (150, 40));
+    let mut b = StateClient::attach(&mut core, (150, 40));
+    settle(&mut core, &mut [&mut a, &mut b]);
+    a.state.window.side.bring();
+    b.state.window.side.put_away();
+    suggest(&mut core, "Say why");
+    settle_until(&mut core, &mut [&mut a, &mut b], |c| {
+        let heard = |c: &StateClient| {
+            (c.state.replica.comments.as_ref()).is_some_and(|shown| shown.threads.len() == 1)
+        };
+        c.iter().all(|c| heard(c)) && text_of(&c[0].grid).contains("Suggested by Codex")
+    });
+    assert!(
+        a.state.window.side.focused,
+        "the keyboard stays in the pane"
+    );
+    assert!(!b.state.window.side.open);
+    let mut c = StateClient::attach(&mut core, (150, 40));
+    settle(&mut core, &mut [&mut a, &mut b, &mut c]);
+    assert!(!text_of(&c.grid).contains("Suggested by Codex"));
+}
+
+/// Where the cards draw `words`.
+fn drawn_at(client: &StateClient, words: &str) -> (u16, u16) {
+    (0..client.grid.height())
+        .find_map(|y| {
+            let row = client.grid.row_text(y);
+            let at = row.find(words)?;
+            Some((row[..at].chars().count() as u16, y))
+        })
+        .unwrap_or_else(|| panic!("no {words}:\n{}", client.grid.text()))
+}
+
+/// A whole press at a cell.
+fn press_at(client: &mut StateClient, x: u16, y: u16) {
+    for kind in [MouseKind::Left, MouseKind::Up] {
+        client.input(Input::Mouse {
+            kind,
+            x: f32::from(x) + 0.5,
+            y: f32::from(y) + 0.5,
+            steps: 1,
+            mods: Mods::default(),
+        });
+    }
+}
+
+/// A press on a line's number in Review asks for a comment there, as on frames, and it stands
+/// under its line in every window, on a line taken out under that one. An agent's suggestion
+/// stands under its line too, with Keep and Dismiss, and a double press on a line opens the
+/// file at it. A comment on a line that has changed since comes back to its prompt.
+#[test]
+fn a_line_of_a_state_review_takes_a_comment_and_shows_what_was_said_of_it() {
+    let (dir, mut core, _) = repo(12, 4);
+    let mut a = StateClient::attach(&mut core, (150, 40));
+    let mut b = StateClient::attach(&mut core, (150, 40));
+    settle(&mut core, &mut [&mut a, &mut b]);
+    open_review(&mut core, &mut a);
+    open_review(&mut core, &mut b);
+    settle(&mut core, &mut [&mut a, &mut b]);
+
+    // The number of an added line, then of the one it took the place of.
+    for (words, said) in [
+        ("row 004 changed", "Why this?"),
+        ("row 008", "Was it wrong?"),
+    ] {
+        let (x, y) = drawn_at(&a, words);
+        press_at(&mut a, x - 4, y);
+        settle(&mut core, &mut [&mut a, &mut b]);
+        assert!(
+            text_of(&a.grid).contains("Comment on line"),
+            "{}",
+            a.grid.text()
+        );
+        a.typed(said);
+        a.key(Key::Enter, false);
+        settle_until(&mut core, &mut [&mut a, &mut b], |c| {
+            c.iter().all(|c| text_of(&c.grid).contains(said))
+        });
+        for client in [&a, &b] {
+            let (_, line) = drawn_at(client, words);
+            let (_, note) = drawn_at(client, said);
+            assert_eq!(note, line + 1, "{}", client.grid.text());
+            assert!(client.grid.row_text(note).contains("Your comment"));
+        }
+    }
+    let kept: Vec<_> = (core.app_mut().threads_for_test().iter())
+        .map(|t| (t.file.clone(), t.line, t.quote.clone(), t.text.clone()))
+        .collect();
+    let first = ("long.txt", 5, "row 004 changed", "Why this?");
+    let first = (first.0.into(), first.1, first.2.into(), first.3.into());
+    assert_eq!(
+        kept,
+        [first],
+        "one on a line that's gone is no thread of the file"
+    );
+
+    // What an agent suggests stands there too, and Keep makes it the person's.
+    for text in ["Say why", "Or not"] {
+        suggest(&mut core, text);
+    }
+    settle_until(&mut core, &mut [&mut a, &mut b], |c| {
+        c.iter().all(|c| text_of(&c.grid).contains("Or not"))
+    });
+    let press_on = |client: &mut StateClient, row: &str, button: &str| {
+        let (_, y) = drawn_at(client, row);
+        let text = client.grid.row_text(y);
+        let at = text
+            .find(button)
+            .unwrap_or_else(|| panic!("no {button}: {text}"));
+        press_at(client, text[..at].chars().count() as u16 + 1, y);
+    };
+    press_on(&mut a, "Or not", "Dismiss");
+    settle_until(&mut core, &mut [&mut a, &mut b], |c| {
+        c.iter().all(|c| !text_of(&c.grid).contains("Or not"))
+    });
+    press_on(&mut b, "Say why", "Keep");
+    settle_until(&mut core, &mut [&mut a, &mut b], |c| {
+        (c.iter()).all(|c| !text_of(&c.grid).contains("Suggested by"))
+    });
+    let (_, y) = drawn_at(&a, "Say why");
+    assert!(
+        a.grid.row_text(y).contains("Your comment"),
+        "{}",
+        a.grid.text()
+    );
+
+    // The line changes while the words are written: they're not lost.
+    let (x, y) = drawn_at(&b, "row 000 changed");
+    press_at(&mut b, x - 4, y);
+    b.typed("Kept words");
+    let file = dir.path().join("long.txt");
+    let now = std::fs::read_to_string(&file).unwrap();
+    std::fs::write(&file, now.replace("row 000 changed", "row 000 again")).unwrap();
+    settle_until(&mut core, &mut [&mut a, &mut b], |c| {
+        c.iter().all(|c| text_of(&c.grid).contains("row 000 again"))
+    });
+    b.key(Key::Enter, false);
+    settle(&mut core, &mut [&mut a, &mut b]);
+    let said = b.state.window.said.as_deref();
+    assert_eq!(said, Some("That line changed. Pick it again"));
+    assert!(text_of(&b.grid).contains("Kept words"), "{}", b.grid.text());
+    b.key(Key::Esc, false);
+
+    // Twice on a line's words opens the file there, in that window alone.
+    let (x, y) = drawn_at(&a, "row 004 changed");
+    press_at(&mut a, x, y);
+    press_at(&mut a, x, y);
+    settle_until(&mut core, &mut [&mut a, &mut b], |c| {
+        c[0].label_of_active().as_deref() == Some("long.txt")
+    });
+    assert!(a.state.window.review.id.is_none());
+    assert_eq!(a.state.window.panes[0].view().caret.0, 4);
+    assert!(b.state.window.review.id.is_some());
+}
+
 /// Only the selected diff's rows travel, but the list, count and the file after
 /// it belong to the same window and every changed file must be reachable.
 #[test]

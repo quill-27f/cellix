@@ -44,11 +44,19 @@ pub enum Insert {
     Cells(cellix_core::cells::CellEdit),
     ImageWidth(u32),
     RemoveImage,
+    /// A paper's citation, by its key.
+    Cite(String),
+    /// What the spell check would put at the caret, by its place among those.
+    Fix(usize),
     /// A notebook's cell, of code or of words, after the one the caret is in.
     Cell {
         code: bool,
     },
 }
+
+/// The longest text a window lays out as a page, in bytes. It's laid out from its first line, all
+/// of it held, so a longer one is its source.
+pub const MOST: u64 = 256 << 10;
 
 /// Opens documents as pages.
 pub trait Documents: Debug {
@@ -72,6 +80,8 @@ pub trait Document: Debug {
     fn set_measure(&mut self, measure: &Rc<dyn Measure>);
     /// Sets its words at `size` percent of their own, keeping what stands at the top of `area`.
     fn set_zoom(&mut self, _size: u16, _area: Rect) {}
+    /// What a level of indentation is in its file: tabs or spaces, and how many columns.
+    fn set_indentation(&mut self, _tabs: bool, _size: usize) {}
     /// Its lines' numbers beside it, or none.
     fn set_line_numbers(&mut self, _on: bool) {}
     /// The text as the window has it, its own unanswered edits in it, and the selection.
@@ -96,6 +106,13 @@ pub trait Document: Debug {
 
     /// What a paper's page needs beside its text. None for any other file.
     fn set_paper(&mut self, _paper: Option<&Rc<cellix_wire::paper::Paper>>) {}
+
+    /// What the spell check found in the text last `set`. It shows until that text changes.
+    fn set_spelling(&mut self, _found: &Rc<cellix_wire::state::Spelling>) {}
+    /// What the spell check found at the caret, if anything.
+    fn flagged(&self) -> Option<crate::page_menu::Flagged> {
+        None
+    }
 
     /// A press on row `y`, where the whole row is one: the file it names, by its path from
     /// this one's folder, or None once the page has done it, as a paper's preamble opens.
@@ -126,6 +143,14 @@ pub trait Document: Debug {
         area: Rect,
         labels: crate::selection::Labels,
     ) -> Option<crate::selection::Bar>;
+    /// Where the suggestion at a place on the page starts.
+    fn change_at(&self, area: Rect, x: u16, y: u16) -> Option<u64>;
+    /// Where the suggestion pointed at, or else the caret's, starts, and its Reject and Accept.
+    fn change_chips(
+        &self,
+        area: Rect,
+        pointed: Option<u64>,
+    ) -> Option<(u64, crate::selection::ChangeChips)>;
     fn ask_cell(&self, area: Rect, byte: u64, last: bool) -> Option<(f32, u16)>;
     fn caret_cell(&self, area: Rect) -> Option<(f32, u16)>;
     /// The menu at the caret and whether a press keeps the selection.

@@ -7,6 +7,11 @@ use super::*;
 use cellix_lang::lsp::Ask;
 use cellix_wire::state::{Facts, Mark, ObjectId, ProgramTab, Shell, Tab};
 
+/// The most entries of a bibliography listed to cite.
+const MOST_CITATIONS: usize = 5000;
+/// The most words of one document a window is told the spell check found.
+const MOST_FLAGS: usize = 4096;
+
 /// The state window the App acts for. What a window may do follows what that window last
 /// showed: its server link says that here (`server::state::Link::behalf`), once, as a message
 /// of the window's comes in and as its next batch is made, and everything the App then does or
@@ -811,6 +816,75 @@ impl App {
             stamp: editor.page_stamp(),
             kernel: self.kernel_of(editor)?,
         })
+    }
+
+    /// Tests check no spelling unless they ask.
+    #[cfg(test)]
+    pub(crate) fn check_spelling(&mut self) {
+        self.spell_on = true;
+    }
+
+    /// What the bibliographies of document `id` have to cite, as the list a window shows.
+    pub(crate) fn state_citations(
+        &self,
+        id: ObjectId,
+    ) -> Result<Vec<cellix_wire::git::Row>, String> {
+        let index = self.state_index(id).ok_or("That file was closed")?;
+        let found = self.citations(index);
+        if found.is_empty() {
+            return Err(NO_BIBLIOGRAPHY.into());
+        }
+        let row = |(label, note): (String, String)| cellix_wire::git::Row {
+            label,
+            note: note.chars().take(300).collect(),
+            apart: false,
+        };
+        Ok(found.into_iter().take(MOST_CITATIONS).map(row).collect())
+    }
+
+    /// The documents state windows have open now, whose words are checked as a page's are.
+    /// One too long to be a page isn't, as it's shown as its source.
+    pub(crate) fn state_proofread(&mut self, mut watched: Vec<ObjectId>) {
+        watched.retain(|id| {
+            self.state_buffer(*id)
+                .is_some_and(|b| b.rope().len_bytes() as u64 <= cellix_components::document::MOST)
+        });
+        self.state_pages = watched;
+    }
+
+    /// What the spell check found in `id` as it is now: none until this revision has been
+    /// checked.
+    pub(crate) fn state_spelling(&self, id: ObjectId) -> Option<cellix_wire::state::Spelling> {
+        let editor = &self.editors[self.state_index(id)?];
+        let revision = editor.buffer.revision();
+        if editor.spelled != Some(revision) {
+            return None;
+        }
+        let rope = editor.buffer.rope();
+        let flags = (editor.current_issues().iter())
+            .take(MOST_FLAGS)
+            .map(|issue| cellix_wire::state::Flag {
+                start: rope.char_to_byte(issue.start) as u64,
+                end: rope.char_to_byte(issue.end) as u64,
+                spelling: issue.spelling,
+                fixes: issue.fixes.clone(),
+            })
+            .collect();
+        Some(cellix_wire::state::Spelling {
+            id,
+            revision,
+            flags,
+        })
+    }
+
+    /// Adds a word to the dictionary for the acting window.
+    pub(crate) fn state_learn(&mut self, word: &str) -> Result<(), String> {
+        let word = word.trim();
+        if word.is_empty() || word.chars().count() > 100 || word.chars().any(char::is_control) {
+            return Err("That word can't go in the dictionary".into());
+        }
+        self.learn(word);
+        Ok(())
     }
 
     /// The paper `id` is, with its project as it was read at the last save.

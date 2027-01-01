@@ -147,6 +147,50 @@ fn a_state_windows_page_zooms_with_the_wheel_and_from_the_bar() {
     assert!(painted(&a, "Zoom ").is_none());
 }
 
+/// Reject and Accept stand by the suggestion at the caret or under the pointer, and settle that
+/// one in every window.
+#[test]
+fn a_state_windows_page_settles_a_suggestion_by_its_chips() {
+    let text = "# Notes\n\nKeep {++added++} and {--gone--} end.\n";
+    let (_dir, mut core) = core_with(&[("a.md", text)]);
+    let mut a = window(&mut core);
+    let mut b = window(&mut core);
+    settle(&mut core, &mut [&mut a, &mut b]);
+    assert!(painted(&a, "Accept").is_none());
+    let (x, y, _) = at(&a, "added");
+    mouse(&mut a, MouseKind::Move, (x + 2.0, y), false);
+    a.draw();
+    assert!(
+        painted(&b, "Accept").is_none(),
+        "the pointer is in the other"
+    );
+    let (x, y, _) = at(&a, "Accept");
+    mouse(&mut a, MouseKind::Move, (x + 1.0, y), false);
+    a.draw();
+    let (x, y, _) = at(&a, "Accept");
+    mouse(&mut a, MouseKind::Left, (x + 1.0, y), false);
+    mouse(&mut a, MouseKind::Up, (x + 1.0, y), false);
+    settle(&mut core, &mut [&mut a, &mut b]);
+    let now = |core: &mut Core| core.app_mut().active_text().unwrap();
+    assert_eq!(
+        now(&mut core),
+        "# Notes\n\nKeep added and {--gone--} end.\n"
+    );
+    let said = a.state.window.said.clone();
+    assert_eq!(said.as_deref(), Some("Accepted. 1 suggestion left"));
+    let (x, y, _) = at(&a, "gone");
+    mouse(&mut a, MouseKind::Left, (x + 1.0, y), false);
+    mouse(&mut a, MouseKind::Up, (x + 1.0, y), false);
+    mouse(&mut a, MouseKind::Move, (1.0, 1.0), false);
+    a.draw();
+    let (x, y, _) = at(&a, "Reject");
+    mouse(&mut a, MouseKind::Left, (x + 1.0, y), false);
+    mouse(&mut a, MouseKind::Up, (x + 1.0, y), false);
+    settle(&mut core, &mut [&mut a, &mut b]);
+    assert_eq!(now(&mut core), "# Notes\n\nKeep added and gone end.\n");
+    assert!(painted(&b, "Accept").is_none() && painted(&a, "Accept").is_none());
+}
+
 #[test]
 fn a_state_window_sets_the_interfaces_size_and_shows_a_pages_numbers() {
     let (_dir, mut core) = core_with(&[("a.md", "# Title\n\nWords in a page.\n")]);

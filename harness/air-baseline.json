@@ -741,6 +741,26 @@
     "'on papers/scanned-figure.pdf, page 1' right of a line": 2,
     "ink at 576x2400 above a line": 1
   },
+  "176-review-said": {
+    "'/// Returned when the queue is full.' left of a line": 0,
+    "'/// Returned when the queue is full.' right of a line": 0,
+    "'Dismiss' left of a line": 0,
+    "'Keep' right of a line": 0,
+    "'Say what a caller should do when it gets this.' left of a line": 0,
+    "'Say what a caller should do when it gets this.' right of a line": 0,
+    "'Suggested by Codex · Clarity · now · #1' left of a line": 0,
+    "'Suggested by Codex · Clarity · now · #1' right of a line": 0
+  },
+  "176-review-said-narrow": {
+    "'/// Returned when the queue is full' left of a line": 0,
+    "'/// Returned when the queue is full' right of a line": 0,
+    "'Dismiss' left of a line": 0,
+    "'Keep' right of a line": 0,
+    "'Say what a caller should do when it' left of a line": 0,
+    "'Say what a caller should do when it' right of a line": 0,
+    "'Suggested by Codex · Clarity · now ·' left of a line": 0,
+    "'Suggested by Codex · Clarity · now ·' right of a line": 0
+  },
   "176-review-suggested": {
     "'/// Returned when the queue is full.' left of a line": 0,
     "'/// Returned when the queue is full.' right of a line": 0,
@@ -751,8 +771,63 @@
     "'Suggested by Codex · Clarity · now · #1' left of a line": 0,
     "'Suggested by Codex · Clarity · now · #1' right of a line": 0
   },
+  "176-review-writing": {
+    "'/// Returned when the queue is full.' left of a line": 0,
+    "'/// Returned when the queue is full.' right of a line": 0,
+    "'Dismiss' left of a line": 0,
+    "'Keep' right of a line": 0,
+    "'O' left of a line": 4,
+    "'Say what a caller should do when it gets this.' left of a line": 0,
+    "'Say what a caller should do when it gets this.' right of a line": 0,
+    "'Suggested by Codex · Clarity · now · #1' left of a line": 0,
+    "'Suggested by Codex · Clarity · now · #1' right of a line": 0,
+    "'orde' right of a line": 0
+  },
+  "176-state-review-said": {
+    "'/// Returned when the queue is full.' left of a line": 0,
+    "'/// Returned when the queue is full.' right of a line": 0,
+    "'Dismiss' left of a line": 0,
+    "'Keep' right of a line": 0,
+    "'Say what a caller should do when it gets this.' left of a line": 0,
+    "'Say what a caller should do when it gets this.' right of a line": 0,
+    "'Suggested by Codex · Clarity · now · #1' left of a line": 0,
+    "'Suggested by Codex · Clarity · now · #1' right of a line": 0
+  },
+  "176-state-review-said-narrow": {
+    "'/// Returned when the queue is full' left of a line": 0,
+    "'/// Returned when the queue is full' right of a line": 0,
+    "'Dismiss' left of a line": 0,
+    "'Keep' right of a line": 0,
+    "'Say what a caller should do when it' left of a line": 0,
+    "'Say what a caller should do when it' right of a line": 0,
+    "'Suggested by Codex · Clarity · now ·' left of a line": 0,
+    "'Suggested by Codex · Clarity · now ·' right of a line": 0
+  },
+  "176-state-review-writing": {
+    "'/// Returned when the queue is full.' left of a line": 0,
+    "'/// Returned when the queue is full.' right of a line": 0,
+    "'Dismiss' left of a line": 0,
+    "'Keep' right of a line": 0,
+    "'Say what a caller should do when it gets this.' left of a line": 0,
+    "'Say what a caller should do when it gets this.' right of a line": 0,
+    "'Suggested by Codex · Clarity · now · #1' left of a line": 0,
+    "'Suggested by Codex · Clarity · now · #1' right of a line": 0,
+    "'▪ src/queue.rs' below a line": 0
+  },
   "177-code-comment-mark": {
     "'/// Refuses work once it's full, so a fast producer can't outrun its c' left of a line": 2
+  },
+  "177-spelling-menu": {
+    "'A stcanbem spled' left of a line": 0,
+    "'mspe misspelled' left of a line": 0
+  },
+  "177-state-spelling-menu": {
+    "'A stcanbem spled' left of a line": 0,
+    "'mspe misspelled' left of a line": 0
+  },
+  "177-state-spelling-menu-light": {
+    "'A stcanbem spled' left of a line": 0,
+    "'mspe misspelled' left of a line": 0
   },
   "19-dialog": {
     "'/// Refuses work once it's full, so a fast producer can't outrun its' left of a line": 2,
@@ -3265,6 +3340,14 @@
     "'[Keep]' above a line": 6,
     "'[Review with…]' right of a line": 5
   },
+  "cells-176-review-said": {
+    "'Goes to Codex with your next prompt, or now' right of a line": 2,
+    "'Say what a caller should do when it gets this.' right of a line": 1,
+    "'Suggested by Codex · Clarity Say…' above a line": 5,
+    "'Which callers see this?' right of a line": 0,
+    "'[Keep]' above a line": 6,
+    "'with Send to Codex.' right of a line": 1
+  },
   "cells-176-review-suggested": {
     "'Say what a caller should do when it gets this.' right of a line": 1,
     "'[Keep]' above a line": 6
@@ -3273,8 +3356,26 @@
     "'Say what a caller should do when it gets this.' right of a line": 1,
     "'[Keep]' above a line": 6
   },
+  "cells-176-state-review-said": {
+    "'Goes to Codex with your next prompt, or now' right of a line": 2,
+    "'Say what a caller should do when it gets this.' right of a line": 1,
+    "'Suggested by Codex · Clarity Say…' above a line": 5,
+    "'Which callers see this?' right of a line": 0,
+    "'[Keep]' above a line": 6,
+    "'with Send to Codex.' right of a line": 1
+  },
   "cells-177-code-comment-mark": {
     "'◆' right of a line": 2
+  },
+  "cells-177-spelling-menu": {
+    "'This sentence has a mis' above a line": 7,
+    "'This sentence has a mis' left of a line": 4,
+    "'• A list can be mispell' above a line": 7
+  },
+  "cells-177-state-spelling-menu": {
+    "'This sentence has a mis' above a line": 7,
+    "'This sentence has a mis' left of a line": 4,
+    "'• A list can be mispell' above a line": 7
   },
   "cells-201-compass-side-tracked": {
     "'[Yes, record it]' left of a line": 7,

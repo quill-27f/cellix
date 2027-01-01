@@ -30431,6 +30431,90 @@
     "passes": true
   },
   {
+    "id": "state-review-list-place",
+    "milestone": 17,
+    "title": "Review's list has the sidebar's place in a state window with no room for both, and gives it back (#549)",
+    "test": "a_state_reviews_list_stands_where_the_sidebar_is_when_both_dont_fit",
+    "passes": true
+  },
+  {
+    "id": "state-review-lines",
+    "milestone": 17,
+    "title": "A line in a state window's Review takes a comment, shows comments and suggestions, and opens its file (#550)",
+    "test": "a_line_of_a_state_review_takes_a_comment_and_shows_what_was_said_of_it",
+    "passes": true
+  },
+  {
+    "id": "state-page-suggestion-chips",
+    "milestone": 17,
+    "title": "Reject and Accept stand by a suggestion on a state window's page (#551)",
+    "test": "a_state_windows_page_settles_a_suggestion_by_its_chips",
+    "passes": true
+  },
+  {
+    "id": "review-removed-line-note",
+    "milestone": 17,
+    "title": "In Review a comment on a line taken out stands under that line, and only a line's number starts one (#550)",
+    "test": "a_note_on_a_line_taken_out_stands_under_it_and_only_numbers_take_one",
+    "passes": true
+  },
+  {
+    "id": "state-suggestion-brings-comments",
+    "milestone": 17,
+    "title": "An agent's suggestion turns a state window's open side pane to the comments (#550)",
+    "test": "an_agents_suggestion_turns_an_open_side_pane_to_the_comments",
+    "passes": true
+  },
+  {
+    "id": "state-page-spelling",
+    "milestone": 17,
+    "title": "A page in a state window marks misspelled words, and its menu corrects them (#552)",
+    "test": "a_state_page_marks_a_misspelled_word_and_its_menu_fixes_it",
+    "passes": true
+  },
+  {
+    "id": "state-page-dictionary",
+    "milestone": 17,
+    "title": "Add to Dictionary on a state page takes the word's marks away in every window (#552)",
+    "test": "a_word_added_to_the_dictionary_loses_its_marks_in_every_state_window",
+    "passes": true
+  },
+  {
+    "id": "state-page-spelling-typed",
+    "milestone": 17,
+    "title": "Typing on a state page takes the spell check's marks away until it's checked again (#552)",
+    "test": "a_letter_typed_on_a_state_page_takes_the_spell_checks_marks_until_its_checked_again",
+    "passes": true
+  },
+  {
+    "id": "state-spelling-toggle",
+    "milestone": 17,
+    "title": "A state window's palette turns the spell check off and on, and says which (#552)",
+    "test": "spell_check_is_turned_off_from_a_state_windows_palette_and_says_so",
+    "passes": true
+  },
+  {
+    "id": "state-page-cite",
+    "milestone": 17,
+    "title": "Cite on a state page lists the project's bibliography and puts the key in (#553)",
+    "test": "cite_on_a_state_page_lists_the_bibliography_and_puts_the_key_in",
+    "passes": true
+  },
+  {
+    "id": "state-page-cite-none",
+    "milestone": 17,
+    "title": "Cite on a state page says when the project has no bibliography (#553)",
+    "test": "cite_says_when_the_project_has_no_bibliography",
+    "passes": true
+  },
+  {
+    "id": "state-indentation-unit",
+    "milestone": 17,
+    "title": "Tab, Enter and Outdent in a state window go by the file's own indentation (#554)",
+    "test": "a_state_window_indents_by_the_files_own_settings",
+    "passes": true
+  },
+  {
     "id": "state-rename",
     "milestone": 17,
     "title": "Rename Symbol changes open and closed files from a state window (#529)",

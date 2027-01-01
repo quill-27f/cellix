@@ -15,14 +15,10 @@ use cellix_wire::figures::{self, Want};
 use cellix_wire::state::{Edited, Lines, ObjectId};
 
 use super::{Doc, Out, Place, Window};
-use crate::document::{Document, Documents, Edit};
+use crate::document::{Document, Documents, Edit, MOST};
 use crate::margin;
 use crate::state::replica::Replica;
 use crate::theme::Theme;
-
-/// The longest text laid out as a page, in bytes. It's laid out from its first line, all of it
-/// held, so a longer one is its source.
-const MOST: u64 = 256 << 10;
 
 /// Which layout of a page was actually shown. Another batch can be drawn
 /// under a press before the terminal has put it on the screen.
@@ -317,7 +313,11 @@ impl Window {
             self.page.open.insert(key, open);
         }
         let area = self.panes[i].area();
+        let level = super::typing::Level::of(
+            (replica.shell.tabs.iter().find(|t| t.id == id)).and_then(|t| t.facts.as_ref()),
+        );
         let open = self.page.open.get_mut(&key).expect("opened above");
+        open.page.set_indentation(level.tabs, level.size);
         let moved = open.at != at && open.doc.head.revision == doc.head.revision;
         open.page.set(&text, anchor, head);
         // In the batch of the text that numbered them, so they're under the right cells.
@@ -326,6 +326,13 @@ impl Window {
         // Also seed a second pane opened on this document at the same width.
         // Its visible set can be identical to the one already requested.
         (open.page).set_paper(replica.doc(id).and_then(|d| d.paper.as_ref()));
+        // Only for the text it was found in: the page drops it itself once that changes.
+        if let Some(found) = replica.doc(id).and_then(|d| d.spelling.as_ref())
+            && found.revision == doc.head.revision
+            && !self.prediction.waits(id)
+        {
+            open.page.set_spelling(found);
+        }
         for (want, picture, note) in &self.page.shown {
             if want.id == id && want.revision == doc.head.revision {
                 (open.page).set_figure(want.slot, *picture, note.clone());
@@ -352,6 +359,14 @@ impl Window {
             return None;
         }
         open.page.selection_bar(open.area, labels)
+    }
+
+    /// The page in the pane in use and where it is, once it shows this revision and the caret.
+    pub(super) fn page_at(&self, revision: u64) -> Option<(&dyn Document, Rect)> {
+        let open = self.page.open.get(&(self.focus, self.file()?))?;
+        let caught_up =
+            open.doc.head.revision == revision && open.at == places(&self.panes[self.focus].view());
+        caught_up.then_some((&*open.page, open.area))
     }
 
     /// The page in the pane in use, as it was last laid out.

@@ -169,6 +169,11 @@ impl Question {
 }
 
 impl Window {
+    /// A question's card is up with its answer whole, or why there's none.
+    pub fn asked_whole(&self) -> bool {
+        (self.ask.as_ref()).is_some_and(|q| !matches!(q.phase, Phase::Asking | Phase::Waiting))
+    }
+
     pub(super) fn take_answers(&mut self, replica: &Replica, applied: &Applied) {
         if let Some(q) = &mut self.ask {
             let open = replica.shell.tabs.iter().any(|t| t.id == q.file)

@@ -295,6 +295,8 @@ pub struct Editor {
     pub issues: (u64, Vec<Issue>),
     /// The revision last sent to be checked.
     pub checked: u64,
+    /// The revision last seen, and since when: a check waits for a pause in the typing.
+    pub edited: (u64, std::time::Instant),
     /// The revision whose spelling and grammar have come back, once any have.
     pub spelled: Option<u64>,
     /// Where built pieces of LaTeX are kept.
@@ -710,6 +712,7 @@ impl Editor {
             issues: (0, Vec::new()),
             checked: 0,
             spelled: None,
+            edited: (0, std::time::Instant::now()),
             built: None,
             wanted: RefCell::default(),
             quoted: RefCell::default(),
@@ -4777,7 +4780,7 @@ impl Editor {
     }
 
     /// What's wrong with this revision of the text.
-    fn current_issues(&self) -> &[Issue] {
+    pub fn current_issues(&self) -> &[Issue] {
         if self.issues.0 == self.buffer.revision() {
             &self.issues.1
         } else {
@@ -4798,6 +4801,16 @@ impl Editor {
         let head = self.selections.primary().head;
         let holds = |issue: &&Issue| issue.start <= head && head <= issue.end;
         self.current_issues().iter().find(holds)
+    }
+
+    /// The same with its words, as the page's menu offers it.
+    pub fn flagged(&self) -> Option<cellix_components::page_menu::Flagged> {
+        let issue = self.issue_at_caret()?;
+        Some(cellix_components::page_menu::Flagged {
+            word: self.words_in(issue.start, issue.end),
+            spelling: issue.spelling,
+            fixes: issue.fixes.clone(),
+        })
     }
 
     /// The words of a range of the document.
@@ -4865,6 +4878,62 @@ impl Editor {
             return self.suggestions().iter().rfind(|c| holds(c)).cloned();
         }
         self.changes().into_iter().rfind(holds)
+    }
+
+    /// The suggestion Reject and Accept are for: the one pointed at, else the caret's. None
+    /// with something selected.
+    pub fn suggestion_for_chips(&self, pointed: Option<usize>) -> Option<Change> {
+        if !self.rendered || self.selections.len() > 1 || !self.selections.primary().is_empty() {
+            return None;
+        }
+        let found = self.suggestions();
+        let pointed = pointed.and_then(|start| found.iter().find(|c| c.start == start));
+        let head = self.selections.primary().head;
+        let at_caret = || found.iter().find(|c| c.start <= head && head <= c.end);
+        pointed.or_else(at_caret).cloned()
+    }
+
+    /// The suggestion at a place on the page.
+    pub fn suggestion_under(&self, area: Rect, x: u16, y: u16) -> Option<Change> {
+        if !self.rendered || !area.contains(x, y) {
+            return None;
+        }
+        let found = self.suggestions();
+        if found.is_empty() {
+            return None;
+        }
+        let at = self.position_at(area, f32::from(x), y);
+        // Past the end of a row the place is the row's end, which is in nothing.
+        let on_row = self.cell_of(area, at).is_some_and(|(_, row)| row == y);
+        found
+            .iter()
+            .find(|c| on_row && c.start <= at && at < c.end)
+            .cloned()
+    }
+
+    /// Where Reject and Accept stand by a suggestion, within the page's reading column, as the
+    /// words they're about are, or a widened table's.
+    pub fn change_chips(
+        &self,
+        area: Rect,
+        change: &Change,
+    ) -> Option<cellix_components::selection::ChangeChips> {
+        let ends = [
+            self.cell_of(area, change.start),
+            self.cell_of(area, change.end),
+        ];
+        let end = (self.text_end_at(area, change.start)).min(area.right().saturating_sub(1));
+        cellix_components::selection::Layout(self.measure.as_ref()).change_chips(area, ends, end)
+    }
+
+    /// What's said of a suggestion settled.
+    pub fn settled_words(&self, accept: bool) -> String {
+        let done = if accept { "Accepted" } else { "Rejected" };
+        match self.suggestions().len() {
+            0 => format!("{done}. No suggestions left"),
+            1 => format!("{done}. 1 suggestion left"),
+            n => format!("{done}. {n} suggestions left"),
+        }
     }
 
     /// Keeps or drops the change at the caret.
@@ -4981,25 +5050,21 @@ impl Editor {
                 self.tracked_delete(&self.selections.clone(), *forward, Some(&[]));
                 Ok(None)
             }
-            CaretStep::SettleChange { accept, all } => {
-                let count = if *all {
-                    self.settle_all_changes(*accept)
-                } else if let Some(change) = self.change_at_caret() {
-                    self.settle(&change, *accept);
-                    1
-                } else {
-                    0
-                };
-                if count == 0 {
-                    Err("No suggestion here".into())
-                } else {
-                    let what = if *accept { "Accepted" } else { "Rejected" };
-                    Ok(Some(format!(
-                        "{what} {count} {}",
-                        if count == 1 { "change" } else { "changes" }
-                    )))
+            CaretStep::SettleChange { accept, all: true } => {
+                let what = if *accept { "Accepted" } else { "Rejected" };
+                match self.settle_all_changes(*accept) {
+                    0 => Err("No suggestion here".into()),
+                    1 => Ok(Some(format!("{what} 1 change"))),
+                    n => Ok(Some(format!("{what} {n} changes"))),
                 }
             }
+            CaretStep::SettleChange { accept, all: false } => match self.change_at_caret() {
+                Some(change) => {
+                    self.settle(&change, *accept);
+                    Ok(Some(self.settled_words(*accept)))
+                }
+                None => Err("No suggestion here".into()),
+            },
             _ => Err("Tracking changed. Check the document and try again".into()),
         };
         std::mem::swap(&mut self.selections, selections);

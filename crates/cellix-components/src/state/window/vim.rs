@@ -397,7 +397,9 @@ impl Window {
             .iter()
             .find(|t| t.id == id)
             .is_some_and(|t| cellix_core::opens_as_page(std::path::Path::new(&t.path)));
-        let plan = plan::plan(&doc, view, goal, commands, &self.vim.register, !page)?;
+        let level = self.level(replica);
+        let register = &self.vim.register;
+        let plan = plan::plan(&doc, view, goal, commands, register, !page, level)?;
         let mut out = Vec::new();
         if let Some((at, end, insert)) = plan.edit {
             if self.tracking(replica) {

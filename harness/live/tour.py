@@ -3303,6 +3303,11 @@ def reviewer_scenes(scratch):
     menu = [["keys", "\u0007"], ["until", "Review with"], ["click", *ON("Review with")],
             ["until", "Set up more"], ["wait", 0.4]]
     found = [*menu, ["click", *ON("Codex")], ["until", "Suggested by Codex"], ["wait", 1.0]]
+    # A comment of the person's on the same line, begun by its number.
+    said = [*found, ["click", *ON("End of this file")], ["until", "Full"], ["wait", 0.4],
+            ["click", *ON("/// Returned when the queue", -4, 0, -1)], ["until", "Comment on line 24"],
+            ["keys", "Which callers see this?"], ["until", "Which callers"],
+            ["keys", "\r"], ["until", "Your comment"], ["wait", 0.6]]
     scenes = [
         ("175-review-with", menu, {}),
         ("175-state-review", menu[:2] + [["wait", 0.6]], {}),
@@ -3314,6 +3319,14 @@ def reviewer_scenes(scratch):
                                        ["until", "Your agents"], ["wait", 0.5]], {}),
         ("176-review-suggested", found, {}),
         ("176-review-suggested-light", found, {"background": "eff1f5"}),
+        ("176-state-review-suggested", found, {}),
+        ("176-review-said", said, {}),
+        ("176-state-review-said", said, {}),
+        ("176-state-review-said-light", said, {"background": "eff1f5"}),
+        ("176-state-review-said-narrow", said, {"size": "120x40"}),
+        ("176-state-review-writing", said[:-3], {}),
+        ("176-review-said-narrow", said, {"size": "120x40"}),
+        ("176-review-writing", said[:-3], {}),
     ]
     threads = f"{ROOT}/.cellix/threads.json"
     for name, steps, extra in scenes:
@@ -3323,7 +3336,7 @@ def reviewer_scenes(scratch):
             os.unlink(threads)
         cache = tempfile.mkdtemp(prefix="cx")
         env = {"XDG_CACHE_HOME": cache, "PATH": f"{tools}:{os.environ['PATH']}"}
-        if name.startswith("175-state-"):
+        if name.startswith(("175-state-", "176-state-")):
             env["CELLIX_STATE"] = "on"
         shoot(name, steps, CODE_FILE, **{"size": "150x44", **extra}, env=env)
         subprocess.run(["pkill", "-9", "-f", cache])
@@ -6808,6 +6821,8 @@ with scene_home.tour_root(binary) as made:
     build = [BUILD, ["wait", 45]]
     shoot("54-paper-pdf", build, PAPER_FILE, size="170x44", background="eff1f5")
     shoot("55-paper-cite", [["click", *ON("[", 0)]], PAPER_FILE, size="150x44", background="eff1f5")
+    shoot("55-state-paper-cite", [["click", *ON("[", 0)], ["wait", 1.0]], PAPER_FILE, size="150x44", background="eff1f5",
+          env={"CELLIX_STATE": "on"})
     shoot("55-paper-menu", [["right", 70, 14]], PAPER_FILE, size="150x44", background="eff1f5")
     # Cells merged across and down, and coloured: a paper's table, and a page's HTML table.
     shoot("221-table-merged-tex", [["wait", 1.0]], TABLES_TEX_FILE, size="150x44",
@@ -7180,6 +7195,19 @@ with scene_home.tour_root(binary) as made:
     # Once its spelling has come back, which draws its dotted marks a moment after the page.
     spelled = [["wait", 1.0], ["settled", "spelling", 60]]
     shoot("160-reading-width", spelled, WIDE_FILE, **wide)
+    # Spelling on a page in both renderers (#552). A state window isn't told what's still being
+    # checked, so its marks are given their time.
+    SPELLED = "docs/spelled.md"
+    with open(f"{ROOT}/{SPELLED}", "w") as f:
+        f.write("# Notes\n\nThis sentence has a mispelled word in it.\n\n- A list can be mispelled too\n")
+    marks = [["wait", 6.0]]
+    # Its words are painted, so the press is given its place.
+    fixes = [*marks, ["right", *(ON("mispelled", 3) if CELLS else (50, 6))], ["until", "Add to Dictionary"]]
+    for route in ("", "state-"):
+        on = {"env": {"CELLIX_STATE": "on" if route else "off"}}
+        shoot(f"177-{route}spelling", marks, SPELLED, **on)
+        shoot(f"177-{route}spelling-menu", fixes, SPELLED, **on)
+    shoot("177-state-spelling-menu-light", fixes, SPELLED, background="eff1f5", **on)
     shoot("161-reading-width-across", [["wait", 1.0], ["tip", 100, 22 if CELLS else 19, 6], ["tip", 100, 29, 4],
                                        ["wait", 0.5]], WIDE_FILE, **wide)
     shoot("162-reading-width-note", spelled, NOTE_FILE, background="eff1f5", **wide)

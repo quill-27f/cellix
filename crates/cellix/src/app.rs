@@ -192,11 +192,6 @@ const COMMENT_WIDTH: u16 = 10;
 const RUN_WIDTH: u16 = 6;
 /// The row the Comment button stands on over a PDF, clear of its zoom buttons.
 const VIEW_COMMENT_ROW: u16 = 2;
-/// What the two buttons by a suggestion on a page say, Review's words for the same thing.
-const REJECT: &str = "Reject";
-const ACCEPT: &str = "Accept";
-/// How far Reject and Accept lean toward the suggestion they stand by, in rows.
-const CHANGE_CHIP_LEAN: f32 = 0.08;
 
 /// Rows kept over a suggestion Next goes up to: its chips' row and one of what's before it.
 const CHANGE_CONTEXT: usize = 2;
@@ -262,6 +257,8 @@ const QUIT_TIP: &str = "Quit Cellix (Ctrl+Q)";
 const SETTINGS_WIDTH: u16 = BELL_WIDTH;
 pub(crate) const SETTINGS_MARK: &str = "⚙";
 const SETTINGS_TIP: &str = "Settings";
+/// What Cite says where there's nothing to cite.
+pub(crate) const NO_BIBLIOGRAPHY: &str = "No .bib file in this project yet";
 /// Columns the bar's "%" stops short of its advance, by which the zoom's chip is moved back
 /// to be as far from the words' ink on each side.
 const PERCENT_BEARING: f32 = 0.18;
@@ -2944,8 +2941,8 @@ pub struct App {
     /// Checks spelling and grammar, started when a page first needs it.
     spell: Option<crate::spell::Spell>,
     spell_on: bool,
-    /// When the text last changed, so checks wait for a pause.
-    last_edit: (u64, std::time::Instant),
+    /// The documents state windows have open, whose words are checked as a page's in front are.
+    state_pages: Vec<cellix_wire::state::ObjectId>,
     /// Where pieces of LaTeX built for pages are kept, and what builds them.
     built_folder: PathBuf,
     snippets: Option<crate::snippets::Worker>,
@@ -3180,7 +3177,7 @@ impl App {
             kept_names: std::collections::BTreeMap::new(),
             spell: None,
             spell_on: cfg!(not(test)) && settings.spell_check != Some(false),
-            last_edit: (0, std::time::Instant::now()),
+            state_pages: Vec::new(),
             built_folder: crate::snippets::default_folder(),
             snippets: None,
             snippet_limit: crate::snippets::LIMIT,
@@ -4334,11 +4331,11 @@ impl App {
     /// text to wait for (`CELLIX_SCREEN_TEXT`, beside which the loop writes it): "spelling"
     /// while the page in front is checked, whose marks come a moment after the page.
     pub fn settling(&self) -> Vec<&'static str> {
-        let Some(editor) = self.editors.get(self.active()) else {
-            return Vec::new();
+        let waits = |i: usize| {
+            let editor = &self.editors[i];
+            editor.spelled != Some(editor.buffer.revision())
         };
-        let checks = self.spell_on && editor.rendered && editor.dialect().is_writing();
-        if checks && editor.spelled != Some(editor.buffer.revision()) {
+        if self.spell_on && self.proofread().into_iter().any(waits) {
             vec!["spelling"]
         } else {
             Vec::new()
@@ -4360,33 +4357,51 @@ impl App {
                 changed = true;
             }
         }
-        let Some(editor) = self.editors.get(self.active()) else {
-            return changed;
-        };
-        let revision = editor.buffer.revision();
-        if self.last_edit.0 != revision {
-            self.last_edit = (revision, std::time::Instant::now());
+        for index in self.proofread() {
+            let editor = &mut self.editors[index];
+            let revision = editor.buffer.revision();
+            if editor.edited.0 != revision {
+                editor.edited = (revision, std::time::Instant::now());
+            }
+            let due = editor.checked != revision + 1
+                && (revision == 0 || editor.edited.1.elapsed() >= PAUSE);
+            let Some(file) = editor.buffer.path().filter(|_| due).map(Path::to_path_buf) else {
+                continue;
+            };
+            let (text, source) = (editor.buffer.text(), editor.prose_source());
+            let spell = self
+                .spell
+                .get_or_insert_with(|| crate::spell::Spell::start(Settings::words_file()));
+            spell.check(file, revision, text, source);
+            editor.checked = revision + 1;
         }
-        let due = editor.rendered
-            && editor.dialect().is_writing()
-            && editor.checked != revision + 1
-            && self.last_edit.1.elapsed()
-                >= if revision == 0 {
-                    Default::default()
-                } else {
-                    PAUSE
-                };
-        let Some(file) = editor.buffer.path().filter(|_| due).map(Path::to_path_buf) else {
-            return changed;
-        };
-        let (text, source) = (editor.buffer.text(), editor.prose_source());
-        let spell = self
-            .spell
-            .get_or_insert_with(|| crate::spell::Spell::start(Settings::words_file()));
-        spell.check(file, revision, text, source);
-        let active = self.active();
-        self.editors[active].checked = revision + 1;
         changed
+    }
+
+    /// Adds a word to the dictionary, and takes it off what's marked everywhere.
+    fn learn(&mut self, word: &str) {
+        if let Some(spell) = &self.spell {
+            spell.learn(word);
+        }
+        for editor in &mut self.editors {
+            editor.forget_issues(word);
+        }
+    }
+
+    /// The pages whose words are checked: the one in front here, and those the state windows
+    /// have open.
+    fn proofread(&self) -> Vec<usize> {
+        let active =
+            Some(self.active()).filter(|i| self.editors.get(*i).is_some_and(|e| e.rendered));
+        let pages = self
+            .state_pages
+            .iter()
+            .filter_map(|id| self.state_index(*id));
+        let mut all: Vec<_> = active.into_iter().chain(pages).collect();
+        all.sort_unstable();
+        all.dedup();
+        all.retain(|i| self.editors[*i].dialect().is_writing());
+        all
     }
 
     fn active_file(&self) -> Option<PathBuf> {
@@ -5542,10 +5557,9 @@ impl App {
     /// wakes it.
     pub fn soon(&self) -> bool {
         let spell = self.spell_on
-            && self.editors.get(self.active()).is_some_and(|editor| {
-                editor.rendered
-                    && editor.dialect().is_writing()
-                    && editor.checked != editor.buffer.revision() + 1
+            && self.proofread().into_iter().any(|i| {
+                let editor = &self.editors[i];
+                editor.checked != editor.buffer.revision() + 1
             });
         let pan_hint = self.dock.pan_hint.is_some() && !self.dock.pan_hint_done;
         self.pending_ask.is_some()
@@ -5557,6 +5571,8 @@ impl App {
     }
 
     pub fn poll(&mut self) -> bool {
+        #[cfg(test)]
+        self.route.polling.set(true);
         // The tour's made-up machine, and the PTY test's, for the sign (#381).
         #[cfg(debug_assertions)]
         let scene = self.scene_totals();
@@ -9702,113 +9718,36 @@ impl App {
         )
     }
 
-    /// The suggestion whose Accept and Reject stand by it: the one under the pointer, or else
-    /// the one the caret is in or right after, on a page in front with nothing else going on.
-    /// None while something is selected, since the selection's own buttons stand there then.
-    fn chips_change(&self) -> Option<Change> {
+    /// The suggestion on the page in front that Reject and Accept stand by, and where.
+    fn change_chips(&self) -> Option<(Change, selection::ChangeChips)> {
         let idle = self.nothing_over() && self.view.drag == Drag::None;
         if !idle || self.dock.draft.is_some() || self.file_hidden() {
             return None;
         }
-        let editor = self.editors.get(self.active()).filter(|e| e.rendered)?;
-        if editor.selections.len() > 1 || !editor.selections.primary().is_empty() {
-            return None;
-        }
-        let found = editor.suggestions();
-        let pointed = self
-            .pointed_change
-            .and_then(|start| found.iter().find(|c| c.start == start));
-        let head = editor.selections.primary().head;
-        let at_caret = || found.iter().find(|c| c.start <= head && head <= c.end);
-        pointed.or_else(at_caret).cloned()
-    }
-
-    /// Where Reject and Accept stand by a suggestion, as Review's stand on a change: over its
-    /// first row from where it starts, or under its last when the first is the top of the
-    /// page. With the rows the suggestion is on, first and last.
-    fn change_chips(&self) -> Option<(Change, Rect, Rect, (u16, u16))> {
-        let change = self.chips_change()?;
         let editor = self.editors.get(self.active())?;
-        let area = self.focused_area();
-        let first = editor.cell_of(area, change.start);
-        let last = editor.cell_of(area, change.end).or(first);
-        let rows = (
-            first.map_or(area.y, |(_, y)| y),
-            last.map_or(area.bottom().saturating_sub(1), |(_, y)| y),
-        );
-        let (x, y) = match first {
-            Some((x, y)) if y > area.y => (x, y - 1),
-            _ => {
-                let (_, y) = last?;
-                let x = first.map_or(f32::from(area.x), |(x, _)| x);
-                (x, (y + 1).min(area.bottom().saturating_sub(1)))
-            }
-        };
-        let (reject, accept) = (
-            self.chip_layout().chip_width(REJECT),
-            self.chip_layout().chip_width(ACCEPT),
-        );
-        // Within the page's reading column, as the words they're about are, or a widened
-        // table's.
-        let end = (editor.text_end_at(area, change.start)).min(area.right().saturating_sub(1));
-        let x = (x as u16)
-            .min(end.saturating_sub(reject + accept))
-            .max(area.x);
-        Some((
-            change,
-            Rect::new(x, y, reject, 1),
-            Rect::new(x + reject, y, accept, 1),
-            rows,
-        ))
-    }
-
-    /// How Reject and Accept stand in their row: a little nearer the suggestion than the line
-    /// on their other side, where a row has air to spare. A selection's lean away from what's
-    /// selected instead, and at their lift these stood 5 px under the line over a suggestion
-    /// and 31 over its words.
-    fn change_chip_lift(&self, over: bool) -> (f32, f32) {
-        let toward = if measures::roomy(self.view.measure.as_ref()) {
-            CHANGE_CHIP_LEAN
-        } else {
-            0.0
-        };
-        (if over { -toward } else { toward }, SELECTION_CHIP.1)
+        let change = editor.suggestion_for_chips(self.pointed_change)?;
+        let chips = editor.change_chips(self.focused_area(), &change)?;
+        Some((change, chips))
     }
 
     /// Notes the suggestion under the pointer, for its chips. It stays while the pointer is on
     /// its chips, or between them and the rows it's on, so the way to them doesn't lose it.
     fn point_change(&mut self, x: u16, y: u16) {
         let pointed = self.pointed_change.and(self.change_chips());
-        if let Some((change, reject, accept, (first, last))) = pointed
+        if let Some((change, chips)) = pointed
             && self.pointed_change == Some(change.start)
+            && (chips.hit(x, y).is_some()
+                || (chips.between(y) && self.change_under(x, y).is_none()))
         {
-            let on_chips = reject.contains(x, y) || accept.contains(x, y);
-            let between = y >= reject.y.min(first) && y <= reject.y.max(last);
-            if on_chips || (between && self.change_under(x, y).is_none()) {
-                return;
-            }
+            return;
         }
         self.pointed_change = self.change_under(x, y).map(|c| c.start);
     }
 
     /// The suggestion at a place on the page in front.
     fn change_under(&self, x: u16, y: u16) -> Option<Change> {
-        let area = self.focused_area();
-        if !area.contains(x, y) {
-            return None;
-        }
-        let editor = self.editors.get(self.active()).filter(|e| e.rendered)?;
-        let found = editor.suggestions();
-        if found.is_empty() {
-            return None;
-        }
-        let at = editor.position_at(area, f32::from(x), y);
-        // Past the end of a row the place is the row's end, which is in nothing.
-        let on_row = editor.cell_of(area, at).is_some_and(|(_, row)| row == y);
-        found
-            .iter()
-            .find(|c| on_row && c.start <= at && at < c.end)
-            .cloned()
+        let editor = self.editors.get(self.active())?;
+        editor.suggestion_under(self.focused_area(), x, y)
     }
 
     /// Accepts or rejects the suggestion that starts at `start`, and says how many are left.
@@ -9819,14 +9758,9 @@ impl App {
         if !editor.settle_change_at(start, accept) {
             return;
         }
-        let left = editor.suggestions().len();
+        let says = editor.settled_words(accept);
         self.pointed_change = None;
-        let done = if accept { "Accepted" } else { "Rejected" };
-        self.say(match left {
-            0 => format!("{done}. No suggestions left"),
-            1 => format!("{done}. 1 suggestion left"),
-            n => format!("{done}. {n} suggestions left"),
-        });
+        self.say(says);
     }
 
     /// The same buttons by what's selected in a terminal tab, where they cover none of its
@@ -10050,7 +9984,7 @@ impl App {
         // pictures and formulas among it, so the picture's own button gives way to them.
         if self
             .change_chips()
-            .is_some_and(|(_, reject, accept, _)| reject.contains(x, y) || accept.contains(x, y))
+            .is_some_and(|(_, chips)| chips.hit(x, y).is_some())
         {
             return None;
         }
@@ -10504,10 +10438,8 @@ impl App {
             bar.draw(grid, self.chips());
         } else if let Some((chip, _)) = self.picture_comment() {
             self.draw_chip(grid, chip, "Comment");
-        } else if let Some((_, reject, accept, (first, _))) = self.change_chips() {
-            let lift = self.change_chip_lift(reject.y < first);
-            self.draw_chip_as(grid, reject, REJECT, lift, (false, false));
-            self.draw_chip_as(grid, accept, ACCEPT, lift, (true, false));
+        } else if let Some((_, chips)) = self.change_chips() {
+            chips.draw(grid, self.chips());
         }
     }
 
@@ -10568,10 +10500,10 @@ impl App {
                 return true;
             }
         } else if self.picture_comment().is_none()
-            && let Some((change, reject, accept, _)) = self.change_chips()
-            && (reject.contains(x, y) || accept.contains(x, y))
+            && let Some((change, chips)) = self.change_chips()
+            && let Some(accept) = chips.hit(x, y)
         {
-            self.settle_suggestion(change.start, accept.contains(x, y));
+            self.settle_suggestion(change.start, accept);
             return true;
         }
         match self.picture_comment() {
@@ -15142,6 +15074,11 @@ impl App {
 
     /// The side pane's rectangle, title row included.
     fn dock_area(&self) -> Option<Rect> {
+        // A test on the state route asks where the window it looks at has its pane (#134).
+        #[cfg(test)]
+        if let Some(area) = self.route.pane_area() {
+            return area;
+        }
         if self.agents_layout() {
             let rail = self.agents_rail();
             return Some(Rect::new(
@@ -28976,32 +28913,16 @@ impl App {
             items.push(run("Show Page", Command::MarkdownPreview));
         }
         if editor.rendered {
-            if let Some(issue) = editor.issue_at_caret() {
-                let word = editor.words_in(issue.start, issue.end);
-                for fix in &issue.fixes {
-                    let shown = if fix.is_empty() {
-                        "Remove"
-                    } else {
-                        fix.as_str()
-                    };
-                    let action = MenuAction::Fix {
-                        editor: editor.object,
-                        revision: editor.buffer.revision(),
-                        start: issue.start,
-                        end: issue.end,
-                        text: fix.clone(),
-                    };
-                    items.push(MenuItem::new(shown.to_string(), action));
-                }
-                if issue.spelling {
-                    items.push(
-                        MenuItem::new("Add to Dictionary", MenuAction::Learn(word)).after_rule(),
-                    );
-                }
-                let last = items.last_mut();
-                if let Some(item) = last.filter(|_| !issue.spelling) {
-                    item.rule = false;
-                }
+            if let Some((issue, found)) = editor.issue_at_caret().zip(editor.flagged()) {
+                let fix = |i: usize| MenuAction::Fix {
+                    editor: editor.object,
+                    revision: editor.buffer.revision(),
+                    start: issue.start,
+                    end: issue.end,
+                    text: issue.fixes[i].clone(),
+                };
+                let learn = MenuAction::Learn(found.word.clone());
+                items.extend(cellix_components::page_menu::spelling(&found, fix, learn));
             }
             items.extend(cellix_components::page_menu::items(
                 editor.menu_about(notebook),
@@ -29296,14 +29217,7 @@ impl App {
                 }
             }
             MenuAction::Task(act) => self.run_task_act(act),
-            MenuAction::Learn(word) => {
-                if let Some(spell) = &self.spell {
-                    spell.learn(&word);
-                }
-                for editor in &mut self.editors {
-                    editor.forget_issues(&word);
-                }
-            }
+            MenuAction::Learn(word) => self.learn(&word),
             MenuAction::InPane(name, argv) => {
                 let root = self.workspace.root().to_path_buf();
                 self.start_session(&name, &argv, &[], &root);
@@ -33596,8 +33510,22 @@ impl App {
     /// The keys in the project's bibliographies, to pick one to cite: the ones the paper names,
     /// from its root's folder, then any in the usual places.
     fn show_citations(&mut self) {
+        let found = self.citations(self.active());
+        if found.is_empty() {
+            self.say(NO_BIBLIOGRAPHY);
+            return;
+        }
+        let items = (found.into_iter())
+            .map(|(key, note)| Item::Citation(key, note))
+            .collect();
+        self.view.overlay = Overlay::Palette(Palette::asking(items, "Cite"));
+    }
+
+    /// The keys of the bibliographies of the paper in editor `index` and of its project, each
+    /// with its authors, year and title, or its file where it has none.
+    pub(crate) fn citations(&self, index: usize) -> Vec<(String, String)> {
         let root = self.workspace.root().to_path_buf();
-        let editor = self.editors.get(self.active());
+        let editor = self.editors.get(index);
         let path = editor.and_then(|e| e.buffer.path()).map(Path::to_path_buf);
         let named = match (editor, &path) {
             (Some(editor), Some(path)) if editor.dialect() == Dialect::Latex => {
@@ -33635,21 +33563,15 @@ impl App {
             let entries = cellix_doc::latex::bib_entries(&text);
             items.extend(entries.into_iter().map(|e| {
                 let note = format!("{}: {}", e.short(), e.title);
-                Item::Citation(
-                    e.key,
-                    if e.title.is_empty() {
-                        name.clone()
-                    } else {
-                        note
-                    },
-                )
+                let note = if e.title.is_empty() {
+                    name.clone()
+                } else {
+                    note
+                };
+                (e.key, note)
             }));
         }
-        if items.is_empty() {
-            self.say("No .bib file in this project yet");
-            return;
-        }
-        self.view.overlay = Overlay::Palette(Palette::asking(items, "Cite"));
+        items
     }
 
     #[cfg(test)]
@@ -40633,8 +40555,9 @@ mod tests {
     fn comment_is_attached_to_line() {
         let (dir, mut app) = reviewed();
         app.run(Command::OpenDiff);
+        // On its line's number: a press on the words themselves only places the caret.
         let (x, y) = find(&screen(&app), "CHANGED");
-        app.handle(mouse(MouseKind::Left, x, y));
+        app.handle(mouse(MouseKind::Left, x - 2, y));
         typed(&mut app, "why this");
         enter(&mut app);
         let comment = app.comments.lock().unwrap()[0].clone();
@@ -52165,7 +52088,19 @@ chmod +x terminal-browser"#,
         fs::write(&path, "# Plan\n\nstep one\n").unwrap();
         let (reply, decision) = std::sync::mpsc::channel();
         app.serve(Request::Plan { path, reply });
+        // A state window takes no answer to a plan it hasn't shown.
+        screen(app);
         decision
+    }
+
+    /// Presses Send back on the plan's bar and says why. The prompt takes what's typed once it
+    /// has been drawn.
+    fn send_back(app: &mut App, why: &str) {
+        let (x, y) = find(&screen(app), SEND_BACK);
+        app.handle(mouse(MouseKind::Left, x + 1, y));
+        screen(app);
+        typed(app, why);
+        enter(app);
     }
 
     #[test]
@@ -52311,10 +52246,7 @@ chmod +x terminal-browser"#,
         app.run(Command::AddComment);
         typed(&mut app, "Too big");
         enter(&mut app);
-        let (x, y) = find(&screen(&app), SEND_BACK);
-        app.handle(mouse(MouseKind::Left, x + 1, y));
-        typed(&mut app, "Split it");
-        enter(&mut app);
+        send_back(&mut app, "Split it");
         let path = dir.path().join("plan.md");
         fs::write(&path, "# Plan\n\nstep one, split\n").unwrap();
         let (reply, _again) = std::sync::mpsc::channel();
@@ -52363,10 +52295,7 @@ chmod +x terminal-browser"#,
                 .unwrap()
         };
         app.thread_hit(ThreadHit::Resolve(id_of(&app, "Ship when green")));
-        let (x, y) = find(&screen(&app), SEND_BACK);
-        app.handle(mouse(MouseKind::Left, x + 1, y));
-        typed(&mut app, "See comments");
-        enter(&mut app);
+        send_back(&mut app, "See comments");
         assert!(matches!(decision.try_recv(), Ok(Decision::SendBack(_))));
         // An agent finds a plan's comments once the answer has gone out with them, not before.
         let (found, _) = std::sync::mpsc::channel();
@@ -52447,10 +52376,7 @@ chmod +x terminal-browser"#,
             typed(app, comment);
             enter(app);
         }
-        let (x, y) = find(&screen(app), SEND_BACK);
-        app.handle(mouse(MouseKind::Left, x + 1, y));
-        typed(app, "See comments");
-        enter(app);
+        send_back(app, "See comments");
         assert!(matches!(decision.try_recv(), Ok(Decision::SendBack(_))));
         cellix_agent::hook::keep_versions(held, next).unwrap();
         let (reply, decision) = std::sync::mpsc::channel();
@@ -52632,10 +52558,7 @@ chmod +x terminal-browser"#,
         app.thread_hit(ThreadHit::Resolve(id(&app, "Ship when green")));
         // Version 3 moves the resolved one again, and nothing on it is open.
         app.thread_hit(ThreadHit::Resolve(id(&app, "Why first")));
-        let (x, y) = find(&screen(&app), SEND_BACK);
-        app.handle(mouse(MouseKind::Left, x + 1, y));
-        typed(&mut app, "Again");
-        enter(&mut app);
+        send_back(&mut app, "Again");
         cellix_agent::hook::keep_versions(
             held.path(),
             "# Plan\n\nOne.\n\nTwo.\n\nThree.\n\nShip it.\n",
@@ -52694,6 +52617,7 @@ chmod +x terminal-browser"#,
         app.run(Command::AddComment);
         typed(&mut app, "Keep it for now");
         enter(&mut app);
+        screen(&app);
         app.run(Command::ApprovePlan);
         let Ok(Decision::Approve(Some(text))) = decision.try_recv() else {
             panic!("approved with the plan and its notes");
@@ -52705,10 +52629,7 @@ chmod +x terminal-browser"#,
         app.run(Command::AddComment);
         typed(&mut app, "Split it");
         enter(&mut app);
-        let (x, y) = find(&screen(&app), SEND_BACK);
-        app.handle(mouse(MouseKind::Left, x + 1, y));
-        typed(&mut app, "See comments");
-        enter(&mut app);
+        send_back(&mut app, "See comments");
         let Ok(Decision::SendBack(text)) = decision.try_recv() else {
             panic!("no answer");
         };
@@ -52731,20 +52652,18 @@ chmod +x terminal-browser"#,
     fn plan_answered(
         app: &mut App,
         decision: &std::sync::mpsc::Receiver<Decision>,
-        send_back: bool,
+        back: bool,
     ) -> String {
-        if send_back {
-            let (x, y) = find(&screen(app), SEND_BACK);
-            app.handle(mouse(MouseKind::Left, x + 1, y));
-            typed(app, "See comments");
-            enter(app);
+        if back {
+            send_back(app, "See comments");
         } else {
+            screen(app);
             app.run(Command::ApprovePlan);
         }
         match decision.try_recv() {
-            Ok(Decision::SendBack(text)) if send_back => text,
-            Ok(Decision::Approve(Some(text))) if !send_back => text,
-            _ => panic!("no answer, sent back: {send_back}"),
+            Ok(Decision::SendBack(text)) if back => text,
+            Ok(Decision::Approve(Some(text))) if !back => text,
+            _ => panic!("no answer, sent back: {back}"),
         }
     }
 
@@ -52752,6 +52671,8 @@ chmod +x terminal-browser"#,
         fs::write(&path, "# Plan\n\nDelete the old function\n").unwrap();
         let (reply, decision) = std::sync::mpsc::channel();
         app.serve(Request::Plan { path, reply });
+        // A state window takes no answer to a plan it hasn't shown.
+        screen(app);
         decision
     }
 
@@ -53630,10 +53551,7 @@ chmod +x terminal-browser"#,
         typed(&mut app, "Too big");
         enter(&mut app);
         typed(&mut app, "My ");
-        let (x, y) = find(&screen(&app), SEND_BACK);
-        app.handle(mouse(MouseKind::Left, x + 1, y));
-        typed(&mut app, "Split it");
-        enter(&mut app);
+        send_back(&mut app, "Split it");
         let Ok(Decision::SendBack(text)) = decision.try_recv() else {
             panic!("no answer");
         };
