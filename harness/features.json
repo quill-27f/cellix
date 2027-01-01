@@ -30676,6 +30676,34 @@
     "passes": true
   },
   {
+    "id": "state-page-keys",
+    "milestone": 17,
+    "title": "Page keys move the caret in a state window, and Up and Down keep their column past short lines (#134)",
+    "test": "page_keys_move_the_caret_and_down_keeps_its_column_in_a_state_window",
+    "passes": true
+  },
+  {
+    "id": "state-split-kept",
+    "milestone": 17,
+    "title": "A state window's split side pane shows both programs, and another window opens on the split (#134)",
+    "test": "a_state_windows_split_pane_shows_both_programs",
+    "passes": true
+  },
+  {
+    "id": "state-window-used-last",
+    "milestone": 17,
+    "title": "An agent's file opens in the state window used last (#134)",
+    "test": "an_agents_file_opens_in_the_state_window_used_last",
+    "passes": true
+  },
+  {
+    "id": "state-pane-left",
+    "milestone": 17,
+    "title": "Settings' Side pane on Left puts a state window's side pane first, hidden from the window's corner (#134)",
+    "test": "a_state_windows_side_pane_stands_at_the_left",
+    "passes": true
+  },
+  {
     "id": "state-reject-why",
     "milestone": 17,
     "title": "Reject on a proposed change's title asks why in a state window, and its agent is told (#134)",

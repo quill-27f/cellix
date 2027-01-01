@@ -115,9 +115,6 @@ impl Window {
         };
         let hover = self.hover;
         let picking = self.choosing_font();
-        let Some(part) = &mut self.settings else {
-            return false;
-        };
         grid.fill(tabs_area, look.theme.tab);
         // The line under the row, between it and the page, as under the files' tabs.
         let (x, y, w) = (
@@ -126,8 +123,17 @@ impl Window {
             f32::from(tabs_area.w),
         );
         grid.hairline(Bounds::cells(x, y, w, 0.0), look.theme.border);
+        // Desktop has the button in its own bar.
+        let row = if self.foot.framed {
+            self.draw_sidebar_button(grid, look, tabs_area)
+        } else {
+            tabs_area
+        };
+        let Some(part) = &mut self.settings else {
+            return false;
+        };
         // The page's tab, as the frame route draws it (`tabs::draw_page`).
-        let tab = tabs::draw_page(grid, look, tabs_area, NAME, Icon::Settings);
+        let tab = tabs::draw_page(grid, look, row, NAME, Icon::Settings);
         let close = tab.right().saturating_sub(3).max(tab.x);
         let close = Rect::new(close, tab.y, tab.right() - close, 1);
         self.hits.push((close, Hit::Close(SETTINGS)));

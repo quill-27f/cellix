@@ -52,14 +52,21 @@ impl Window {
         if row.w <= MENU_BUTTON || row.h == 0 || !self.tree_on {
             return row;
         }
-        let body = self.layout().tree;
+        let layout = self.layout();
+        let (frame, body) = (layout.frame, layout.tree);
+        // The rail ends with the button at its foot, and keeps it there with the sidebar away.
+        let rail = match body {
+            Some(area) => area.x - frame,
+            None => self.rail_alone().min(layout.tabs.x.saturating_sub(frame)),
+        };
+        let views = 2 * VIEWS.len() as u16;
+        let rows = body.filter(|_| rail > 0).map_or(layout.status.y, |a| a.h);
+        let foot = views.max(rows.saturating_sub(2));
         let (cell, remaining) = match body {
             Some(area) if area.y > 0 && area.w >= 2 + STEP * (VIEWS.len() as u16 + 1) => {
                 (Rect::new(area.right() - 1 - STEP, 0, STEP, 1), row)
             }
-            Some(area) if area.x > 0 && area.h > 2 * VIEWS.len() as u16 + 1 => {
-                (Rect::new(0, 2 * VIEWS.len() as u16, area.x, 1), row)
-            }
+            _ if rail > 0 && foot + 1 < rows => (Rect::new(frame, foot, rail, 1), row),
             _ => (
                 Rect::new(row.x, row.y, MENU_BUTTON, 1),
                 Rect::new(row.x + MENU_BUTTON, row.y, row.w - MENU_BUTTON, row.h),
@@ -104,8 +111,12 @@ impl Window {
         } else {
             "Show Sidebar"
         };
-        let middle = f32::from(cell.x) + f32::from(cell.w) / 2.0;
         let all = (0, grid.width());
+        // Beside it at the foot of the rail, as the views' names are.
+        if y > 0 {
+            return crate::tip::draw(grid, look, text, (0.0, y), (cell.right(), all.1));
+        }
+        let middle = f32::from(cell.x) + f32::from(cell.w) / 2.0;
         crate::tip::draw(grid, look, text, (middle, y + 1), all);
     }
 
@@ -191,21 +202,22 @@ impl Window {
         grid: &mut Grid,
         look: Look,
         replica: &Replica,
-        body: Rect,
+        (frame, body): (u16, Rect),
     ) {
         let above = body.y > 0;
-        if !above && body.x == 0 {
+        if !above && body.x == frame {
             return;
         }
         let theme = look.theme;
         let area = if above {
-            Rect::new(0, 0, body.w, body.y)
+            Rect::new(frame, 0, body.w, body.y)
         } else {
-            Rect::new(0, 0, body.x, body.h)
+            Rect::new(frame, 0, body.x - frame, body.h)
         };
         grid.fill(area, theme.activity);
         if above {
-            grid.hairline(Bounds::cells(0., 1., f32::from(area.w), 0.), theme.border);
+            let line = Bounds::cells(f32::from(frame), 1., f32::from(area.w), 0.);
+            grid.hairline(line, theme.border);
         }
         let current = if self.compass.sidebar || self.compass.is_open() {
             Command::ShowCompass
@@ -228,9 +240,9 @@ impl Window {
             }
             let n = index as u16;
             let cell = if above {
-                Rect::new(1 + n * STEP, 0, STEP, 1)
+                Rect::new(frame + 1 + n * STEP, 0, STEP, 1)
             } else {
-                Rect::new(0, n * 2, RAIL, 1)
+                Rect::new(frame, n * 2, RAIL, 1)
             };
             if cell.bottom() > area.bottom() || cell.right() > area.right() {
                 break;
@@ -303,17 +315,17 @@ impl Window {
                     ..theme.activity
                 };
                 grid.fill(cell, style);
-                grid.put_icon(1, cell.y, icon, (1, 1), style);
+                grid.put_icon(frame + 1, cell.y, icon, (1, 1), style);
                 if on {
                     grid.put_str(
-                        0,
+                        frame,
                         cell.y,
                         "▌",
                         Style {
                             fg: theme.accent,
                             ..style
                         },
-                        1,
+                        frame + 1,
                     );
                 }
                 if count > 0 {
@@ -322,7 +334,7 @@ impl Window {
                     } else {
                         count.to_string()
                     };
-                    grid.put_str(2, cell.y, &label, style, RAIL);
+                    grid.put_str(frame + 2, cell.y, &label, style, frame + RAIL);
                 }
             }
         }

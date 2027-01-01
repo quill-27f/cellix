@@ -181,7 +181,7 @@ impl Window {
         let Some(area) = Self::compass_area(&self.layout()) else {
             return;
         };
-        let (Some(part), Some(page)) = (&mut self.setup, &replica.setup) else {
+        let Some(page) = replica.setup.as_ref().filter(|_| self.setup.is_some()) else {
             return;
         };
         let shown = &page.shown;
@@ -200,7 +200,16 @@ impl Window {
             ),
             look.theme.border,
         );
-        let tab = tabs::draw_page(grid, look, tabs_area, name, Icon::Layers);
+        // Desktop has the button in its own bar.
+        let row = if self.foot.framed {
+            self.draw_sidebar_button(grid, look, tabs_area)
+        } else {
+            tabs_area
+        };
+        let Some(part) = &mut self.setup else {
+            return;
+        };
+        let tab = tabs::draw_page(grid, look, row, name, Icon::Layers);
         let x = tab.right().saturating_sub(3).max(tab.x);
         self.hits
             .push((Rect::new(x, tab.y, tab.right() - x, 1), Hit::Close(SETUP)));

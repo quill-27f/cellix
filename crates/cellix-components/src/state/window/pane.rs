@@ -1672,7 +1672,9 @@ impl Pane {
     /// is wide enough for one.
     pub fn track(&self) -> Option<Rect> {
         let area = self.area();
-        (self.doc.is_some() && !self.full).then(|| Rect::new(area.right() - 1, area.y, 1, area.h))
+        // With the side pane over the whole window it has no columns at all.
+        (self.doc.is_some() && !self.full && area.w > 0)
+            .then(|| Rect::new(area.right() - 1, area.y, 1, area.h))
     }
 }
 

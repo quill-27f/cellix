@@ -12629,6 +12629,17 @@ The `71-state-track-*` scenes wait for the page rather than the source's marks, 
     "Restarted the workspace server", and answers given to agents.
   - The caret blinks by placing it, as on frames.
   - Schedule work in a Brief opens the Team in the window that asked.
+  - Moving: Page Up and Page Down move the caret, with Shift selecting, and Up and Down keep their column past short lines.
+  - The side pane: a split is kept with the project (`Press::Stand`, 1.107), so a restart or another window opens on it. What
+    Resume, Start Again or Reconnect brings back stands where the stopped one did (`ProgramTab.was`), and what's typed
+    straight after goes to it. A program behind another is sized with the pane. Settings' Side pane on Left is followed
+    (`Shell.pane_left`): the pane, the sidebar, the file, with its line at its right and its hide button in the window's corner.
+  - An agent's file opens in the window used last, not the one that connected first. Review Changes from another machine opens
+    in the window that asked. A file held over an agent's tab is let go of when the cells change size.
+  - With pictures, a file tab open and the sidebar hidden, giving the side pane the window stopped a debug build: the scrollbar's place was worked
+    out for a file with no columns. The tour's left-pane scenes found it.
+  - The sidebar's button: over Settings and Project setup too, and at the foot of the rail on cells, where it stays to bring
+    the sidebar back. Two tests looked for it under the views, where it was by mistake.
 - Tests changed for what the new window shows by design: a change accepted only once read to its end, a server's window that
   takes state and not frames, each window's own file in front, and Review plan before Approve.
 - Left: files copied on the person's computer and pasted over kitty's SSH aren't fetched there as on frames.

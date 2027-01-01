@@ -367,6 +367,7 @@ impl Window {
             tabs: Rect::new(whole.x, whole.y, whole.w, 1),
             body: Rect::new(whole.x, whole.y + 1, whole.w, whole.h.saturating_sub(1)),
             under: false,
+            left: false,
         }
     }
 

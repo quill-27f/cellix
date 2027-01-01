@@ -36,6 +36,8 @@ pub struct Row<'a> {
     /// Whether the button that hides the pane is drawn at the row's end: not where it stands
     /// at the window's top right instead.
     pub hides: bool,
+    /// The pane is kept at the window's left, which that button's icon shows.
+    pub left: bool,
     /// Whether anything can be started from the +, which a view of a workspace may not.
     pub starts: bool,
     pub measure: &'a dyn Measure,
@@ -1395,6 +1397,8 @@ impl Row<'_> {
         // button has it; beside the file, its right part.
         let icon = if self.under {
             Icon::HidePanel
+        } else if self.left {
+            Icon::HidePaneLeft
         } else {
             Icon::HidePane
         };

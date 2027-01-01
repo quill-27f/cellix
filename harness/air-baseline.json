@@ -1055,6 +1055,12 @@
   "267-manage-harness-start-over-ask": {
     "'▾ HARNESS SETTINGS' below a line": 0
   },
+  "267-state-change-reason": {
+    "'Keep the original retry rule' above a line": 5
+  },
+  "267-state-change-reason-light": {
+    "'Keep the original retry rule' above a line": 5
+  },
   "267-state-start-menu": {
     "'Claude Code' left of a line": 4
   },
@@ -1130,6 +1136,9 @@
   "293-side-pane-left-hidden": {
     "'/// Refuses work once it's full, so a fast producer can't outrun its consumer.' left of a line": 2
   },
+  "293-side-pane-left-hidden-state": {
+    "'/// Refuses work once it's full, so a fast producer can't outrun its consumer.' left of a line": 2
+  },
   "296-manage-harness-lead-failed": {
     "'› HARNESS SETTINGS' below a line": 0
   },
@@ -1192,6 +1201,9 @@
     "'/// Refuses work once it's full, so a fast producer can't outrun its consumer.' left of a line": 2
   },
   "326-also-open": {
+    "'/// Refuses work once it's full, so a fast producer can't outrun its consumer.' left of a line": 2
+  },
+  "326-also-open-state": {
     "'/// Refuses work once it's full, so a fast producer can't outrun its consumer.' left of a line": 2
   },
   "326-server-update": {
@@ -3885,6 +3897,9 @@
     "'[Open in Codex]' right of a line": 5,
     "'[Start over]' left of a line": 7
   },
+  "cells-267-state-change-reason": {
+    "'Claude Code' right of a line": 2
+  },
   "cells-267-state-start-menu": {
     "'/// Refuses work once it's full, so a fast producer ca' left of a line": 4
   },
@@ -3996,6 +4011,9 @@
   "cells-290-side-pane-left-light": {
     "'claude (stand-in)' right of a line": 2
   },
+  "cells-290-side-pane-left-state": {
+    "'claude (stand-in)' right of a line": 2
+  },
   "cells-290-tree-select-cells": {
     "'[package]' above a line": 0,
     "'[package]' below a line": 0
@@ -4017,6 +4035,9 @@
     "'claude (stand-in)' right of a line": 2
   },
   "cells-294-side-pane-left-no-sidebar": {
+    "'claude (stand-in)' right of a line": 2
+  },
+  "cells-294-side-pane-left-no-sidebar-state": {
     "'claude (stand-in)' right of a line": 2
   },
   "cells-295-side-pane-left-settings": {
@@ -5599,11 +5620,6 @@
     "ink at 1280x160 left of a line": 0,
     "ink at 1280x96 left of a line": 0,
     "ink at 384x992 above a line": 7
-  },
-  "font-picker": {
-    "ink at 2144x672 below a line": 0,
-    "ink at 2176x480 right of a line": 0,
-    "ink at 2176x672 right of a line": 0
   },
   "m1-agent-names-tip": {
     "'Claude Code (stand-in)' left of a line": 4

@@ -6731,11 +6731,18 @@ fn a_files_tabs_have_the_sidebars_button_before_them_while_its_away() {
         draw(&mut f);
         assert!(f.window.layout().tree.is_none());
         let row = f.window.layout().tabs;
-        assert_eq!(first(&f), row.x + 3, "room for the button");
-        f.window.hover = Some((row.x + 1, row.y));
+        // On cells the views stay down the left, the button at their foot, as on frames.
+        let (at, said) = if measure.in_cells() {
+            assert_eq!(first(&f), row.x, "the rail has the button");
+            ((1, 37), 37)
+        } else {
+            assert_eq!(first(&f), row.x + 3, "room for the button");
+            ((row.x + 1, row.y), 1)
+        };
+        f.window.hover = Some(at);
         draw(&mut f);
         assert!(
-            f.grid.row_text(1).contains("Show Sidebar"),
+            f.grid.row_text(said).contains("Show Sidebar"),
             "{}",
             f.grid.text()
         );
@@ -6762,8 +6769,8 @@ fn a_files_tabs_have_the_sidebars_button_before_them_while_its_away() {
             &mut f.replica,
             &Input::Mouse {
                 kind: MouseKind::Left,
-                x: f32::from(row.x) + 1.5,
-                y: 0.5,
+                x: f32::from(at.0) + 0.5,
+                y: f32::from(at.1) + 0.5,
                 steps: 1,
                 mods: Mods::default(),
             },
@@ -6835,7 +6842,7 @@ fn the_compass_sidebar_button_shows_on_the_first_press_and_stays_after_the_rail(
         } else {
             let area = f.window.layout().tree.unwrap();
             if measure.in_cells() {
-                press(&mut f, 1, 14);
+                press(&mut f, 1, 41);
             } else {
                 assert!(f.grid.paint.iter().any(|p| matches!(
                     p,
@@ -6848,9 +6855,13 @@ fn the_compass_sidebar_button_shows_on_the_first_press_and_stays_after_the_rail(
             }
             assert!(f.window.layout().tree.is_none());
         }
-        let x = f.window.layout().tabs.x + 1;
+        let (x, y) = if measure.in_cells() {
+            (1, 41)
+        } else {
+            (f.window.layout().tabs.x + 1, 0)
+        };
         if measure.in_cells() {
-            assert!(x > 1);
+            assert!(f.window.layout().tabs.x > 1);
         } else {
             assert!(f.grid.paint.iter().any(|p| matches!(
                 p,
@@ -6860,14 +6871,14 @@ fn the_compass_sidebar_button_shows_on_the_first_press_and_stays_after_the_rail(
                 }
             )));
         }
-        f.window.hover = Some((x, 0));
+        f.window.hover = Some((x, y));
         draw(&mut f);
         if measure.in_cells() {
             assert!(f.grid.text().contains("Show Sidebar"), "{}", f.grid.text());
         } else {
             assert!(f.grid.paint.iter().any(|p|matches!(p,Paint::Text{text,max_width,font,..} if text=="Show Sidebar" && *max_width>=cellix_render::units(measure.width(text,*font)))));
         }
-        press(&mut f, x, 0);
+        press(&mut f, x, y);
         assert!(f.window.layout().tree.is_some() && f.window.compass.is_open());
         if width == 72 {
             press(&mut f, crate::tree::WIDTH + 1, 0);

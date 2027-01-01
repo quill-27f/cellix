@@ -248,6 +248,9 @@ pub enum Out {
 /// Where each part of the window stands.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Layout {
+    /// The column the frame starts at, its rail and then the sidebar: the window's first, or
+    /// the one after a side pane at the left.
+    pub frame: u16,
     /// The Explorer's tree at the left, where the server sends folders and there's room.
     pub tree: Option<Rect>,
     pub tabs: Rect,
@@ -869,6 +872,7 @@ impl Window {
             let side = self.agents_area();
             let none = Rect::new(side.tabs.x, 0, 0, 1);
             return Layout {
+                frame: 0,
                 tree: None,
                 tabs: none,
                 panes: vec![none; self.panes.len()],
@@ -880,7 +884,7 @@ impl Window {
         let alone = self.editor_maximized && !full;
         let sidebar = if full || alone { 0 } else { self.tree_width() };
         // The views' own columns stay with the sidebar away, as on frames, to bring it back.
-        let left = if sidebar > 0 {
+        let first = if sidebar > 0 {
             sidebar
         } else {
             self.rail_alone()
@@ -888,13 +892,18 @@ impl Window {
         // The side pane takes its room off the right first, or off the foot; the editor has
         // what's left. A drawer over a narrow window stands over it, unless it has the keys.
         let hidden = alone || self.compact() && sidebar > 0 && !self.side.focused;
-        let beside = if full { left } else { self.side_left() };
+        let beside = if full { first } else { self.side_left() };
         let side = (!hidden)
             .then(|| self.side.area(self.size, beside, full))
             .flatten()
             .map(|area| self.side.grouped(area));
         let under = side.filter(|s| s.under);
-        let right = (side.filter(|s| !s.under))
+        // At the left the pane comes first, then the frame, then the file to the window's
+        // right, with a column of the frame between the two sheets where nothing else is.
+        let at_left = side.filter(|s| s.left);
+        let frame = at_left.map_or(0, |s| s.tabs.right());
+        let left = frame + first + u16::from(at_left.is_some() && first == 0);
+        let right = (side.filter(|s| !s.under && !s.left))
             .map_or(w, |s| s.divider.x)
             .max(left);
         // The row the editor's part ends at.
@@ -909,7 +918,11 @@ impl Window {
         );
         let panes = self.pane_areas(body);
         Layout {
-            tree: (sidebar > 0).then(|| self.sidebar_body(sidebar, foot)),
+            frame,
+            tree: (sidebar > 0).then(|| {
+                let body = self.sidebar_body(sidebar, foot);
+                Rect::new(frame + body.x, body.y, body.w, body.h)
+            }),
             tabs: Rect::new(left, 0, right.saturating_sub(left), 1),
             panes,
             status: Rect::new(0, h.saturating_sub(1), w, 1),
@@ -1029,6 +1042,7 @@ impl Window {
                 self.side.replaced(old, new);
             }
             self.browser = browser;
+            self.side.on_left = replica.shell.pane_left;
             self.side.take_programs(
                 &replica.shell.programs,
                 applied.snapshot
@@ -1648,7 +1662,7 @@ impl Window {
                 theme: &theme,
                 measure,
             };
-            self.draw_views(grid, look, replica, area);
+            self.draw_views(grid, look, replica, (layout.frame, area));
             let painted = grid.paint.len();
             if self.source.shown {
                 self.draw_source(grid, area, replica, look);
@@ -1681,14 +1695,14 @@ impl Window {
             if area.y > 1 {
                 crate::tree::raise_heading(grid, painted, area);
             }
-        } else if layout.tabs.x > 0 && !agents {
+        } else if layout.tabs.x > layout.frame && !agents {
             let theme = theme.on_frame();
             let look = Look {
                 theme: &theme,
                 measure,
             };
             let beside = Rect::new(layout.tabs.x, 0, 0, layout.status.y);
-            self.draw_views(grid, look, replica, beside);
+            self.draw_views(grid, look, replica, (layout.frame, beside));
         }
         // The page that stands where the files do, alone on the tab row (`Window::over`).
         let over = self.over();
@@ -3381,6 +3395,19 @@ impl Window {
             _ => {}
         }
         let area = self.layout().side;
+        // The line of a pane at the left is in its last column, over what's in it.
+        if let Input::Mouse {
+            kind: MouseKind::Left,
+            x,
+            y,
+            ..
+        } = input
+            && area.is_some_and(|area| area.left)
+            && self.hit(x.max(0.0) as u16, y.max(0.0) as u16) == Some(Hit::SideLine)
+        {
+            self.side.dragging = true;
+            return Some(Vec::new());
+        }
         if self.side.has(side::Panel::Comments)
             && !self.side.dragging
             && let Some(area) = area
@@ -4706,11 +4733,12 @@ fn sheet_edges(theme: &Theme, layout: &Layout, w: u16, grid: &mut Grid) {
         return;
     }
     let beside = layout.side.filter(|_| !under);
-    let right = beside.map_or(w, |side| side.divider.x);
+    let right = (beside.filter(|side| !side.left)).map_or(w, |side| side.divider.x);
     let main = Bounds::cells(left, 0.0, f32::from(right) - left, rows);
     let side = beside.map(|side| {
         let x = f32::from(side.divider.x) + if side.divider.w > 0 { 0.5 } else { 0.0 };
-        Bounds::cells(x, 0.0, f32::from(w) - x, rows)
+        let end = if side.left { side.tabs.right() } else { w };
+        Bounds::cells(x, 0.0, f32::from(end) - x, rows)
     });
     let least = cellix_render::UNIT * 2;
     for bounds in [Some(main), side].into_iter().flatten() {

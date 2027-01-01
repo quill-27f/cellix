@@ -4009,6 +4009,7 @@ impl Dock {
             air: self.icons_air.get(),
             under: self.tabs_flush.get(),
             hides: !self.on_left.get(),
+            left: false,
             starts: true,
             measure,
         }

@@ -153,7 +153,8 @@ impl Window {
         }
         let layout = self.layout();
         let place = Place {
-            pane: layout.side.map(Side::whole),
+            // At the left it leaves the corner to the file.
+            pane: layout.side.filter(|side| !side.left).map(Side::whole),
             size: self.size,
         };
         let agents = self.agents_layout();

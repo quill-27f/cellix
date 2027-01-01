@@ -782,6 +782,9 @@ pub struct Shell {
     /// The caret stays shown, a setting of the machine's (1.107).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub steady_caret: bool,
+    /// The side pane stands at the window's left, from Settings (1.107).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub pane_left: bool,
     /// What Cellix itself waits on, for the foot: a language server, a build, a task (1.107).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub waits: Option<Box<Waits>>,

@@ -21,8 +21,9 @@ impl Window {
             Some((cell, Hit::View(view))) if view < tip::VIEWS.len() => {
                 let middle = f32::from(cell.x) + f32::from(cell.w) / 2.0;
                 // Under it in the row over the sidebar, and beside it in a column of them.
-                let (at, within) = match self.layout().tree {
-                    Some(tree) if tree.x == 0 && cell.y == 0 => ((middle, y + 1), all),
+                let layout = self.layout();
+                let (at, within) = match layout.tree {
+                    Some(tree) if tree.x == layout.frame && cell.y == 0 => ((middle, y + 1), all),
                     _ => ((0.0, y), (cell.right(), all.1)),
                 };
                 tip::draw(grid, look, tip::VIEWS[view], at, within);

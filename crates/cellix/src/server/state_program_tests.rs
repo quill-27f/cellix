@@ -2804,14 +2804,14 @@ fn a_state_window_brings_back_what_stopped() {
     assert_eq!(now.len(), 3);
     assert!(!now[1].1 && now[1].0 != ids[1], "not in its place: {now:?}");
     assert_eq!(a.state.window.side.active, Some(now[1].0));
+    settle_until(&mut core, &mut [&mut a, &mut b], |c| {
+        c[0].grid.text().matches("typed-ahead").count() > 1
+    });
     assert_eq!(
         b.state.window.side.active,
         Some(now[1].0),
         "the other window was on the same tab"
     );
-    settle_until(&mut core, &mut [&mut a, &mut b], |c| {
-        c[0].grid.text().matches("typed-ahead").count() > 1
-    });
     assert_eq!(core.app().frames_front(), frames, "the frames' tab moved");
 
     // Closed, it's forgotten.
@@ -2995,4 +2995,105 @@ fn an_agents_file_opens_in_the_state_window_used_last() {
     open("c.rs", &mut a, &mut b);
     assert_eq!(front(&a).as_deref(), Some("c.rs"), "the one used last");
     assert_eq!(front(&b).as_deref(), Some("b.rs"));
+}
+
+/// Settings' Side pane on Left: the pane comes first, then the sidebar and the file, as on
+/// frames. Its line is at its right, its hide button stays in the window's corner with the
+/// icons, and hidden it leaves the file the whole width.
+#[test]
+fn a_state_windows_side_pane_stands_at_the_left() {
+    for (size, cell) in [
+        ((150, 40), None),
+        ((150, 40), Some((10, 20))),
+        ((100, 40), None),
+    ] {
+        let (_dir, mut core) = two_files();
+        core.app_mut().settings.side_pane = Some("left".into());
+        core.app_mut()
+            .start_stand_in("Terminal", "echo running on; cat");
+        let mut a = StateClient::attach_with_cell(&mut core, size, cellix_wire::MINOR, cell);
+        if let Some((w, h)) = cell {
+            // The views over the sidebar and no rail, as where there are pictures.
+            a.measure = std::rc::Rc::new(cellix_render::FontMeasure::new(w.into(), h.into()));
+        }
+        settle_until(&mut core, &mut [&mut a], |c| {
+            c[0].grid.text().contains("running on")
+        });
+        let about = format!("{size:?} {cell:?}:\n{}", a.grid.text());
+        let layout = a.state.window.layout();
+        let side = layout.side.expect("the pane");
+        assert!(side.left && side.divider.x == 0, "{about}");
+        assert_eq!(layout.frame, side.tabs.right(), "{about}");
+        assert!(layout.tabs.x > layout.frame, "apart: {about}");
+        assert_eq!(layout.tabs.right(), size.0, "{about}");
+        if let Some(tree) = layout.tree {
+            assert!(
+                tree.x >= layout.frame && tree.right() <= layout.tabs.x,
+                "{about}"
+            );
+        }
+        // The line at its right, dragged: it follows the pointer.
+        let drag = |a: &mut StateClient, kind, x: u16| {
+            a.input(Input::Mouse {
+                kind,
+                x: f32::from(x) + 0.5,
+                y: 20.5,
+                steps: 1,
+                mods: Default::default(),
+            });
+        };
+        let edge = side.tabs.right();
+        drag(&mut a, MouseKind::Left, edge);
+        drag(&mut a, MouseKind::Drag, edge - 10);
+        drag(&mut a, MouseKind::Up, edge - 10);
+        settle(&mut core, &mut [&mut a]);
+        let now = a.state.window.layout().side.unwrap();
+        assert_eq!(now.tabs.right(), edge - 10, "{about}");
+        // Typing goes to it, and the button in the corner hides it.
+        let inside = now.body.x + 2;
+        drag(&mut a, MouseKind::Left, inside);
+        drag(&mut a, MouseKind::Up, inside);
+        a.typed("hello\r");
+        settle_until(&mut core, &mut [&mut a], |c| {
+            c[0].grid.text().matches("hello").count() > 1
+        });
+        let whole = cellix_components::state::window::Hit::MaximizeSide;
+        for full in [true, false] {
+            let x = (0..size.0)
+                .find(|x| a.state.window.hit(*x, 0) == Some(whole))
+                .unwrap_or_else(|| panic!("no button to maximize: {about}"));
+            for kind in [MouseKind::Move, MouseKind::Left, MouseKind::Up] {
+                a.input(Input::Mouse {
+                    kind,
+                    x: f32::from(x) + 0.5,
+                    y: 0.5,
+                    steps: 1,
+                    mods: Default::default(),
+                });
+            }
+            settle(&mut core, &mut [&mut a]);
+            let side = a.state.window.layout().side.unwrap();
+            assert_eq!(side.left, !full, "{about}");
+            assert_eq!(side.tabs.right() == size.0, full, "{about}");
+        }
+        let hide = cellix_components::state::window::Hit::SideToggle;
+        let x = (size.0 - 6..size.0)
+            .find(|x| a.state.window.hit(*x, 0) == Some(hide))
+            .unwrap_or_else(|| panic!("no button in the corner: {about}"));
+        a.input(Input::Mouse {
+            kind: MouseKind::Left,
+            x: f32::from(x) + 0.5,
+            y: 0.5,
+            steps: 1,
+            mods: Default::default(),
+        });
+        settle(&mut core, &mut [&mut a]);
+        let layout = a.state.window.layout();
+        assert!(layout.side.is_none() && layout.frame == 0, "{about}");
+        assert_eq!(
+            a.state.window.hit(x, 0),
+            Some(hide),
+            "the way back: {about}"
+        );
+    }
 }

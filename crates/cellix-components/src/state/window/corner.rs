@@ -111,7 +111,7 @@ impl Window {
             return (layout.side)
                 .map_or_else(Vec::new, |side| self.leading(replica, side, measure));
         }
-        let (row, tail, least) = match layout.side.filter(|side| !side.under) {
+        let (row, tail, least) = match layout.side.filter(|side| !side.under && !side.left) {
             Some(side) => (side.tabs, TOGGLE, PANE_TABS),
             None => (layout.tabs, TOGGLE, FILE_TABS),
         };
@@ -141,10 +141,12 @@ impl Window {
     }
 
     /// The button that shows a hidden side pane, where the one that hides it stands while it
-    /// shows, whether or not the icons have room before it.
+    /// shows, whether or not the icons have room before it. One at the left is hidden from
+    /// here too: its row ends by the sidebar, far from the corner the icons keep.
     fn show_side(&self) -> Option<Rect> {
         let layout = self.layout();
-        if self.agents_layout() || self.icons_lead() || layout.side.is_some() {
+        let in_row = layout.side.is_some_and(|side| !side.left);
+        if self.agents_layout() || self.icons_lead() || in_row {
             return None;
         }
         let x = layout.tabs.right().checked_sub(TOGGLE)?;
@@ -214,6 +216,9 @@ impl Window {
         side: super::SideArea,
         measure: &dyn Measure,
     ) -> Room {
+        if side.left {
+            return Room::default();
+        }
         self.corner_room(replica, side.tabs, measure)
     }
 
@@ -222,7 +227,7 @@ impl Window {
     pub fn file_strip(&self, replica: &Replica, measure: &dyn Measure) -> Rect {
         let layout = self.layout();
         let kept = match layout.side {
-            Some(side) if !side.under => 0,
+            Some(side) if !side.under && !side.left => 0,
             _ => self.corner_room(replica, layout.tabs, measure).end,
         };
         Rect::new(
@@ -252,7 +257,12 @@ impl Window {
             } else {
                 theme.activity.fg
             };
-            let icon = (Icon::ShowPane, cellix_render::GLYPH);
+            let icon = match (self.layout().side.is_some(), self.side.on_left) {
+                (true, _) => Icon::HidePaneLeft,
+                (false, true) => Icon::ShowPaneLeft,
+                (false, false) => Icon::ShowPane,
+            };
+            let icon = (icon, cellix_render::GLYPH);
             let mark = Rect::new(cell.x, cell.y, 2, 1);
             crate::toolbar::draw_icon(grid, icon, mark, ink, ground);
             self.hits.push((cell, Hit::SideToggle));
@@ -369,7 +379,7 @@ impl Window {
             _ => return,
         };
         let row = (layout.side.map(|side| side.tabs))
-            .filter(|row| row.y == cell.y)
+            .filter(|row| row.contains(cell.x, cell.y))
             .unwrap_or(layout.tabs);
         let middle = f32::from(cell.x) + f32::from(cell.w) / 2.0;
         let within = (row.x, row.right());
