@@ -17,6 +17,7 @@ mod compass;
 mod consent;
 mod corner;
 mod definition;
+mod editing;
 mod finding;
 mod foot;
 mod go_to_line;
@@ -3461,6 +3462,10 @@ impl Window {
         match key {
             Key::Char(c) => self.type_char(replica, c),
             Key::Enter => self.newline(replica),
+            Key::BackTab => {
+                let outdent = cellix_input::Command::Outdent;
+                self.edit_command(replica, outdent).unwrap_or_default()
+            }
             Key::Tab => self.type_text(replica, typing::INDENT, false),
             Key::Backspace => self.delete(replica, false),
             Key::Delete => self.delete(replica, true),
@@ -3516,6 +3521,14 @@ impl Window {
         }
         if let Some(out) = self.notebook_command(replica, command, false) {
             return Some(out);
+        }
+        if editing::edits(command) {
+            if let Some(out) = self.kept_from_file(replica, command) {
+                return Some(out);
+            }
+            if let Some(out) = self.edit_command(replica, command) {
+                return Some(out);
+            }
         }
         if command == Command::ShowBrowser {
             return self.show_browser(replica);
@@ -4237,7 +4250,33 @@ impl Window {
             self.launching = Some(launch::Launch::new(self.serial));
         }
         let revision = replica.doc(id).map_or(0, |d| d.head.revision);
+        let action = match action {
+            Action::Command(command) => self.at_selection(replica, id, command),
+            action => action,
+        };
         vec![self.send(id, revision, action)]
+    }
+
+    /// A command on a file, with what this window has selected there: the host's own caret is
+    /// wherever another window left it.
+    fn at_selection(&self, replica: &Replica, id: ObjectId, command: String) -> Action {
+        let here = replica.minor >= cellix_wire::state::COMMAND_AT_SINCE && self.file() == Some(id);
+        let doc = here.then(|| self.shown(replica, id)).flatten();
+        let place = doc.filter(|doc| doc.known).and_then(|doc| {
+            let pane = &self.panes[self.focus];
+            let (from, to) = pane.range(&doc)?;
+            let view = pane.view();
+            let first = view.anchor.is_some_and(|anchor| view.caret < anchor);
+            Some(if first { (to, from) } else { (from, to) })
+        });
+        match place {
+            Some((anchor, head)) => Action::CommandAt {
+                command,
+                anchor,
+                head,
+            },
+            None => Action::Command(command),
+        }
     }
 
     fn send(&self, target: ObjectId, revision: u64, action: Action) -> Out {

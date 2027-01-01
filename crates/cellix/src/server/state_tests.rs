@@ -1887,7 +1887,7 @@ fn an_app_tests_command_takes_the_windows_own_path_on_the_state_route() {
 fn a_command_a_state_window_lacks_fails_an_app_test_on_the_state_route() {
     let (_dir, mut app, _grid) = routed("code.rs", "word\n");
     // A command still unavailable on the state route.
-    app.run(Command::InsertLineAbove);
+    app.run(Command::RenameSymbol);
 }
 
 /// The App suite's state route attaches its window as a window of this version attaches, with
@@ -2889,4 +2889,225 @@ fn state_quick_open_borrows_focus_from_search_and_gives_it_back_on_escape() {
     assert_eq!(focused(&mut a), search);
     a.typed("!");
     assert!(a.grid.text().contains("two!"), "{}", a.grid.text());
+}
+
+/// Each line and word command does in a state window what the editor does, the caret where it
+/// leaves it, at once and before the server has answered.
+#[test]
+fn a_state_window_edits_lines_and_words_as_the_editor_does() {
+    use cellix_input::{Command::*, Direction::*};
+    let text = "fn main() {\n    let one = two;\n\tthree four\n\n  last";
+    let starts = [(0, 0), (0, 3), (1, 0), (1, 12), (2, 6), (3, 0), (4, 6)];
+    let commands = [
+        DeleteWordLeft,
+        DeleteWordRight,
+        DeleteToLineStart,
+        DeleteToLineEnd,
+        DeleteLine,
+        DuplicateLine,
+        InsertLineAbove,
+        InsertLineBelow,
+        MoveLineUp,
+        MoveLineDown,
+        Outdent,
+        Cut,
+    ];
+    let check = |commands: &[Command]| {
+        for (end, tail) in [("\n", ""), ("\n", "\n"), ("\r\n", "\r\n")] {
+            let text = format!("{}{tail}", text.replace('\n', end));
+            for &command in commands {
+                // Each place in a file of its own, all in one workspace.
+                let cases: Vec<_> = (starts.iter().flat_map(|s| [(*s, 0), (*s, 4)]))
+                    .enumerate()
+                    .map(|(n, case)| (format!("case-{n}.txt"), case))
+                    .collect();
+                let files: Vec<_> = (cases.iter())
+                    .map(|(name, _)| (name.as_str(), text.as_str()))
+                    .collect();
+                let (dir, _core) = core_with(&files);
+                let mut app = App::new(dir.path().to_path_buf(), (100, 30));
+                let (_dir, mut core) = core_with(&files);
+                let mut c = StateClient::attach(&mut core, (400, 30));
+                settle(&mut core, &mut [&mut c]);
+                for (name, ((line, column), selects)) in &cases {
+                    let steps = || {
+                        (0..*line)
+                            .map(|_| Move(Down, false))
+                            .chain((0..*column).map(|_| Move(Right, false)))
+                            .chain((0..*selects).map(|_| Move(Right, true)))
+                            .chain([command, Type('x')])
+                            .collect::<Vec<_>>()
+                    };
+                    app.open(&dir.path().join(name)).unwrap();
+                    steps().into_iter().for_each(|step| app.run(step));
+                    c.press_tab(name);
+                    settle(&mut core, &mut [&mut c]);
+                    for step in steps() {
+                        match step {
+                            Type(x) => c.typed(&x.to_string()),
+                            step => {
+                                let state = &mut c.state;
+                                let out = state
+                                    .window
+                                    .command(&mut state.replica, step, &cellix_render::CellMeasure)
+                                    .unwrap_or_else(|| panic!("no way to run {step:?}"));
+                                c.out(out);
+                            }
+                        }
+                    }
+                    settle(&mut core, &mut [&mut c]);
+                    assert_eq!(
+                        buffer_text(&core, name),
+                        app.active_text().unwrap(),
+                        "{command:?} at {line}, {column}, {selects} selected, in {text:?}"
+                    );
+                }
+            }
+        }
+    };
+    // Shared out to keep it short.
+    std::thread::scope(|scope| {
+        for commands in commands.chunks(3) {
+            scope.spawn(|| check(commands));
+        }
+    });
+}
+
+/// Outdent takes the indent and leaves the caret, and what's selected, by their own letters:
+/// they stood where they were by number, four letters along.
+#[test]
+fn outdent_keeps_the_caret_and_the_selection_by_their_letters() {
+    use cellix_input::{Command::*, Direction::*};
+    for (selects, want) in [(0, "  one Xtwo"), (3, "  one X")] {
+        let (dir, _core) = core_with(&[("a.txt", "      one two")]);
+        let mut app = App::new(dir.path().to_path_buf(), (100, 30));
+        app.open(&dir.path().join("a.txt")).unwrap();
+        for _ in 0..10 {
+            app.run(Move(Right, false));
+        }
+        for _ in 0..selects {
+            app.run(Move(Right, true));
+        }
+        app.run(Outdent);
+        app.run(Type('X'));
+        assert_eq!(app.active_text().unwrap(), want, "{selects} selected");
+    }
+}
+
+/// A command the host runs on a file works where that window's own caret is, with what it just
+/// typed counted in, and leaves the caret of the workspace's own where it was.
+#[test]
+fn a_state_windows_file_command_works_at_its_own_caret() {
+    let text = "let a = 1;\nlet b = 2;\nlet c = 3;\nlet d = 4;\n";
+    let (_dir, mut core) = core_with(&[("a.rs", text)]);
+    let mut a = StateClient::attach(&mut core, (100, 30));
+    let mut b = StateClient::attach(&mut core, (100, 30));
+    settle(&mut core, &mut [&mut a, &mut b]);
+    let comment = |c: &mut StateClient| {
+        c.input(Input::Key {
+            key: Key::Char('/'),
+            mods: Mods {
+                ctrl: true,
+                ..Mods::default()
+            },
+            repeat: false,
+        });
+    };
+    a.key(Key::Down, false);
+    a.key(Key::Down, false);
+    for _ in 0..3 {
+        b.key(Key::Down, false);
+    }
+    // Typed and commented at once, before the server has answered either.
+    a.typed("x");
+    comment(&mut a);
+    settle(&mut core, &mut [&mut a, &mut b]);
+    let third = "let a = 1;\nlet b = 2;\n// xlet c = 3;\nlet d = 4;\n";
+    assert_eq!(buffer_text(&core, "a.rs"), third);
+    comment(&mut b);
+    settle(&mut core, &mut [&mut a, &mut b]);
+    let both = third.replace("let d", "// let d");
+    assert_eq!(buffer_text(&core, "a.rs"), both);
+}
+
+/// The keys reach them, and Cut puts what it takes on the clipboard.
+#[test]
+fn a_state_windows_keys_cut_delete_words_and_move_lines() {
+    let (_dir, mut core) = core_with(&[("a.txt", "one two\nthree\n")]);
+    let mut c = StateClient::attach(&mut core, (100, 30));
+    settle(&mut core, &mut [&mut c]);
+    let press = |c: &mut StateClient, key, ctrl, shift, alt| {
+        c.input(Input::Key {
+            key,
+            mods: Mods {
+                ctrl,
+                shift,
+                alt,
+                ..Mods::default()
+            },
+            repeat: false,
+        });
+    };
+    c.key(Key::End, false);
+    press(&mut c, Key::Backspace, false, false, true);
+    settle(&mut core, &mut [&mut c]);
+    assert_eq!(buffer_text(&core, "a.txt"), "one \nthree\n");
+    press(&mut c, Key::Char('K'), true, true, false);
+    settle(&mut core, &mut [&mut c]);
+    assert_eq!(buffer_text(&core, "a.txt"), "three\n");
+    press(&mut c, Key::End, false, true, false);
+    press(&mut c, Key::Char('x'), true, false, false);
+    settle(&mut core, &mut [&mut c]);
+    assert_eq!(buffer_text(&core, "a.txt"), "\n");
+    assert_eq!(c.copied.last().map(String::as_str), Some("three"));
+}
+
+/// What these come to is told to the window that asked, at its own caret, and to no other:
+/// words on its status row, or a question.
+#[test]
+fn a_state_window_is_told_what_its_workspace_commands_came_to() {
+    use super::state_review_tests::git;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dunce::canonicalize(dir.path()).unwrap();
+    let commit = |file: &str, text: &str, message: &str| {
+        std::fs::write(root.join(file), text).unwrap();
+        git(&root, &["add", file]);
+        git(&root, &["commit", "-q", "-m", message]);
+    };
+    git(&root, &["init", "-q", "-b", "main"]);
+    git(&root, &["config", "user.email", "t@example.com"]);
+    git(&root, &["config", "user.name", "Tester"]);
+    commit("a.txt", "one\n", "the first line");
+    commit("a.txt", "one\ntwo\n", "the second line");
+    git(&root, &["checkout", "-q", "-b", "other"]);
+    commit("b.txt", "b\n", "another branch's");
+    git(&root, &["checkout", "-q", "main"]);
+    let merge = ["merge", "-q", "--no-ff", "--no-commit", "other"];
+    git(&root, &merge);
+    let mut app = App::new(root.clone(), (100, 30));
+    app.open(&root.join("a.txt")).unwrap();
+    let mut core = Core::new(app, None);
+    let mut a = StateClient::attach(&mut core, (120, 30));
+    let mut b = StateClient::attach(&mut core, (120, 30));
+    settle(&mut core, &mut [&mut a, &mut b]);
+    let ask = |c: &mut StateClient, name: &str| {
+        c.key(Key::Char('p'), true);
+        c.typed(&format!(">{name}"));
+        c.key(Key::Enter, false);
+    };
+    a.key(Key::Down, false);
+    ask(&mut a, "Git: Blame Line");
+    settle(&mut core, &mut [&mut a, &mut b]);
+    let said = a.state.window.said.clone().unwrap_or_default();
+    assert!(said.contains("the second line"), "{said}");
+    assert_eq!(b.state.window.said, None);
+
+    ask(&mut a, "Git: Abort Merge");
+    settle(&mut core, &mut [&mut a, &mut b]);
+    a.draw();
+    assert!(
+        a.grid.text().contains("Abandon the merge of"),
+        "{}",
+        a.grid.text()
+    );
 }

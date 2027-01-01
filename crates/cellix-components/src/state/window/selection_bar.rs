@@ -15,6 +15,8 @@ struct Target {
     file: ObjectId,
     revision: u64,
     bytes: (u64, u64),
+    /// On a PDF: the page and the place on it.
+    place: Option<(usize, [u32; 4])>,
 }
 
 #[derive(Clone, Debug)]
@@ -87,6 +89,31 @@ impl Window {
             file,
             revision: doc.head.revision,
             bytes,
+            place: None,
+        })
+    }
+
+    /// What's picked on a PDF's page, which has no lines or bytes.
+    fn pick_target(&self, replica: &Replica) -> Option<Target> {
+        let (file, revision, picked) = self.pdf_picked()?;
+        if self.ask.is_some()
+            || self.comments.writing.is_some()
+            || self.side.maximized
+            || replica.minor < cellix_wire::preview::SINCE
+            || replica
+                .shell
+                .tabs
+                .iter()
+                .all(|tab| tab.id != file || tab.path.is_empty())
+        {
+            return None;
+        }
+        Some(Target {
+            pane: self.focus,
+            file,
+            revision,
+            bytes: (0, 0),
+            place: Some((picked.page, picked.bounds.map(f32::to_bits))),
         })
     }
 
@@ -96,7 +123,8 @@ impl Window {
         grid: &mut Grid,
         look: Look<'_>,
     ) {
-        let Some(target) = self.selection_target(replica) else {
+        let found = self.selection_target(replica);
+        let Some(target) = found.or_else(|| self.pick_target(replica)) else {
             return;
         };
         let comment = self.selection_bar.comment_label.get_or_insert_with(|| {
@@ -115,7 +143,9 @@ impl Window {
                     .clone()
             }),
         };
-        let bar = if self.on_page(self.focus) {
+        let bar = if target.place.is_some() {
+            self.pdf_pick_bar(&Layout(look.measure), labels)
+        } else if self.on_page(self.focus) {
             self.selection_on_page(target.revision, labels)
         } else {
             self.panes[self.focus].code_selection_bar(look, labels)
@@ -142,7 +172,8 @@ impl Window {
     ) -> Option<Vec<Out>> {
         let shown = self.selection_bar.visible.as_ref()?;
         let command = shown.bar.hit(x, y)?;
-        if Some(shown.target) != self.selection_target(replica) {
+        let now = self.selection_target(replica);
+        if Some(shown.target) != now.or_else(|| self.pick_target(replica)) {
             self.said = Some("The selection changed. Select the words again".into());
             return Some(Vec::new());
         }

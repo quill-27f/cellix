@@ -19,6 +19,8 @@ pub(super) struct Question {
     file: ObjectId,
     revision: u64,
     path: String,
+    /// On a PDF, the page it's about.
+    page: Option<OnPage>,
     preview: bool,
     choice: Option<bool>,
     comment: Option<u64>,
@@ -40,6 +42,21 @@ pub(super) struct Question {
     generation: u64,
     pub drawn: Option<(u64, Card)>,
     pub visible: Option<(u64, Card)>,
+}
+
+struct OnPage {
+    page: usize,
+    /// The words picked, as the host is told them; the question's `quote` can be the page's.
+    picked: String,
+    region: Option<[f32; 4]>,
+    /// The page's words, where they've come.
+    words: Option<String>,
+}
+
+impl OnPage {
+    fn scan(&self) -> bool {
+        self.words.as_ref().is_some_and(|w| w.trim().is_empty())
+    }
 }
 
 impl std::fmt::Debug for Question {
@@ -65,7 +82,7 @@ impl Question {
             doing: &self.doing,
             top: self.top,
             choice: self.choice,
-            pdf: None,
+            pdf: (self.page.as_ref()).map(|p| (self.path.as_str(), p.page, p.scan())),
             preview: self.preview.then_some(preview),
             state: true,
             sign_in: self.sign_in,
@@ -127,6 +144,13 @@ impl Question {
                     self.answer.push_str(words);
                 }
             }
+            Event::Local => {
+                self.cli = None;
+                if let Some(page) = &mut self.page {
+                    page.words = Some(String::new());
+                }
+                self.generation += 1;
+            }
             Event::Done => self.phase = Phase::Answered,
             Event::Failed { why, sign_in } => {
                 self.phase = Phase::Failed(
@@ -160,6 +184,13 @@ impl Window {
                     );
                     return;
                 }
+                if let Event::Kept(words) = &answer.event
+                    && q.comment == Some(answer.turn)
+                {
+                    self.said = Some(words.clone());
+                    self.ask = None;
+                    return;
+                }
                 q.receive(answer)
             }
         }
@@ -176,10 +207,55 @@ impl Window {
         }
     }
 
+    /// Asks about what's picked on the PDF in front, or its page in view. `whole` is the
+    /// page whatever's picked.
+    pub(super) fn open_ask_page(&mut self, replica: &Replica, whole: bool) -> Vec<Out> {
+        let picked = self.pdf_picked().filter(|_| !whole);
+        let on_words = picked.is_some();
+        let found = picked.or_else(|| self.pdf_page());
+        let found = found.and_then(|(file, revision, picked)| {
+            let tab = replica.shell.tabs.iter().find(|t| t.id == file)?;
+            (!tab.path.is_empty()).then(|| (file, revision, picked, tab.path.clone()))
+        });
+        let Some((file, revision, picked, path)) = found.filter(|_| replica.minor >= wire::SINCE)
+        else {
+            self.said = Some("There's no page in front".into());
+            return vec![];
+        };
+        if picked.quote.len() as u64 > wire::SELECTION {
+            self.said = Some("Select at most 1 MiB to ask about".into());
+            return vec![];
+        }
+        let words = replica
+            .preview(file)
+            .filter(|book| book.head.revision == revision)
+            .and_then(|book| book.rows.row((picked.page - 1) as u32))
+            .filter(|(_, page)| !page.words.is_empty() || page.detail.is_empty())
+            .map(|(_, page)| {
+                let words: Vec<&str> = page.words.iter().map(|w| w.text.as_str()).collect();
+                words.join(" ")
+            });
+        let region = (on_words && picked.quote.trim().is_empty()).then_some(picked.bounds);
+        let name = path.rsplit(['/', '\\']).next().unwrap_or(&path);
+        let known = words.as_deref().unwrap_or_default();
+        let quote = ask::page_quote(name, picked.page, &picked.quote, region.is_some(), known);
+        let on = OnPage {
+            page: picked.page,
+            picked: picked.quote,
+            region,
+            words,
+        };
+        self.drop_pdf_pick();
+        self.ask_on(replica, (file, revision, path), (0, 0), quote, Some(on))
+    }
+
     pub(super) fn open_ask(&mut self, replica: &Replica) -> Vec<Out> {
         let Some(file) = self.file() else {
             return vec![];
         };
+        if self.preview_tab(file) && !self.side.focused {
+            return self.open_ask_page(replica, false);
+        }
         if replica.minor < wire::SINCE
             || self.preview_tab(file)
             || self.side.focused
@@ -220,23 +296,32 @@ impl Window {
             self.said = Some("Select the words to ask about".into());
             return vec![];
         };
+        let revision = doc.head.revision;
+        let tab = replica.shell.tabs.iter().find(|t| t.id == file);
+        let path = tab.map(|t| t.path.clone()).unwrap_or_default();
+        self.ask_on(replica, (file, revision, path), (from, to), quote, None)
+    }
+
+    fn ask_on(
+        &mut self,
+        replica: &Replica,
+        (file, revision, path): (ObjectId, u64, String),
+        range: (u64, u64),
+        quote: String,
+        page: Option<OnPage>,
+    ) -> Vec<Out> {
         let mut out = self.dismiss_ask(replica);
         out.extend(self.act_on(replica, file, Action::Ask(Ask::Agent)));
         self.ask = Some(Box::new(Question {
             file,
-            revision: doc.head.revision,
-            path: replica
-                .shell
-                .tabs
-                .iter()
-                .find(|t| t.id == file)
-                .map(|t| t.path.clone())
-                .unwrap_or_default(),
+            revision,
+            path,
+            page,
             preview: false,
             choice: None,
             comment: None,
             submitting: String::new(),
-            range: (from, to),
+            range,
             quote,
             agent: self.serial,
             cli: None,
@@ -274,24 +359,39 @@ impl Window {
         let pane = &self.panes[self.focus];
         let area = pane.area();
         let (a, b) = q.range;
-        let (first, last) =
-            if let Some(page) = self.page_shown().filter(|_| self.on_page(self.focus)) {
-                (page.ask_cell(area, a, false), page.ask_cell(area, b, true))
-            } else {
-                let mut selected = pane
-                    .ink
-                    .iter()
-                    .zip(area.y..area.bottom())
-                    .filter_map(|(r, y)| r.selected.map(|(x, _)| (pane.on_screen(x), y)));
-                let first = selected
-                    .next()
-                    .or_else(|| pane.caret_cell().map(|(x, y)| (f32::from(x), y)));
-                (first, selected.next_back().or(first))
-            };
+        let (first, last) = if q.page.is_some() {
+            // Over the reader, under its bar: the page in front is what's asked about.
+            let at = (f32::from(area.x + ask::INSET), area.y + 1);
+            (Some(at), Some(at))
+        } else if let Some(page) = self.page_shown().filter(|_| self.on_page(self.focus)) {
+            (page.ask_cell(area, a, false), page.ask_cell(area, b, true))
+        } else {
+            let mut selected = pane
+                .ink
+                .iter()
+                .zip(area.y..area.bottom())
+                .filter_map(|(r, y)| r.selected.map(|(x, _)| (pane.on_screen(x), y)));
+            let first = selected
+                .next()
+                .or_else(|| pane.caret_cell().map(|(x, y)| (f32::from(x), y)));
+            (first, selected.next_back().or(first))
+        };
         let (x, top) = first.unwrap_or((f32::from(area.x + 2), area.y));
         let end = last.map_or(top, |p| p.1).max(top);
         let surface = self.surface(look);
-        let preview = |width| ask::page_preview(&q.path, &q.quote, width, look.measure);
+        let preview = |width| match &q.page {
+            Some(on) => ask::PageSent {
+                file: &q.path,
+                page: on.page,
+                quote: &q.quote,
+                text: on.words.as_deref(),
+                region: on.region.is_some(),
+                crop: None,
+                pictures: q.cli.is_some_and(Cli::accepts_images),
+            }
+            .rows(width, look.measure),
+            None => ask::page_preview(&q.path, &q.quote, width, look.measure),
+        };
         let model = q.model(&preview);
         let card = surface
             .layout(&model, (area, top, end, x))
@@ -330,9 +430,15 @@ impl Window {
             words.trim().to_owned()
         };
         let (from, to) = q.range;
-        let ask = match q.turn {
-            Some(turn) if q.phase == Phase::Answered => Ask::Follow {
+        let ask = match (q.turn, &q.page) {
+            (Some(turn), _) if q.phase == Phase::Answered => Ask::Follow {
                 turn,
+                question: question.clone(),
+            },
+            (_, Some(on)) => Ask::Page {
+                page: on.page as u32,
+                quote: on.picked.clone(),
+                region: on.region,
                 question: question.clone(),
             },
             _ => Ask::Start {
@@ -365,6 +471,12 @@ impl Window {
                 if let Some(turn) = q.turn {
                     q.comment = Some(self.serial + 1);
                     return self.act_on(replica, file, Action::Ask(Ask::Comment { turn }));
+                }
+            }
+            ask::KEEP => {
+                if let Some(turn) = q.turn {
+                    q.comment = Some(self.serial + 1);
+                    return self.act_on(replica, file, Action::Ask(Ask::Keep { turn }));
                 }
             }
             ask::DISMISS => return self.dismiss_ask(replica),
@@ -487,6 +599,10 @@ impl Window {
                         if let Some(f) = &mut q.field {
                             f.set_caret(at)
                         }
+                        vec![]
+                    }
+                    Some(Hit::Page(page)) if q.page.is_some() => {
+                        self.readers.seek = Some((q.file, super::preview::Seek::Page(page)));
                         vec![]
                     }
                     Some(Hit::Link(address)) if q.phase == Phase::Answered => {

@@ -230,6 +230,76 @@ pub fn page_preview(file: &str, quote: &str, width: f32, measure: &dyn Measure) 
     rows
 }
 
+/// What a question about a PDF is on, in words: the passage picked, the region, or how the page
+/// begins.
+pub fn page_quote(name: &str, page: usize, picked: &str, region: bool, words: &str) -> String {
+    if region {
+        return format!("a region on page {page}");
+    }
+    if !picked.trim().is_empty() {
+        return picked.to_string();
+    }
+    let begins: Vec<&str> = words.split_whitespace().take(6).collect();
+    if begins.is_empty() {
+        format!("Page {page} of {name}")
+    } else {
+        format!("{}…", begins.join(" "))
+    }
+}
+
+/// A PDF's question before it's sent: what the agent will be given of the page.
+pub struct PageSent<'a> {
+    pub file: &'a str,
+    pub page: usize,
+    pub quote: &'a str,
+    /// The page's words from its text layer; none where they haven't come to this window.
+    pub text: Option<&'a str>,
+    pub region: bool,
+    /// Where the region's picture is, once it's been cropped.
+    pub crop: Option<&'a str>,
+    /// Whether the agent reads pictures.
+    pub pictures: bool,
+}
+
+impl PageSent<'_> {
+    pub fn rows(&self, width: f32, measure: &dyn Measure) -> Vec<Row> {
+        let mut rows = vec![
+            Row::Head("What Ask will send".to_string(), String::new()),
+            Row::Words(format!("{}, page {}", self.file, self.page)),
+        ];
+        let mut say = |words: &str| {
+            let lines = threads::wrap(words, width, measure);
+            rows.extend(lines.into_iter().map(Row::Words));
+        };
+        let picture = self.region && (self.crop.is_some() || self.pictures);
+        if self.region {
+            match self.crop {
+                Some(at) => say(&format!(
+                    "A region on the page, not a passage. Its picture, cropped from the rendered \
+                     page, is at {at} and will be sent."
+                )),
+                None if picture => say("A region on the page. Its picture will be sent."),
+                None => say("Words only: the region's picture isn't sent."),
+            }
+        } else if !self.quote.trim().is_empty() {
+            say(&format!("Quoted words: {}", self.quote));
+        }
+        match self.text.map(str::trim) {
+            None => say("The whole page's words are sent with the question."),
+            Some("") if picture => say("This page has no text layer; its picture is sent."),
+            Some("") => say(
+                "This page has no text layer, so no words of it are sent; the answer says what's \
+                 missing.",
+            ),
+            Some(text) => {
+                say("The whole page, as the agent gets it:");
+                say(text);
+            }
+        }
+        rows
+    }
+}
+
 pub trait Sheets {
     fn over_pane(&self, area: Rect) -> bool;
     fn edges(&self, grid: &mut Grid);

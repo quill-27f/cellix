@@ -265,24 +265,9 @@ impl App {
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_default();
-        let short: String = words
-            .split_whitespace()
-            .take(6)
-            .collect::<Vec<_>>()
-            .join(" ");
-        let quote = if region.is_some() {
-            format!("a region on page {page}")
-        } else {
-            about_words
-                .filter(|quote| !quote.trim().is_empty())
-                .unwrap_or_else(|| {
-                    if short.is_empty() {
-                        format!("Page {page} of {name}")
-                    } else {
-                        format!("{short}…")
-                    }
-                })
-        };
+        let about_words = about_words.unwrap_or_default();
+        let quote =
+            cellix_components::ask::page_quote(&name, page, &about_words, region.is_some(), &words);
         let about = About::Pdf {
             file: self.relative(&path),
             page,
@@ -489,27 +474,28 @@ impl App {
                 }
             }
         };
-        let folder = root.join(".cellix/ask");
-        if std::fs::create_dir_all(&folder).is_err() {
+        let stem = path.file_stem().and_then(|s| s.to_str());
+        let name = format!("{}-p{page}.png", stem.unwrap_or("document"));
+        let Some(crop) = self.keep_crop(&name, &png) else {
             self.say("The region's picture couldn't be saved; the page's words are sent");
             return;
-        }
-        let _ = std::fs::write(folder.join(".gitignore"), "*\n");
-        let stem = path
-            .file_stem()
-            .and_then(|s| s.to_str())
-            .unwrap_or("document");
-        let crop = folder.join(format!("{stem}-p{page}.png"));
-        if std::fs::write(&crop, png).is_err() {
-            self.say("The region's picture couldn't be saved; the page's words are sent");
-            return;
-        }
+        };
         if let Some(side) = self.side.as_mut() {
             side.crop = Some(crop.clone());
         }
         if show {
             self.show_pdf(&crop);
         }
+    }
+
+    /// Writes a region's picture in the project, where the agent can read it.
+    pub(super) fn keep_crop(&self, name: &str, png: &[u8]) -> Option<PathBuf> {
+        let folder = self.workspace.root().join(".cellix/ask");
+        std::fs::create_dir_all(&folder).ok()?;
+        let _ = std::fs::write(folder.join(".gitignore"), "*\n");
+        let crop = folder.join(name);
+        std::fs::write(&crop, png).ok()?;
+        Some(crop)
     }
 
     /// The question a quick one's label stands for, or the label itself.
@@ -1023,18 +1009,27 @@ impl App {
         Some(id)
     }
 
+    fn keep_in_notes(&mut self) {
+        let Some(side) = self.side.take() else {
+            return;
+        };
+        match self.keep_answer(&side) {
+            Ok(said) => self.say(said),
+            Err(why) => {
+                self.side = Some(side);
+                self.say(why);
+            }
+        }
+    }
+
     /// Keeps the question and its answer in the document's own Notes entry, outside it, so
     /// they're there after the card goes and after a restart. Notes open in a tab are the
     /// truth, saved or not: the answer joins those words in the tab's buffer too, so the
     /// tab's own save writes them all. A Notes entry that can't be read is said so, and not
     /// written over.
-    fn keep_in_notes(&mut self) {
-        let Some(side) = self.side.as_ref() else {
-            return;
-        };
+    pub(super) fn keep_answer(&mut self, side: &Side) -> Result<String, String> {
         let About::Pdf { file, page, .. } = &side.about else {
-            self.say("Only a question about a document is kept in its Notes");
-            return;
+            return Err("Only a question about a document is kept in its Notes".into());
         };
         let (file, page) = (file.clone(), *page);
         let quote = side.quote.clone();
@@ -1058,11 +1053,9 @@ impl App {
                     match std::fs::read_to_string(&note) {
                         Ok(text) => text,
                         Err(e) => {
-                            self.say(format!(
-                                "The document's Notes can't be read, so the answer wasn't \
-                                 kept: {e}"
+                            return Err(format!(
+                                "The document's Notes can't be read, so the answer wasn't kept: {e}"
                             ));
-                            return;
                         }
                     }
                 } else {
@@ -1084,8 +1077,7 @@ impl App {
         ));
         let text = format!("{base}{added}");
         if let Err(e) = crate::notes::save(&root, &document, &text) {
-            self.say(format!("Could not keep the answer in Notes: {e}"));
-            return;
+            return Err(format!("Could not keep the answer in Notes: {e}"));
         }
         if let Some(index) = open {
             // The answer is in the note tab's words too, after what was typed there, so the
@@ -1096,8 +1088,7 @@ impl App {
                 .buffer
                 .replace_range(&mut editor.selections, end, end, &added);
         }
-        self.side = None;
-        self.say(format!("Kept in {file}'s Document Notes"));
+        Ok(format!("Kept in {file}'s Document Notes"))
     }
 
     /// Where the card stands and what it holds, while its words are on screen.
@@ -1152,56 +1143,17 @@ impl App {
                 text,
                 region,
             } => {
-                rows.push(Row::Words(format!("{file}, page {page}")));
-                if region.is_some() {
-                    if let Some(crop) = &side.crop {
-                        let where_ = self.relative(crop);
-                        for line in threads::wrap(
-                            &format!(
-                                "A region on the page, not a passage. Its picture, cropped from \
-                                 the rendered page, is at {where_} and will be sent."
-                            ),
-                            width,
-                            measure,
-                        ) {
-                            rows.push(Row::Words(line));
-                        }
-                    } else if side.cli.is_some_and(Cli::accepts_images) {
-                        rows.push(Row::Words(
-                            "A region on the page. Its picture will be sent.".to_string(),
-                        ));
-                    } else {
-                        rows.push(Row::Words(
-                            "Words only: the region's picture isn't sent.".to_string(),
-                        ));
-                    }
-                } else if !side.quote.trim().is_empty() {
-                    for line in
-                        threads::wrap(&format!("Quoted words: {}", side.quote), width, measure)
-                    {
-                        rows.push(Row::Words(line));
-                    }
-                }
-                if text.trim().is_empty() {
-                    if side.crop.is_some() {
-                        rows.push(Row::Words(
-                            "This page has no text layer; its picture is sent.".to_string(),
-                        ));
-                    } else {
-                        rows.push(Row::Words(
-                            "This page has no text layer, so no words of it are sent; the answer \
-                             says what's missing."
-                                .to_string(),
-                        ));
-                    }
-                } else {
-                    rows.push(Row::Words(
-                        "The whole page, as the agent gets it:".to_string(),
-                    ));
-                    for line in threads::wrap(text.trim(), width, measure) {
-                        rows.push(Row::Words(line));
-                    }
-                }
+                let crop = side.crop.as_ref().map(|crop| self.relative(crop));
+                let sent = cellix_components::ask::PageSent {
+                    file,
+                    page: *page,
+                    quote: &side.quote,
+                    text: Some(text),
+                    region: region.is_some(),
+                    crop: crop.as_deref(),
+                    pictures: side.cli.is_some_and(Cli::accepts_images),
+                };
+                return sent.rows(width, measure);
             }
             About::Page { file, .. } => {
                 return cellix_components::ask::page_preview(file, &side.quote, width, measure);

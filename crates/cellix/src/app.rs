@@ -72,7 +72,7 @@ use crate::neovim::{self, Neovim};
 use crate::outline::Outline;
 use crate::palette::{COMMANDS, Input, Item, Palette, SymbolRow, goes_by, input_press, popup};
 use crate::panels::{MathPanel, SYMBOLS, TablePicker};
-use crate::pdfview::{Hit as PdfHit, PICK_RING, PdfView};
+use crate::pdfview::{Hit as PdfHit, PdfView};
 use crate::rendered::{self, Dialect, Target};
 use crate::review::{Hit, HunkButton, HunkSeen, Review};
 use crate::search::{self, Field, Search};
@@ -130,7 +130,7 @@ pub(crate) mod start_page;
 mod state;
 mod state_ask;
 pub(crate) mod state_task;
-pub(crate) use state::{Behalf, Over};
+pub(crate) use state::{Behalf, Over, Stand};
 pub(crate) use state_ask::StateAsk;
 pub(crate) mod state_agents;
 pub(crate) mod state_surfaces;
@@ -527,6 +527,8 @@ enum PreviewGrab {
 /// An Ask waiting for its page's words: the file, the page, the words asked about, and a
 /// region's box where one was marked rather than a passage.
 type PendingPageAsk = (PathBuf, usize, Option<String>, Option<[f32; 4]>);
+
+const PLACE_NOT_KEPT: &str = "The comment is kept, but its place on the page could not be saved";
 
 /// A passage or region picked in the Preview, with the comment being written on it.
 struct PickedAt {
@@ -9692,7 +9694,7 @@ impl App {
             uncertain: false,
         };
         if crate::pdf_anchors::add(&root, &pick.path, &mut anchor).is_err() {
-            self.say("The comment is kept, but its place on the page could not be saved");
+            self.say(PLACE_NOT_KEPT);
             return;
         }
         self.lit_thread = Some(thread);
@@ -10447,57 +10449,15 @@ impl App {
             return None;
         }
         let held = self.pdf_selected.as_ref()?;
-        let (at, screen_area) = self.pdf_where_for(&held.path)?;
-        let view = self.pdf_view_at(at)?;
-        let picked = &held.picked;
-        let page = picked.page.saturating_sub(1);
-        let (x, y, width, height) = view.page_rect(page, screen_area)?;
+        let (at, area) = self.pdf_where_for(&held.path)?;
         let (comment, ask) = self.pdf_labels();
-        let width_cells =
-            self.chip_layout().chip_width(&comment) + self.chip_layout().chip_width(&ask);
-        let top = y + picked.bounds[1].clamp(0.0, 1.0) * height;
-        let foot = y + picked.bounds[3].clamp(0.0, 1.0) * height;
-        let start = x + picked.bounds[0].clamp(0.0, 1.0) * width;
-        let end = x + picked.bounds[2].clamp(0.0, 1.0) * width;
-        let furthest = screen_area
-            .right()
-            .saturating_sub(width_cells + 1)
-            .max(screen_area.x + 1);
-        let clamped =
-            |left: f32| (left.max(f32::from(screen_area.x + 1)).floor() as u16).min(furthest);
-        let low = screen_area.y + 1;
-        let high = screen_area.bottom().saturating_sub(1).max(low);
-        let row_of = |at: f32| (at.floor() as i32).clamp(i32::from(low), i32::from(high)) as u16;
-        // As the app's selection buttons are placed: beside what's picked at its end, then
-        // in a clear row under it, over it, or, only where nothing is clear, at the top.
-        let beside = clamped(end + 1.0);
-        let under = clamped(start);
-        // The ring's middle, in rows: beside the words the pair centres on it, and stands in
-        // a row of its own anywhere else. Lifted by no more than a third of a row, so it
-        // never reaches the words under the picked line.
-        let middle = (top + foot) / 2.0 + (PICK_RING.0 + PICK_RING.1) / 2.0;
-        let lift = |row: u16| (f32::from(row) + 0.5 - middle).clamp(-0.3, 0.3);
-        let row = row_of(foot);
-        let candidates = [
-            (beside, row, lift(row)),
-            (under, row_of(foot + 1.0), 0.0),
-            (under, row_of(top - 1.0), 0.0),
-            (under, low, 0.0),
-        ];
-        let (left, row, lift) = candidates
-            .iter()
-            .copied()
-            .find(|(left, row, _)| view.row_clear(page, screen_area, *row, *left, width_cells))
-            .unwrap_or((under, row_of(foot + 1.0), 0.0));
-        let (comment_wide, ask_wide) = (
-            self.chip_layout().chip_width(&comment),
-            self.chip_layout().chip_width(&ask),
-        );
-        Some((
-            Rect::new(left, row, comment_wide, 1),
-            Rect::new(left + comment_wide, row, ask_wide, 1),
-            lift,
-        ))
+        let labels = selection::Labels {
+            comment,
+            ask: Some(ask),
+        };
+        let view = self.pdf_view_at(at)?;
+        let bar = view.pick_bar(&held.picked, area, &self.chip_layout(), labels)?;
+        Some((bar.comment, bar.ask, bar.lift()))
     }
 
     /// The words the buttons by a picked passage carry, with their keys as the app's do.
@@ -10712,59 +10672,13 @@ impl App {
         };
         view.set_anchors(anchors);
         view.highlight = None;
-        let mut places: Vec<crate::pdf_anchors::Anchor> = view.anchors().to_vec();
-        places.sort_by(|a, b| {
-            a.page
-                .cmp(&b.page)
-                .then(a.bounds[1].total_cmp(&b.bounds[1]))
-        });
-        let lit = view
-            .lit
-            .clone()
-            .and_then(|id| places.iter().position(|place| place.id == id));
-        let index = match lit {
-            Some(at) if forward => (at + 1) % places.len(),
-            Some(at) => (at + places.len() - 1) % places.len(),
-            None => {
-                let page = if cells {
-                    view.page + 1
-                } else {
-                    view.page_in_view()
-                };
-                if forward {
-                    places
-                        .iter()
-                        .position(|place| place.page >= page)
-                        .unwrap_or(0)
-                } else {
-                    places
-                        .iter()
-                        .rposition(|place| place.page <= page)
-                        .unwrap_or(places.len() - 1)
-                }
-            }
-        };
-        let anchor = places[index].clone();
-        let count = view.page_count();
-        view.show_anchor(&anchor);
+        let said = view.step_anchor(forward, cells);
         if matches!(at, PdfWhere::Dock) {
             self.dock.open = true;
             self.dock.front = Front::Pdf;
             self.dock.focused = true;
         }
-        let said = anchor
-            .comment
-            .lines()
-            .next()
-            .unwrap_or("")
-            .trim()
-            .to_string();
-        let said = if said.is_empty() {
-            anchor.quote.clone()
-        } else {
-            said
-        };
-        self.say(format!("Page {} of {count}: {said}", anchor.page));
+        self.say(said.unwrap_or_default());
     }
 
     /// The buttons that stand by what's selected, and on the picture under the pointer.

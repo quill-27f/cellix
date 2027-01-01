@@ -7,6 +7,9 @@ use super::*;
 use crate::threads::Pending;
 use cellix_wire::comments::{Agent, Bulk, Card, Check, Checks, Goes, Order, Shown};
 
+/// When the file of a PDF's marks was written and how long it is; none where there is no file.
+pub(crate) type MarksStamp = Option<(std::time::SystemTime, u64)>;
+
 impl App {
     /// Commit the exact selection the window had when it opened the draft.
     /// No server-side cursor is used, even if another window shows this file.
@@ -63,6 +66,92 @@ impl App {
         draft.text.set(new.text);
         self.write_draft(draft, None, None);
         Ok(())
+    }
+
+    /// The places of the comments on the PDF `id` and how their file stands, unless it stands
+    /// as `told`.
+    pub(crate) fn state_marks(
+        &self,
+        id: cellix_wire::state::ObjectId,
+        told: Option<&MarksStamp>,
+    ) -> Option<(MarksStamp, Vec<cellix_wire::preview::Mark>)> {
+        let path = self.state_preview_path(id)?;
+        if path.extension().is_none_or(|e| e != "pdf") {
+            return None;
+        }
+        let root = self.workspace.root();
+        let stamp = std::fs::metadata(crate::pdf_anchors::file(root, path))
+            .and_then(|m| Ok((m.modified()?, m.len())))
+            .ok();
+        if told == Some(&stamp) {
+            return None;
+        }
+        let anchors = crate::pdf_anchors::load(root, path).unwrap_or_default();
+        let marks = (anchors.into_iter())
+            .filter(|a| cellix_wire::preview::within_page(a.bounds))
+            .take(cellix_wire::preview::MOST_MARKS)
+            .map(|a| cellix_wire::preview::Mark {
+                id: a.id,
+                page: u32::try_from(a.page).unwrap_or(u32::MAX),
+                bounds: a.bounds,
+                quote: a.quote,
+                comment: a.comment,
+                thread: a.thread,
+            })
+            .collect();
+        Some((stamp, marks))
+    }
+
+    /// Keeps a comment made on a page of a PDF in a state window, and its place. The words to
+    /// pass on when the place couldn't be kept.
+    pub(crate) fn state_comment_page(
+        &mut self,
+        id: cellix_wire::state::ObjectId,
+        note: cellix_wire::preview::Note,
+    ) -> Result<Option<String>, String> {
+        let path = (self.state_preview_path(id))
+            .filter(|p| p.extension().is_some_and(|e| e == "pdf"))
+            .ok_or("That PDF was closed")?
+            .to_path_buf();
+        if self.for_another && path.to_str().is_none() {
+            return Err(self.only_these_take_comments());
+        }
+        if note.text.trim().is_empty() || note.text.len() > 1 << 20 || note.quote.len() > 1 << 20 {
+            return Err(
+                "Use a nonempty comment and keep the quote and comment under 1 MiB each".into(),
+            );
+        }
+        if !note.kind.is_empty() && !threads::KINDS.contains(&note.kind.as_str()) {
+            return Err("Choose a comment category".into());
+        }
+        if note.page == 0 || !cellix_wire::preview::within_page(note.bounds) {
+            return Err("Select the place on the page again".into());
+        }
+        let page = note.page as usize;
+        let quote = if note.quote.is_empty() {
+            let name = path.file_name().unwrap_or_default().to_string_lossy();
+            format!("Page {page} of {name}")
+        } else {
+            note.quote.clone()
+        };
+        let mut draft = Draft::on_file(self.relative(&path), page, quote);
+        draft.kind = note.kind;
+        draft.text.set(note.text.clone());
+        self.write_draft(draft, None, None);
+        let thread = self.threads.last().ok_or("The comment wasn't kept")?.id;
+        let first = note.text.trim().lines().next().unwrap_or_default();
+        let mut anchor = crate::pdf_anchors::Anchor {
+            id: String::new(),
+            page,
+            bounds: note.bounds,
+            quote: note.quote,
+            comment: first.chars().take(120).collect(),
+            at: 0,
+            thread: Some(thread),
+            uncertain: false,
+        };
+        let kept = crate::pdf_anchors::add(self.workspace.root(), &path, &mut anchor);
+        Ok(kept.err().map(|_| PLACE_NOT_KEPT.to_string()))
     }
 
     pub(crate) fn state_current_comment(&self, seen: &Thread) -> Result<&Thread, String> {

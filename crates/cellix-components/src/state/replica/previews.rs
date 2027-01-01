@@ -4,7 +4,7 @@
 
 use cellix_wire::preview::{self, Fill, Head, MOST_VIEWS, MOST_VISIBLE, Page};
 use cellix_wire::state::{Lines, ObjectId, Watch};
-use std::{collections::HashMap, sync::Arc};
+use std::{collections::HashMap, rc::Rc, sync::Arc};
 
 use super::{Problem, Replica};
 use crate::page::{Rows, Took};
@@ -120,6 +120,11 @@ impl Preview {
 pub(super) type Held = HashMap<ObjectId, Preview>;
 
 impl Replica {
+    /// The comments' places on a PDF, none until they come.
+    pub fn preview_marks(&self, id: ObjectId) -> Option<&Rc<[preview::Mark]>> {
+        self.marks.get(&id)
+    }
+
     pub fn preview(&self, id: ObjectId) -> Option<&Preview> {
         self.previews.get(&id)
     }

@@ -97,6 +97,22 @@ pub struct Bar {
 }
 
 impl Bar {
+    /// The pair beside what's picked on a PDF's page, lifted toward its ring by `lift` rows.
+    pub fn beside(labels: Labels, comment: Rect, ask: Rect, lift: f32) -> Self {
+        Self {
+            labels,
+            comment,
+            ask,
+            lift,
+            along: 0.0,
+            tall: SELECTION_CHIP.1,
+        }
+    }
+
+    pub fn lift(&self) -> f32 {
+        self.lift
+    }
+
     pub fn draw(&self, grid: &mut Grid, chips: Chips<'_>) {
         let lift = (self.lift, SELECTION_CHIP.1);
         let quiet = (false, false);
