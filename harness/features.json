@@ -30697,6 +30697,20 @@
     "passes": true
   },
   {
+    "id": "state-program-start-size",
+    "milestone": 17,
+    "title": "A program started in a state window starts at its pane's size, so a shell doesn't write its line twice (#134)",
+    "test": "a_program_starts_at_its_panes_size_in_a_state_window",
+    "passes": true
+  },
+  {
+    "id": "state-agents-layout-empty",
+    "milestone": 17,
+    "title": "The Agents layout stays in a state window with nothing running (#134)",
+    "test": "a_state_windows_agents_layout_stays_with_nothing_running",
+    "passes": true
+  },
+  {
     "id": "state-pane-left",
     "milestone": 17,
     "title": "Settings' Side pane on Left puts a state window's side pane first, hidden from the window's corner (#134)",

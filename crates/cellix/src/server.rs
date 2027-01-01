@@ -2149,29 +2149,7 @@ impl Core {
         let undo = self.app.state_undo_token();
         self.app.take_refused();
         let launch = match &msg {
-            ClientMsg::Act(act)
-                if matches!(
-                    act.action,
-                    cellix_wire::state::Action::Command(_)
-                        | cellix_wire::state::Action::CommandAt { .. }
-                        | cellix_wire::state::Action::Revive(_)
-                        | cellix_wire::state::Action::StartProgram(
-                            cellix_wire::state::StartPress::Pick { .. }
-                        )
-                        | cellix_wire::state::Action::ReviewWith(
-                            cellix_wire::state::ReviewWith::Pick { .. }
-                        )
-                        | cellix_wire::state::Action::Comment {
-                            press: cellix_wire::comments::Press::Deliver {
-                                to: cellix_wire::comments::Destination::Start(_),
-                                ..
-                            },
-                            ..
-                        }
-                ) =>
-            {
-                Some(act.serial)
-            }
+            ClientMsg::Act(act) if state::launches(&act.action) => Some(act.serial),
             _ => None,
         };
         let was = self.app.stand_for(view, Some(behalf));

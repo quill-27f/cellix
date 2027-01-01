@@ -308,7 +308,10 @@ impl Side {
             return;
         }
         if programs.is_empty() {
-            self.maximized = false;
+            // A layout keeps its groups, and the window where it has that, with nothing in them.
+            if self.splits.cuts.is_empty() {
+                self.maximized = false;
+            }
             if self.active.is_some() && self.panels.is_empty() {
                 self.focused = false;
             }

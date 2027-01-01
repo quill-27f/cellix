@@ -130,6 +130,8 @@ pub struct View {
     /// A state window's Task page.
     pub(super) state_task: Option<crate::agent_task::TaskPage>,
     pub(crate) draws_setup: bool,
+    /// The size a window drawn from data last gave a program in its side pane.
+    pub(crate) program_size: Option<(u16, u16)>,
     pub(crate) draws_previews: bool,
     /// The one picture explicitly opened beside the file in this window.
     pub(crate) state_image: Option<(u64, PathBuf)>,
@@ -437,6 +439,7 @@ impl View {
             state_setup: None,
             state_task: None,
             draws_setup: false,
+            program_size: None,
             draws_previews: false,
             state_image: None,
             state_index: std::cell::RefCell::default(),

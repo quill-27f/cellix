@@ -3097,3 +3097,63 @@ fn a_state_windows_side_pane_stands_at_the_left() {
         );
     }
 }
+
+/// A program starts at the size its pane has in the window that asked for it: a shell told of
+/// another as its prompt stands writes the line being typed twice. So for the first, which
+/// opens the pane, for one after it, and after the pane was made wider.
+#[test]
+fn a_program_starts_at_its_panes_size_in_a_state_window() {
+    for (size, pixels) in [((170, 44), false), ((120, 40), true), ((100, 30), false)] {
+        let (_dir, mut core) = two_files();
+        let cell = pixels.then_some((17, 36));
+        let mut client = StateClient::attach_with_cell(&mut core, size, 107, cell);
+        if pixels {
+            client.measure = std::rc::Rc::new(cellix_render::FontMeasure::new(17, 36));
+        }
+        settle(&mut core, &mut [&mut client]);
+        for n in 0..3 {
+            if n == 2 {
+                client.state.window.side.width = client.state.window.side.width.map(|w| w + 6);
+                client.draw();
+                settle(&mut core, &mut [&mut client]);
+            }
+            run(&mut client, Command::NewTerminal);
+            core.step(Instant::now());
+            let listed = core.app().state_shell().programs;
+            assert_eq!(listed.len(), n + 1, "it started");
+            let object = listed[n].id;
+            let started = session(&core, object).sized();
+            settle(&mut core, &mut [&mut client]);
+            // The first key has this window size the programs.
+            client.typed("x");
+            settle(&mut core, &mut [&mut client]);
+            let now = session(&core, object).sized();
+            assert_eq!(started, now, "program {n} at {size:?}, pixels {pixels}");
+        }
+    }
+}
+
+/// The Agents layout chosen with nothing running keeps the window, its groups waiting, as what
+/// the workspace says next comes.
+#[test]
+fn a_state_windows_agents_layout_stays_with_nothing_running() {
+    for width in [80, 190] {
+        let (_dir, mut core) = two_files();
+        let mut client = StateClient::attach(&mut core, (width, 44));
+        settle(&mut core, &mut [&mut client]);
+        client.state.window.foot.framed = true;
+        run(&mut client, Command::Layout(2));
+        settle(&mut core, &mut [&mut client]);
+        core.app_mut().say("Something else");
+        core.stale_all();
+        settle(&mut core, &mut [&mut client]);
+        assert!(client.state.window.agents_layout());
+        assert!(
+            client.state.window.agents_rail() > 0,
+            "the header's columns"
+        );
+        let text = client.grid.text();
+        assert!(text.contains("Start session"), "{text}");
+        assert!(!text.contains("first line"), "the file's behind it: {text}");
+    }
+}

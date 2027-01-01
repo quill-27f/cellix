@@ -12640,6 +12640,15 @@ The `71-state-track-*` scenes wait for the page rather than the source's marks, 
     out for a file with no columns. The tour's left-pane scenes found it.
   - The sidebar's button: over Settings and Project setup too, and at the foot of the rail on cells, where it stays to bring
     the sidebar back. Two tests looked for it under the views, where it was by mistake.
+- #472, the default: a terminal and a Desktop window offer state unless `CELLIX_STATE=off`. Unit tests take frames unless they ask.
+  - The whole terminal suite on the new window, 2027-01-02: everything passes but one, a real fault. A program started from a
+    state window began at 80x24, as the server has no pane of its own open, and took its pane's size at the first key: a shell
+    then wrote the line being typed twice. It starts at the size the window last gave a program, or what the pane has once open.
+    That test failed 2 of 6 times before and passes 12 of 12.
+  - The Agents layout chosen with nothing running went back to a pane at the next word from the server. It stays.
+  - 21 App tests that passed on the state route had stopped: the suite's stand-in for the server never said which program a
+    press started (`Launched`). It goes by the server's own rule now (`state::launches`), and a program a test starts itself
+    opens its pane.
 - Tests changed for what the new window shows by design: a change accepted only once read to its end, a server's window that
   takes state and not frames, each window's own file in front, and Review plan before Approve.
 - Left: files copied on the person's computer and pasted over kitty's SSH aren't fetched there as on frames.

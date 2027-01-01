@@ -804,6 +804,28 @@ fn head(buffer: &Buffer) -> Head {
     }
 }
 
+/// Whether `action` can start a program for the window that sent it, which holds what's typed
+/// until it hears which (`Change::Launched`).
+pub(super) fn launches(action: &Action) -> bool {
+    use cellix_wire::comments;
+    use cellix_wire::state::{ReviewWith, StartPress};
+    matches!(
+        action,
+        Action::Command(_)
+            | Action::CommandAt { .. }
+            | Action::Revive(_)
+            | Action::StartProgram(StartPress::Pick { .. })
+            | Action::ReviewWith(ReviewWith::Pick { .. })
+            | Action::Comment {
+                press: comments::Press::Deliver {
+                    to: comments::Destination::Start(_),
+                    ..
+                },
+                ..
+            }
+    )
+}
+
 /// Whether a window does `action` by itself, as it opens or is drawn, and not the person.
 pub(super) fn by_itself(action: &Action) -> bool {
     matches!(

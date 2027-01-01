@@ -15373,7 +15373,7 @@ impl App {
     /// worth keeping, so it runs under no host.
     fn spawn_browser(&mut self, argv: &[String], folder: &Path) -> io::Result<usize> {
         let env = self.session_env(&[], None);
-        let size = self.session_size().unwrap_or((80, 24));
+        let size = self.start_size();
         let session = Session::start_browser(argv, &env, folder, size, self.cell_size())?;
         self.dock.sessions.push(session);
         self.ask_about_logout();
@@ -15390,7 +15390,7 @@ impl App {
         folder: &Path,
         member: Option<crate::hold::Member>,
     ) -> io::Result<usize> {
-        let size = self.session_size().unwrap_or((80, 24));
+        let size = self.start_size();
         self.spawn_sized_session(name, argv, env, folder, member, size)
     }
 
@@ -15531,7 +15531,7 @@ impl App {
         // Of this launch, never of one that took its place meanwhile.
         let job = crate::hold::job_of(&socket, token.as_deref());
         let name = job.as_ref().map_or(ready.name, |job| job.name.clone());
-        let size = self.session_size().unwrap_or((80, 24));
+        let size = self.start_size();
         let Ok(mut session) = Session::join(&name, ready.held, size, self.cell_size()) else {
             self.ledger.not_joined(ready.id);
             return None;
@@ -16932,7 +16932,7 @@ impl App {
             if record.unsure && existing.is_some_and(|i| !self.dock.sessions[i].exited) {
                 continue;
             }
-            let size = self.session_size().unwrap_or((80, 24));
+            let size = self.start_size();
             let mut session = Session::stopped(record, size, self.cell_size());
             if let Some(i) = existing {
                 session.renamed = self.dock.sessions[i].renamed.take();
@@ -18272,6 +18272,24 @@ impl App {
             (screen.w.saturating_sub(air).max(1), screen.h),
             self.program_zoom(),
         ))
+    }
+
+    /// The size a program starts at: its pane's. A window drawn from data has the pane itself,
+    /// so it's the size it last gave a program, or for its first what the pane has once open.
+    /// Started at another, a shell is told a new size as its prompt stands, and its readline
+    /// writes the line being typed again.
+    pub(super) fn start_size(&mut self) -> (u16, u16) {
+        let size = if self.view.behalf.is_none() {
+            self.session_size()
+        } else {
+            self.view.program_size.or_else(|| {
+                let open = std::mem::replace(&mut self.dock.open, true);
+                let size = self.session_size();
+                self.dock.open = open;
+                size
+            })
+        };
+        size.unwrap_or((80, 24))
     }
 
     /// Keeps each session as big as the pane it's in.

@@ -855,6 +855,8 @@ pub(crate) struct Route {
     copied: Option<String>,
     /// How often the App had said something when the window was last told of it.
     said: u64,
+    /// How many programs the App had.
+    running: usize,
 }
 
 /// The most turns one settling takes: past it something keeps sending.
@@ -883,6 +885,7 @@ impl Route {
                 .with_card_markdown(&crate::card_page::Pages)
                 .with_documents(&crate::held_page::HeldPages),
             acts: Vec::new(),
+            running: 0,
             opened: None,
             copied: None,
             said: 0,
@@ -960,6 +963,12 @@ impl Route {
 
     /// Turns until nothing moves, carrying out the actions that come.
     fn settle_acting(&mut self, app: &mut App) {
+        // A program the test started itself is one the person started here: the pane has it.
+        let running = app.state_programs_held();
+        if running > self.running {
+            self.client.window.side.bring();
+        }
+        self.running = running;
         for _ in 0..TURNS {
             let view = app.test_state_view();
             let was = app.stand_for(view, Some(self.link.behalf()));
@@ -987,8 +996,17 @@ impl Route {
                     ClientMsg::Act(act) => {
                         let view = app.test_state_view();
                         let was = app.stand_for(view, Some(self.link.behalf()));
+                        let launch = state::launches(&act.action).then_some(act.serial);
                         self.link.act(app, &mut self.shared, act);
-                        app.stand_for(view, was);
+                        let acted = app.stand_for(view, was);
+                        // As `Core::take` has it.
+                        if let Some(id) = acted.and_then(|window| window.program) {
+                            use cellix_wire::state::Change;
+                            self.link.programs.pending.push(match launch {
+                                Some(serial) => Change::Launched { id, serial },
+                                None => Change::Opened { id, line: None },
+                            });
+                        }
                     }
                     // One attached terminal, the last-window branch of Core::command_bidden.
                     ClientMsg::Command(WireCommand::RequestQuit) => app.run(Command::Quit),

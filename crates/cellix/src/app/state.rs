@@ -60,6 +60,12 @@ impl App {
         true
     }
 
+    /// How many programs the side pane holds.
+    #[cfg(test)]
+    pub(crate) fn state_programs_held(&self) -> usize {
+        self.dock.sessions.len()
+    }
+
     /// App route tests act in the current view through the same link as a
     /// connected client. Keep its keyboard ownership separate from the frame.
     #[cfg(test)]
@@ -678,6 +684,7 @@ impl App {
                 }
             },
             Action::Resize { columns, rows } => {
+                self.view.program_size = Some((*columns, *rows));
                 if self.views.programs_by == Some(self.views.current) {
                     let cell = self.cell_size();
                     self.dock.sessions[at].resize((*columns, *rows), cell);

@@ -103,7 +103,7 @@ impl App {
         }
         let member = self.member_for(name, &argv);
         let started = acp::Acp::start(argv, &root);
-        let size = self.session_size().unwrap_or((80, 24));
+        let size = self.start_size();
         let mut session = Session::acp(name, acp::Tab::new(started), size, self.cell_size());
         session.agent_session = Some(session_id(&session));
         session.member = member;
