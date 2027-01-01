@@ -1235,6 +1235,12 @@ impl Window {
         self.preview_quick(replica);
         self.finish_quick_jump(replica);
         let mut out = Vec::new();
+        if self.review.id.is_some()
+            && let Some(page) = self.review.over.take()
+            && self.over() == Some(page)
+        {
+            out.extend(self.leave_page(replica));
+        }
         out.extend(self.watch_source(replica));
         out.extend(self.watch_outline(replica));
         out.extend(self.watch_agent_context(replica));

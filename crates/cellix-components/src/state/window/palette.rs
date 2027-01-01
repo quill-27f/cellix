@@ -1403,10 +1403,10 @@ impl Window {
                 self.over(),
                 Some(super::Over::Settings | super::Over::Compass | super::Over::Setup)
             ) {
-                beside = self.leave_page(replica);
-                if self.over() == Some(super::Over::Review) {
-                    return Some(beside);
+                if self.review.id.is_some() {
+                    return Some(self.leave_page(replica));
                 }
+                self.review.over = self.over();
             }
             self.source.beside = false;
             beside.extend(self.source_beside_review(replica));

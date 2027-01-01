@@ -29,6 +29,9 @@ pub struct ReviewPart {
     /// The page closed here last: what the server sent of it before it heard doesn't bring
     /// it back.
     closed: Option<ObjectId>,
+    /// The page it was asked for over, which stays till it's here: closed as it was asked for,
+    /// what was typed meanwhile went to the file behind.
+    pub(super) over: Option<super::Over>,
     /// The sidebar made way for its list, and comes back once it closes.
     lent: bool,
     /// The person's comments on the file shown that wait for their reader.
@@ -71,6 +74,7 @@ impl Default for ReviewPart {
         Self {
             id: None,
             closed: None,
+            over: None,
             lent: false,
             notes: Vec::new(),
             noting: None,
