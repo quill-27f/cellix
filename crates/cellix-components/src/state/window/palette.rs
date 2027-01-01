@@ -12,6 +12,7 @@
 
 mod branches;
 mod folders;
+mod git;
 mod quick;
 
 use std::collections::HashMap;
@@ -173,6 +174,8 @@ enum Entry {
     FolderNote(usize),
     Branch(usize),
     NewBranch,
+    /// A row of Git's, by its place in the list.
+    Git(usize),
 }
 
 impl Entry {
@@ -190,6 +193,7 @@ impl Entry {
 struct Open {
     folders: Option<Box<folders::Folders>>,
     branches: Option<cellix_wire::branches::List>,
+    git: Option<cellix_wire::git::List>,
     files: Option<Box<quick::Files>>,
     tasks: Option<TaskList>,
     recent: Option<RecentList>,
@@ -228,6 +232,7 @@ pub struct Palette {
     framed: bool,
     recent: bool,
     branches: bool,
+    git: bool,
     /// The bar's own pages open over the workspaces: Desktop has them in its window.
     layer: bool,
     /// Review shows an agent's work in its worktree.
@@ -350,6 +355,7 @@ impl Palette {
                 || (self.start && super::start_page::command(command))
                 || (self.start && self.framed && command == Command::OpenWorkspace)
                 || (self.branches && command == Command::SwitchBranch)
+                || (self.git && git::command(command))
                 || (self.task && matches!(command, Command::ShowAgentTask | Command::UndoTurn))
                 || (self.latex && matches!(command, Command::BuildPdf | Command::ExportPdf))
                 || (self.markdown && matches!(command, Command::ExportPdf | Command::ExportWord))
@@ -413,6 +419,7 @@ impl Palette {
         let mut open = Open {
             folders: None,
             branches: None,
+            git: None,
             files: None,
             quick_commands: false,
             agents: None,
@@ -443,6 +450,7 @@ impl Palette {
         self.open = Some(Open {
             folders: None,
             branches: None,
+            git: None,
             files: None,
             quick_commands: false,
             agents: None,
@@ -518,6 +526,10 @@ impl Palette {
                     Row::Pick(command_parts(name, typed, Some(when)))
                 }
                 Entry::NewBranch => Row::Pick(command_parts(palette::NEW_BRANCH, typed, None)),
+                Entry::Git(index) => {
+                    let row = &open.git.as_ref().unwrap().rows[index];
+                    Row::Pick(command_parts(&row.label, typed, Some(&row.note)))
+                }
                 Entry::File(index) => open.files.as_ref().unwrap().row(index, _picked, theme),
                 Entry::Todo(index) => {
                     let row = &open.todo_choices.as_ref().unwrap()[index];
@@ -586,6 +598,8 @@ impl Open {
                 palette::FOLDERS_HINT
             } else if self.branches.is_some() {
                 palette::BRANCHES_HINT
+            } else if let Some(list) = &self.git {
+                &list.hint
             } else if self.todo_choices.is_some() {
                 "Open a to-do"
             } else if self.recent.is_some() {
@@ -625,6 +639,7 @@ impl Open {
                     "Looking for folders…"
                 }
                 _ if self.branches.is_some() && self.items.is_empty() => "Looking for branches…",
+                _ if self.git.is_some() && self.items.is_empty() => "Asking Git…",
                 _ if self.tasks.as_ref().is_some_and(|t| t.rows.is_empty()) => {
                     "Looking for project commands…"
                 }
@@ -696,6 +711,10 @@ impl Open {
                     | Entry::TaskHeader(_) => None,
                     Entry::Branch(index) => Some((
                         palette::fuzzy_score(&typed, &self.branches.as_ref()?.rows[*index].0)?,
+                        i,
+                    )),
+                    Entry::Git(index) => Some((
+                        palette::fuzzy_score(&typed, &self.git.as_ref()?.rows[*index].label)?,
                         i,
                     )),
                     Entry::NewBranch => {
@@ -832,6 +851,7 @@ impl Window {
             return;
         }
         self.take_branches(replica, applied);
+        self.take_git_list(replica, applied);
         let Some(open) = self.palette.open.as_mut() else {
             return;
         };
@@ -899,6 +919,7 @@ impl Window {
         (self.palette.latex, self.palette.markdown) = (is("LaTeX"), is("Markdown"));
         self.palette.task = replica.minor >= cellix_wire::task::SINCE;
         self.palette.branches = replica.minor >= cellix_wire::branches::SINCE;
+        self.palette.git = replica.minor >= cellix_wire::git::SINCE;
         self.palette.framed = self.foot.framed;
         self.palette.start = replica.minor >= cellix_wire::start_page::SINCE;
         self.palette.tasks = replica.minor >= PROJECT_TASKS_SINCE;
@@ -1068,7 +1089,7 @@ impl Window {
             folders.enter = true;
             return Vec::new();
         }
-        if let Some(out) = self.pick_branch(replica) {
+        if let Some(out) = self.pick_branch(replica).or_else(|| self.pick_git(replica)) {
             return out;
         }
         if let Some(open) = self.palette.open.as_ref() {
@@ -1320,6 +1341,9 @@ impl Window {
         }
         if let Some(out) = self.branch_command(replica, command) {
             return Some(out);
+        }
+        if git::command(command) && replica.minor >= cellix_wire::git::SINCE {
+            return Some(self.git_command(replica, command));
         }
         if let Some(out) = self.start_command(replica, command) {
             return Some(out);

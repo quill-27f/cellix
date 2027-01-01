@@ -1115,6 +1115,8 @@ pub enum Change {
     /// This window's Task page (1.107).
     Task(Box<crate::task::Page>),
     Branches(crate::branches::List),
+    /// A list of Git's this window asked for (1.107).
+    Git(crate::git::List),
     QuickPicked {
         serial: u64,
         id: ObjectId,
@@ -1445,6 +1447,8 @@ pub enum Action {
     /// A press on this window's Task page (1.107).
     Task(Box<crate::task::Press>),
     Branches(crate::branches::Press),
+    /// Stashes, a file's history and comparing it, on that file or the workspace (1.107).
+    Git(crate::git::Press),
     Problems(crate::problems::Press),
     ReviewWith(ReviewWith),
     Worktree(WorktreePress),

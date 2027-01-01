@@ -97,7 +97,7 @@ mod context_drop;
 mod desktop_page;
 mod fan_out;
 mod focus;
-mod gitops;
+pub(crate) mod gitops;
 mod give;
 mod glance;
 mod handoff_ui;

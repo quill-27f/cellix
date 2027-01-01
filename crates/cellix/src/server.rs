@@ -3726,6 +3726,8 @@ mod state_explorer_tests;
 #[cfg(test)]
 mod state_folds_tests;
 #[cfg(test)]
+mod state_git_tests;
+#[cfg(test)]
 pub(crate) mod state_harness;
 #[cfg(test)]
 mod state_hidden_tests;

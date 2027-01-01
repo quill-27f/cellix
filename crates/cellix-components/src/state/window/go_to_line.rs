@@ -15,6 +15,8 @@ use super::{Out, Window};
 pub(super) enum Prompt {
     Commit(u64),
     Stash(u64, cellix_wire::source::Keep),
+    /// The same from the palette, whatever Source Control shows.
+    GitStash(cellix_wire::source::Keep),
     Line,
     Remote,
     /// The name of a new document.
@@ -94,6 +96,12 @@ impl Window {
                                     message: typed,
                                 },
                             );
+                        }
+                        Prompt::GitStash(keep) => {
+                            let message = typed;
+                            let press = cellix_wire::git::Press::Stash { keep, message };
+                            let action = cellix_wire::state::Action::Git(press);
+                            return self.act_on(replica, cellix_wire::state::SHELL, action);
                         }
                         Prompt::Line => {
                             if !self.go_to_page(&typed) {
@@ -234,7 +242,7 @@ impl Window {
                 return;
             }
             Prompt::Commit(_) => "Commit message",
-            Prompt::Stash(..) => "Stash message (optional)",
+            Prompt::Stash(..) | Prompt::GitStash(_) => "Stash message (optional)",
             Prompt::Line => self.preview_prompt().unwrap_or(ASKED),
             Prompt::Link => "Link address",
             Prompt::Image => "Image file",

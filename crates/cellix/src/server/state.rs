@@ -254,6 +254,8 @@ pub(super) struct Link {
     reading: Option<crate::app::RemoteRead>,
     definition_owed: Option<DefinitionOwed>,
     language: language::Language,
+    /// What the rows of the last Git list it asked for do, by the act that asked.
+    git_offer: Option<(u64, crate::app::gitops::GitOffer)>,
     plans: bool,
     remote_plan: Option<RemotePlan>,
     ports: bool,
@@ -897,6 +899,7 @@ impl Link {
             reading: None,
             definition_owed: None,
             language: Default::default(),
+            git_offer: None,
             plans: false,
             remote_plan: None,
             ports: false,
@@ -2223,6 +2226,41 @@ impl Link {
                 }
                 done.map_err(|why| (Outcome::Rejected, why))
             }
+            Action::Git(press)
+                if self.agents
+                    && app.state_question().is_none()
+                    && matches!(self.shows.over(), None | Some(Over::Review)) =>
+            {
+                use cellix_wire::git::{List, Press};
+                let before = app.take_said();
+                let done = match press {
+                    Press::Pick { list, index } => match self.git_offer.take() {
+                        Some((of, offer)) if of == list => {
+                            app.state_git_pick(offer, index as usize)
+                        }
+                        _ => Err("That list is gone. Open it again".into()),
+                    },
+                    Press::Stashes(_) | Press::History | Press::Compare { .. } => {
+                        app.state_git_list(id, &press).map(|(hint, rows, offer)| {
+                            self.git_offer = Some((act.serial, offer));
+                            let serial = act.serial;
+                            let list = List { serial, hint, rows };
+                            self.programs.pending.push(Change::Git(list));
+                        })
+                    }
+                    press => app.state_git(id, act.revision, press).map(|line| {
+                        if line.is_some() {
+                            self.programs.pending.push(Change::Opened { id, line });
+                        }
+                    }),
+                };
+                let said = app.take_said();
+                app.say(before);
+                if !said.is_empty() {
+                    self.tell(said);
+                }
+                done.map_err(|why| (Outcome::Rejected, why))
+            }
             Action::StartPage(press)
                 if self.agents
                     && id == SHELL
@@ -3261,6 +3299,7 @@ impl Link {
             | Action::StartPage(_)
             | Action::Folders(_)
             | Action::Branches(_)
+            | Action::Git(_)
             | Action::Problems(_)
             | Action::Task(_)
             | Action::Port { .. }

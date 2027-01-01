@@ -320,6 +320,8 @@ pub struct Window {
     pub palette: Palette,
     /// The one-line question above the document and its local answer.
     prompt: Option<(go_to_line::Prompt, crate::field::TextBox)>,
+    /// What it copied last, to compare a file with where the workspace can't read a clipboard.
+    copied: Option<String>,
     page_picker: Option<page_tools::Picker>,
     /// The page the list of the project's pictures was opened for, from its bar.
     picture_for: Option<ObjectId>,
@@ -492,6 +494,7 @@ impl Window {
             side: Side::default(),
             palette: Palette::default(),
             prompt: None,
+            copied: None,
             page_picker: None,
             picture_for: None,
             remote: Default::default(),
@@ -3412,6 +3415,13 @@ impl Window {
                 mods,
             } => self.mouse(replica, *kind, (*x, *y), *steps, *mods),
         };
+        let copied = out.iter().rev().find_map(|o| match o {
+            Out::Clipboard(text) => Some(text),
+            _ => None,
+        });
+        if let Some(text) = copied.filter(|t| t.len() <= cellix_wire::git::MOST_COPIED) {
+            self.copied = Some(text.clone());
+        }
         // Input that waits for lines is followed once it's taken.
         if !self.blocked {
             out.extend(self.follow_typing(replica, input));
