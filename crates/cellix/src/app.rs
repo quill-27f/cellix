@@ -55,7 +55,7 @@ mod browser_recovery;
 pub use agent_task::Act as TaskAct;
 
 use crate::agent_task::TaskPage;
-use crate::context::{ContextPanel, Hit as ContextHit};
+use crate::context::ContextPanel;
 use crate::dock::{ACTION_ICON, ACTION_PILL, BROWSER, CellPixels, Dock, Front, Session, TabHit};
 use crate::editor::{self, CellForm, Editor, Marks};
 use crate::explorer::Explorer;
@@ -132,6 +132,7 @@ mod state_ask;
 pub(crate) mod state_explorer;
 pub(crate) mod state_language;
 pub(crate) mod state_task;
+pub(crate) mod turns;
 pub(crate) use state::{Behalf, Over, Stand};
 pub(crate) use state_ask::StateAsk;
 pub(crate) mod state_agents;
@@ -3432,6 +3433,10 @@ impl App {
     /// Makes the document-review exercise fresh under the cache and opens it as a workspace:
     /// the methods section, its table, the comment on the changed sentence and the prepared
     /// reply. Choosing it again starts the exercise over.
+    pub(crate) fn take_workspace_request(&mut self) -> Option<WorkspaceRequest> {
+        self.workspace_request.take()
+    }
+
     fn try_review(&mut self) {
         let Some(folder) = crate::exercise::folder() else {
             self.say("Could not find a cache folder for the exercise");
@@ -5033,14 +5038,53 @@ impl App {
         self.view.sidebar_view = SidebarView::Context;
         self.view.show_sidebar = true;
         self.view.drawer = self.view_drawer();
+        let (agent, session) = self.context_agent();
+        let agent = agent.unwrap_or(self.context.agent);
+        self.context.session_file = session;
+        self.context.show(agent, self.workspace.root());
+    }
+
+    /// The agent running here that Agent Context can show, and the running Claude Code tab's own
+    /// transcript, as the transcript page finds it.
+    pub(crate) fn context_agent(&self) -> (Option<ContextAgent>, Option<PathBuf>) {
         let mut running = self.dock.sessions.iter().filter(|s| s.agent());
         let found = running.find_map(|s| Some((ContextAgent::named(&s.name)?, s)));
-        let agent = found.map_or(self.context.agent, |(agent, _)| agent);
-        // The running Claude Code tab's own transcript, as the transcript page finds it.
-        self.context.session_file = found
+        let session = found
             .filter(|(agent, _)| *agent == ContextAgent::Claude)
             .and_then(|(_, s)| s.transcript.as_ref().map(|(_, path)| path.clone()));
-        self.context.show(agent, self.workspace.root());
+        (found.map(|(agent, _)| agent), session)
+    }
+
+    pub(crate) fn state_root(&self) -> &Path {
+        self.workspace.root()
+    }
+
+    /// Where a test's agents keep their settings, in place of the person's own.
+    #[cfg(test)]
+    pub(crate) fn set_context_homes(&mut self, homes: cellix_agent::context::Homes) {
+        self.context = ContextPanel::new(homes);
+    }
+
+    /// A panel of Agent Context for a window drawn from data, which reads it for itself.
+    pub(crate) fn state_context(&self) -> ContextPanel {
+        let mut panel = ContextPanel::new(self.context.homes.clone());
+        let (agent, session) = self.context_agent();
+        panel.session_file = session;
+        panel.show(agent.unwrap_or(panel.agent), self.workspace.root());
+        panel
+    }
+
+    /// Opens the file a row of `panel` stands for, for a window drawn from data.
+    pub(crate) fn state_context_open(
+        &mut self,
+        panel: &ContextPanel,
+        row: cellix_wire::context::Row,
+    ) -> Result<(u64, Option<u32>), String> {
+        let (path, line) = panel.target(row)?;
+        self.open(&path)
+            .map_err(|e| format!("Could not open: {e}"))?;
+        let id = (self.state_id_of(&path)).ok_or("That file isn't text")?;
+        Ok((id, line.map(|line| line as u32)))
     }
 
     /// Shows the workspace's shared to-dos, as the rail's checklist or View: Show To-dos does.
@@ -5328,29 +5372,30 @@ impl App {
         self.todos.reload(&root);
     }
 
-    fn click_context(&mut self, x: u16, y: u16) {
+    fn click_context(&mut self, y: u16) {
         let Some(area) = self.sidebar_area() else {
             return;
         };
-        let Some(hit) = self.context.hit(area, x, y) else {
+        let Some(hit) = self.context.hit(area, y) else {
             return;
         };
         let root = self.workspace.root().to_path_buf();
-        match self.context.click(hit, &root) {
-            Some(ContextHit::Open(path, line, _)) => {
-                self.mark_jump();
-                if let Err(e) = self.open(&path) {
-                    self.say(format!("Could not open: {e}"));
-                    return;
-                }
-                self.view.drawer = false;
-                let text = self.focused_area();
-                if let (Some(line), Some(editor)) = (line, self.editor_mut()) {
-                    editor.go_to_line(line, text);
-                }
-            }
-            Some(ContextHit::Say(words)) => self.say(words),
-            _ => {}
+        let Some(row) = self.context.click(hit, &root) else {
+            return;
+        };
+        let (path, line) = match self.context.target(row) {
+            Ok(target) => target,
+            Err(why) => return self.say(why),
+        };
+        self.mark_jump();
+        if let Err(e) = self.open(&path) {
+            self.say(format!("Could not open: {e}"));
+            return;
+        }
+        self.view.drawer = false;
+        let text = self.focused_area();
+        if let (Some(line), Some(editor)) = (line, self.editor_mut()) {
+            editor.go_to_line(line, text);
         }
     }
 
@@ -16197,23 +16242,9 @@ impl App {
 
     /// The transcript page in front that holds only a big chat's last turns: its page, the
     /// chat's file, and the page's name. None on any other page, and on one of all the turns.
-    fn all_turns_page(&self) -> Option<(PathBuf, PathBuf, String)> {
-        let page = self
-            .editors
-            .get(self.active())?
-            .buffer
-            .path()?
-            .to_path_buf();
-        if !crate::transcript::is_page(self.workspace.root(), &page) {
-            return None;
-        }
-        let stem = page.file_stem()?.to_str()?.to_string();
-        if stem.ends_with("-all") {
-            return None;
-        }
-        let source = crate::transcript::source_of(&page)?;
-        let length = std::fs::metadata(&source).ok()?.len();
-        (length > crate::transcript::TAIL_BYTES).then_some((page, source, stem))
+    fn all_turns_page(&self) -> Option<(PathBuf, String)> {
+        let page = self.editors.get(self.active())?.buffer.path()?;
+        turns::chat_of(self.workspace.root(), page)
     }
 
     /// Reads every turn of the chat whose page in front holds only its last bytes, on a
@@ -16223,25 +16254,11 @@ impl App {
             self.say("Still reading the chat's turns");
             return;
         }
-        let Some((_, chat, name)) = self.all_turns_page() else {
+        let Some((chat, name)) = self.all_turns_page() else {
             self.say("Show All Turns reads a big chat's page. Open an agent's transcript first");
             return;
         };
-        let root = self.workspace.root().to_path_buf();
-        let (send, done) = crate::wake::channel();
-        let cancel = Arc::new(AtomicBool::new(false));
-        let stopping = cancel.clone();
-        std::thread::spawn(move || {
-            let result =
-                crate::transcript::write_all(&root, &format!("{name}-all"), &chat, &stopping)
-                    .and_then(|page| {
-                        Buffer::open(&page)
-                            .map(|buffer| (page, buffer))
-                            .map_err(|e| format!("Could not open all of the chat: {e}"))
-                    });
-            let _ = send.send(result);
-        });
-        self.all_turns = Some(AllTurns { cancel, done });
+        self.all_turns = Some(turns::read(self.workspace.root(), name, chat));
         self.say("Reading every turn of the chat… Esc stops");
     }
 
@@ -16302,38 +16319,12 @@ impl App {
             self.say("Still searching the chat's turns");
             return;
         }
-        let Some((_, source, _)) = self.all_turns_page() else {
+        let Some((source, _)) = self.all_turns_page() else {
             self.say("Find in All Turns searches a big chat's transcript. Open one first");
             return;
         };
-        let length = std::fs::metadata(&source).map_or(0, |m| m.len());
-        let (send, done) = crate::wake::channel();
-        let cancel = Arc::new(AtomicBool::new(false));
-        let read = Arc::new(std::sync::atomic::AtomicU64::new(0));
-        let (stopping, counted) = (cancel.clone(), read.clone());
-        let chat = source.clone();
-        let words = query.to_string();
-        std::thread::spawn(move || {
-            let mut ask = |bytes: u64| {
-                counted.store(bytes, Ordering::SeqCst);
-                !stopping.load(Ordering::SeqCst)
-            };
-            let result = crate::transcript::search_source(
-                &chat,
-                &words,
-                crate::transcript::MAX_SOURCE_MATCHES,
-                &mut ask,
-            )
-            .map_err(|e| format!("Could not search the chat: {e}"));
-            let _ = send.send(result);
-        });
         self.source_query = query.to_string();
-        self.source_search = Some(SourceSearch {
-            cancel,
-            read,
-            length,
-            done,
-        });
+        self.source_search = Some(turns::search(source, query));
         self.say("Searching every turn of the chat… Esc stops");
     }
 
@@ -16405,7 +16396,7 @@ impl App {
         let Some(found) = self.source_matches.get(index).cloned() else {
             return;
         };
-        let Some((_, source, name)) = self.all_turns_page() else {
+        let Some((source, name)) = self.all_turns_page() else {
             self.say("Open the big chat's transcript again, then find in its turns");
             return;
         };
@@ -28537,7 +28528,7 @@ impl App {
             }
             MouseKind::Right if in_sidebar && self.view.sidebar_view == SidebarView::Source => {}
             MouseKind::Left if in_sidebar && self.view.sidebar_view == SidebarView::Context => {
-                self.click_context(x, y);
+                self.click_context(y);
             }
             MouseKind::Right if in_sidebar && self.view.sidebar_view == SidebarView::Context => {}
             MouseKind::Left if in_sidebar && self.view.sidebar_view == SidebarView::Outline => {
@@ -31459,8 +31450,7 @@ impl App {
                     self.outline.draw(grid, area, here, self.view.hover, look);
                 }
                 SidebarView::Context => {
-                    let root = self.workspace.root();
-                    self.context.draw(grid, area, root, self.view.hover, theme);
+                    self.context.draw(grid, area, self.view.hover, theme);
                 }
                 SidebarView::Compass => self.draw_compass_side(grid, area, theme),
                 SidebarView::Todos => {
@@ -34251,7 +34241,7 @@ impl App {
 
     /// What changed since a given earlier version of a plan, or the last one. The plan is the
     /// one given, else the one waiting, else the one in view.
-    fn compare_plan_with(&mut self, plan: Option<&Path>, version: Option<usize>) {
+    pub(super) fn compare_plan_with(&mut self, plan: Option<&Path>, version: Option<usize>) {
         let path = match (plan, &self.plan) {
             (Some(path), _) => path.to_path_buf(),
             (None, Some(plan)) => plan.path.clone(),

@@ -51,6 +51,7 @@ impl Window {
         let out = self.close_find(replica);
         self.side.focused = false;
         self.outline.shown = false;
+        self.agent_context.shown = false;
         self.todos.shown = false;
         self.project.shown = true;
         self.project.panel.focus = Some(if replace {
@@ -73,6 +74,7 @@ impl Window {
         self.compass.sidebar = false;
         self.source.shown = false;
         self.outline.shown = false;
+        self.agent_context.shown = false;
         self.todos.shown = false;
         self.project.shown = true;
         self.project.serial = None;

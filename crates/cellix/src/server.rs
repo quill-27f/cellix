@@ -872,7 +872,7 @@ impl Core {
         // Pixel clients can receive paper figures and comment thumbnails independently.
         for client in &mut self.clients {
             if let Some(link) = client.state.as_mut()
-                && link.poll_pictures()
+                && (link.poll_pictures() | link.turns.poll())
             {
                 client.stale = true;
             }
@@ -3470,6 +3470,7 @@ impl Core {
             }
             link.request_outline(app);
             link.request_hints(app);
+            link.take_turns(app);
             link.due(app, shared)
         });
         app.stand_for(view, was);
@@ -3723,6 +3724,8 @@ mod state_compass_tests;
 #[cfg(test)]
 mod state_consent_tests;
 #[cfg(test)]
+mod state_context_tests;
+#[cfg(test)]
 mod state_explorer_menu_tests;
 #[cfg(test)]
 mod state_explorer_tests;
@@ -3784,6 +3787,8 @@ mod state_tests;
 mod state_todo_tests;
 #[cfg(test)]
 mod state_tree_tests;
+#[cfg(test)]
+mod state_turns_tests;
 #[cfg(test)]
 mod state_vim_tests;
 #[cfg(test)]

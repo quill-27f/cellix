@@ -15,6 +15,7 @@ mod folders;
 mod git;
 mod names;
 mod quick;
+mod turns;
 
 use std::collections::HashMap;
 
@@ -195,6 +196,8 @@ struct Open {
     folders: Option<Box<folders::Folders>>,
     branches: Option<cellix_wire::branches::List>,
     git: Option<cellix_wire::git::List>,
+    /// The list is of a chat's turns.
+    turns: bool,
     files: Option<Box<quick::Files>>,
     tasks: Option<TaskList>,
     recent: Option<RecentList>,
@@ -270,6 +273,7 @@ pub struct Palette {
     compass: bool,
     compass_side: bool,
     outline: bool,
+    context: bool,
     machine: bool,
     source: bool,
     todos: bool,
@@ -361,7 +365,14 @@ impl Palette {
                 || (self.start && self.framed && command == Command::OpenWorkspace)
                 || (self.branches && command == Command::SwitchBranch)
                 || (self.git && git::command(command))
-                || (self.names && matches!(command, Command::SaveReview | Command::RenamePaneTab))
+                || (self.names
+                    && matches!(
+                        command,
+                        Command::SaveReview
+                            | Command::RenamePaneTab
+                            | Command::ShowAllTurns
+                            | Command::FindAllTurns
+                    ))
                 || (self.task && matches!(command, Command::ShowAgentTask | Command::UndoTurn))
                 || (self.latex && matches!(command, Command::BuildPdf | Command::ExportPdf))
                 || (self.markdown && matches!(command, Command::ExportPdf | Command::ExportWord))
@@ -374,6 +385,7 @@ impl Palette {
                 || (self.compass && command == Command::ShowCompass)
                 || (self.compass_side && super::compass::command(command))
                 || (self.outline && command == Command::ShowOutline)
+                || (self.context && command == Command::ShowAgentContext)
                 || (self.machine && command == Command::ShowMachine)
                 || (self.layer && layered(command))
                 || (self.branch_work
@@ -426,6 +438,7 @@ impl Palette {
             folders: None,
             branches: None,
             git: None,
+            turns: false,
             files: None,
             quick_commands: false,
             agents: None,
@@ -457,6 +470,7 @@ impl Palette {
             folders: None,
             branches: None,
             git: None,
+            turns: false,
             files: None,
             quick_commands: false,
             agents: None,
@@ -959,6 +973,7 @@ impl Window {
         self.palette.compass = replica.compass.is_some();
         self.palette.compass_side = self.terminal_compass(replica);
         self.palette.outline = replica.minor >= cellix_wire::state::OUTLINE_SINCE;
+        self.palette.context = replica.minor >= cellix_wire::context::SINCE;
         self.palette.machine =
             self.foot.framed && replica.minor >= cellix_wire::state::MACHINE_SINCE;
         self.palette.source = replica.minor >= cellix_wire::source::SINCE;
@@ -1097,7 +1112,10 @@ impl Window {
             folders.enter = true;
             return Vec::new();
         }
-        if let Some(out) = self.pick_branch(replica).or_else(|| self.pick_git(replica)) {
+        let picked = (self.pick_branch(replica))
+            .or_else(|| self.pick_turn(replica))
+            .or_else(|| self.pick_git(replica));
+        if let Some(out) = picked {
             return out;
         }
         if let Some(open) = self.palette.open.as_ref() {
@@ -1350,6 +1368,9 @@ impl Window {
         if let Some(out) = self.branch_command(replica, command) {
             return Some(out);
         }
+        if let Some(out) = self.turns_command(replica, command) {
+            return Some(out);
+        }
         if let Some(out) = self.name_command(replica, command) {
             return Some(out);
         }
@@ -1494,6 +1515,9 @@ impl Window {
             } else {
                 self.press_compass_button(replica)
             });
+        }
+        if command == Command::ShowAgentContext && replica.minor >= cellix_wire::context::SINCE {
+            return Some(self.show_agent_context(replica));
         }
         if command == Command::ShowOutline && replica.minor >= cellix_wire::state::OUTLINE_SINCE {
             return Some(self.show_outline(replica));

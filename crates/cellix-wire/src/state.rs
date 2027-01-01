@@ -1144,6 +1144,10 @@ pub enum Change {
     Branches(crate::branches::List),
     /// A list of Git's this window asked for (1.107).
     Git(crate::git::List),
+    /// What came of reading or searching every turn of a chat (1.107).
+    Turns(crate::turns::Told),
+    /// What an agent works from here, while the window shows it (1.107).
+    Context(Box<crate::context::Page>),
     /// What the Explorer's menu offers this window, as it changes (1.107).
     Explorer(crate::explorer::Facts),
     /// What to offer as the review's name, for the act with this serial (1.107).
@@ -1489,6 +1493,10 @@ pub enum Action {
     Branches(crate::branches::Press),
     /// Stashes, a file's history and comparing it, on that file or the workspace (1.107).
     Git(crate::git::Press),
+    /// Every turn of a big chat, to its transcript's page; a stop or a pick to the shell (1.107).
+    Turns(crate::turns::Press),
+    /// A press in Agent Context (1.107).
+    Context(crate::context::Press),
     /// A press in the Explorer's menu, to the tree (1.107).
     Explorer(crate::explorer::Press),
     /// A name typed at the window's prompt (1.107).

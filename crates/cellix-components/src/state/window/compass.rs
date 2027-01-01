@@ -252,6 +252,7 @@ impl Window {
         self.compass.sidebar = true;
         self.source.shown = false;
         self.outline.shown = false;
+        self.agent_context.shown = false;
         self.todos.shown = false;
         self.project.shown = false;
         self.project.panel.focus = None;

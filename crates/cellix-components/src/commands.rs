@@ -551,12 +551,14 @@ pub fn says(command: Command) -> bool {
         command,
         Command::AbortMerge
             | Command::BlameLine
+            | Command::ComparePlanVersions
             | Command::CopyReview
             | Command::DocumentNotes
             | Command::OpenTranscript
             | Command::PutBackKeptEdits
             | Command::RestartServer
             | Command::ReviewPass
+            | Command::TryReview
     )
 }
 
@@ -635,6 +637,7 @@ pub fn runs(command: Command) -> Runs {
         | AcceptAllChanges
         | RejectAllChanges
         | BlameLine
+        | ComparePlanVersions
         | DocumentNotes
         | AcceptCurrent
         | AcceptIncoming
@@ -658,7 +661,8 @@ pub fn runs(command: Command) -> Runs {
         | OpenTranscript
         | PutBackKeptEdits
         | RestartServer
-        | ReviewPass => Runs::Workspace,
+        | ReviewPass
+        | TryReview => Runs::Workspace,
         AcceptProposal | RejectProposal | ApprovePlan | SendBackPlan | MergeAgentWork
         | DiscardAgentWork => Runs::Unseen,
         // Each opens a page, a list or a picker only frames can draw.
@@ -667,29 +671,28 @@ pub fn runs(command: Command) -> Runs {
         | NextTab | PreviousTab | ShowTab(..) | SplitPane | FocusNextPane | ToggleSidebar
         | QuickOpen | GoToSymbol | GoToWorkspaceSymbol | CommandPalette | ShowContextMenu
         | FindInProject | AddComment | AskAgent | ReplaceInProject | OpenInBrowser | FocusAgent
-        | ComparePlanVersions | ShowInPdf | MaximizePane | MaximizeEditor | Fold | Unfold
-        | FoldAll | UnfoldAll | MoveLineDown | DeleteLine | InsertLineBelow | InsertLineAbove
-        | SelectAllMatches | AddCursorAbove | AddCursorBelow | NextChange | PreviousChange
-        | NextComment | PreviousComment | CheckReview | NextProblem | PreviousProblem
-        | GoToLine | DeleteWordLeft | DeleteWordRight | DeleteToLineStart | DeleteToLineEnd
-        | FindInFile | ReplaceInFile | SendToAgent | SaveReview | CopyFile | CutFile
-        | PasteFiles | SaveToLocal | ReceiveFiles | MentionSelection | ShowAgents | CloseDock
-        | TogglePanel | ShowOutline | ShowSourceControl | ShowAgentContext | ShowTodos
-        | OpenTodoList | ShowCompass | CompassAllProjects | CompassTrack | CompassUntrack
-        | CompassCatchUp | CompassAsk | CompassWhyFile | ZoomIn | ZoomOut | ResetZoom
-        | ShowComments | ShowInbox | ShowWorkspaces | ShowMachine | ShowPorts | RunCell
-        | ClearOutputs | RunAllCells | InterruptKernel | RestartKernel | ShowGuide | TryReview
-        | CommentPage | AskPage | AnchorNext | AnchorPrevious | NewDocument | ToggleTracking
-        | ToggleSpelling | ReviewPreviousTurn | ReviewWith | ReviewWaiting | ReviewRemoteDoc
-        | ShowAgentTask | Commit | NextWorkspace | PreviousWorkspace | NewWorktree
-        | ShowAllTurns | FindAllTurns | RenamePaneTab | SplitSideRight | SplitSideDown
-        | ZoomSplit | LayoutMenu | Layout(..) | SaveLayout | ManageLayouts | NextLayout
-        | PreviousLayout | SwitchBranch | OpenRecent | RunTask | RunBuildTask | RerunLastTask
-        | GoToDefinition | QuickFix | ShowHover | GoBack | GoForward | GoToReferences
-        | Complete | RenameSymbol | SelectLines(..) | PasteLine | Stash | StashUntracked
-        | StashStaged | PopStash | ApplyStash | PickStashToPop | DropStash | CompareWith
-        | ShowHistory | FileHistory | CompareConflict | NextConflict | PreviousConflict
-        | Cancel => Runs::Nowhere,
+        | ShowInPdf | MaximizePane | MaximizeEditor | Fold | Unfold | FoldAll | UnfoldAll
+        | MoveLineDown | DeleteLine | InsertLineBelow | InsertLineAbove | SelectAllMatches
+        | AddCursorAbove | AddCursorBelow | NextChange | PreviousChange | NextComment
+        | PreviousComment | CheckReview | NextProblem | PreviousProblem | GoToLine
+        | DeleteWordLeft | DeleteWordRight | DeleteToLineStart | DeleteToLineEnd | FindInFile
+        | ReplaceInFile | SendToAgent | SaveReview | CopyFile | CutFile | PasteFiles
+        | SaveToLocal | ReceiveFiles | MentionSelection | ShowAgents | CloseDock | TogglePanel
+        | ShowOutline | ShowSourceControl | ShowAgentContext | ShowTodos | OpenTodoList
+        | ShowCompass | CompassAllProjects | CompassTrack | CompassUntrack | CompassCatchUp
+        | CompassAsk | CompassWhyFile | ZoomIn | ZoomOut | ResetZoom | ShowComments | ShowInbox
+        | ShowWorkspaces | ShowMachine | ShowPorts | RunCell | ClearOutputs | RunAllCells
+        | InterruptKernel | RestartKernel | ShowGuide | CommentPage | AskPage | AnchorNext
+        | AnchorPrevious | NewDocument | ToggleTracking | ToggleSpelling | ReviewPreviousTurn
+        | ReviewWith | ReviewWaiting | ReviewRemoteDoc | ShowAgentTask | Commit | NextWorkspace
+        | PreviousWorkspace | NewWorktree | ShowAllTurns | FindAllTurns | RenamePaneTab
+        | SplitSideRight | SplitSideDown | ZoomSplit | LayoutMenu | Layout(..) | SaveLayout
+        | ManageLayouts | NextLayout | PreviousLayout | SwitchBranch | OpenRecent | RunTask
+        | RunBuildTask | RerunLastTask | GoToDefinition | QuickFix | ShowHover | GoBack
+        | GoForward | GoToReferences | Complete | RenameSymbol | SelectLines(..) | PasteLine
+        | Stash | StashUntracked | StashStaged | PopStash | ApplyStash | PickStashToPop
+        | DropStash | CompareWith | ShowHistory | FileHistory | CompareConflict | NextConflict
+        | PreviousConflict | Cancel => Runs::Nowhere,
     }
 }
 

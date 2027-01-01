@@ -23,6 +23,7 @@ pub mod comments;
 pub mod compass;
 mod conn;
 pub mod consent;
+pub mod context;
 pub mod explorer;
 pub mod figures;
 pub mod files;
@@ -52,6 +53,7 @@ pub mod staging;
 pub mod start_page;
 pub mod state;
 pub mod task;
+pub mod turns;
 mod writer;
 
 /// The MessagePack value an unknown state change carries.
