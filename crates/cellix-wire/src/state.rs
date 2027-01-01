@@ -1136,6 +1136,8 @@ pub enum Change {
     CommitPrompt(u64),
     PreviewHead(Box<crate::preview::Head>),
     PreviewRows(crate::preview::Fill),
+    /// The comments' places on a watched PDF (1.107).
+    PreviewMarks(crate::preview::Marks),
     PreviewBitmap(crate::preview::Bitmap),
     Figures(crate::figures::Shown),
     Ask(crate::ask::Answer),
@@ -1415,6 +1417,8 @@ pub enum Action {
     },
     /// Start a new thread on the watched document (1.79).
     AddComment(crate::comments::NewComment),
+    /// The same on a page of a PDF (1.107).
+    CommentPage(crate::preview::Note),
     /// Read or sync a remote document (1.80).
     Remote(crate::remote::Press),
     /// Add or close this window's Ports tab.

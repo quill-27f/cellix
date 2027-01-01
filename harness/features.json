@@ -30027,8 +30027,22 @@
   {
     "id": "state-pdf-comment-note",
     "milestone": 17,
-    "title": "Explain why this window cannot yet add PDF comments (#486)",
-    "test": "a_pdf_comment_says_which_window_lacks_it",
+    "title": "Add Comment on a PDF with nothing picked is on its page, in a state window (#486, #525)",
+    "test": "a_comment_on_a_pdf_with_nothing_picked_is_on_its_page",
+    "passes": true
+  },
+  {
+    "id": "state-pdf-comment",
+    "milestone": 17,
+    "title": "A passage or region of a PDF takes a comment in a state window, and its place is kept (#134, #525)",
+    "test": "a_state_window_comments_on_a_pdfs_words_and_keeps_their_place",
+    "passes": true
+  },
+  {
+    "id": "state-comment-steps",
+    "milestone": 17,
+    "title": "Next and Previous Comment go through a file's comments in a state window (#134, #525)",
+    "test": "a_state_window_steps_through_the_comments_of_its_file",
     "passes": true
   },
   {

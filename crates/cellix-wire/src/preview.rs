@@ -79,6 +79,46 @@ pub struct Book {
     pub detail: String,
 }
 
+/// A comment's place on a page, kept outside the PDF: a passage or a region.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Mark {
+    pub id: String,
+    /// Counting from one.
+    pub page: u32,
+    /// Left, top, right, bottom as fractions of the page.
+    pub bounds: [f32; 4],
+    /// Empty for a region.
+    pub quote: String,
+    pub comment: String,
+    pub thread: Option<u32>,
+}
+
+/// The marks of a document, in the place of those sent before.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Marks {
+    pub id: ObjectId,
+    pub marks: Vec<Mark>,
+}
+
+/// More than these on one document aren't sent.
+pub const MOST_MARKS: usize = 2000;
+
+/// A new comment on a page of the PDF acted on, at the revision the window drew.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Note {
+    pub page: u32,
+    pub bounds: [f32; 4],
+    pub quote: String,
+    pub text: String,
+    pub kind: String,
+}
+
+/// Fractions of a page, in order.
+pub fn within_page([left, top, right, bottom]: [f32; 4]) -> bool {
+    let on = |a: f32, b: f32| (0.0..=1.0).contains(&a) && (a..=1.0).contains(&b);
+    on(left, right) && on(top, bottom)
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Word {
     pub text: String,

@@ -30,6 +30,13 @@ enum Source {
         from: u64,
         to: u64,
     },
+    /// A place on a PDF's page.
+    Page {
+        id: u64,
+        revision: u64,
+        bounds: [u32; 4],
+        quote: String,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -44,7 +51,10 @@ impl Writing {
     pub(super) fn original(&self) -> Option<&Card> {
         match &self.source {
             Source::Card(card, _) => Some(card),
-            Source::File { .. } | Source::Detached(_) | Source::Recommendation(_) => None,
+            Source::File { .. }
+            | Source::Page { .. }
+            | Source::Detached(_)
+            | Source::Recommendation(_) => None,
         }
     }
 
@@ -71,6 +81,11 @@ impl Writing {
             && now.post_from.is_some_and(|first| first <= card.revision)
         {
             **card = now.clone();
+        }
+        if let Source::Page { id, revision, .. } = self.source {
+            self.stale |= replica
+                .preview(id)
+                .is_none_or(|book| book.head.revision != revision);
         }
         if let Source::File { id, revision, .. } = self.source {
             self.stale |= replica.doc(id).is_none_or(|d| d.head.revision != revision)
@@ -147,7 +162,7 @@ impl Window {
     fn comment_on_file(&self, replica: &Replica) -> Result<Writing, &'static str> {
         let id = self.file().ok_or("Open a file to add a comment")?;
         if self.preview_tab(id) {
-            return Err("Comments on a PDF aren't in this window yet");
+            return self.comment_on_pdf(replica);
         }
         let file = path(self, replica).ok_or("Save the file before commenting")?;
         let wait = "Wait for the selected text before commenting";
@@ -187,6 +202,43 @@ impl Window {
         })
     }
 
+    /// On what's picked on the PDF in front, or its page in view.
+    fn comment_on_pdf(&self, replica: &Replica) -> Result<Writing, &'static str> {
+        let picked = self.pdf_picked().or_else(|| self.pdf_page());
+        let (id, revision, picked) = picked.ok_or("There's no page in view")?;
+        let tab = replica.shell.tabs.iter().find(|t| t.id == id);
+        let tab = tab
+            .filter(|t| !t.path.is_empty())
+            .ok_or("There's no page in view")?;
+        let quote = if picked.quote.is_empty() {
+            let name = tab.path.rsplit(['/', '\\']).next().unwrap_or(&tab.path);
+            format!("Page {} of {name}", picked.page)
+        } else {
+            picked.quote.clone()
+        };
+        Ok(Writing {
+            source: Source::Page {
+                id,
+                revision,
+                bounds: picked.bounds.map(f32::to_bits),
+                quote: picked.quote,
+            },
+            draft: Draft::on_file(tab.path.clone(), picked.page, quote),
+            stale: false,
+            pending: None,
+        })
+    }
+
+    /// Comments on the page in view of a PDF, whole, whatever's picked on it.
+    pub(in crate::state::window) fn comment_on_page(&mut self, replica: &Replica) -> Vec<Out> {
+        if self.pdf_page().is_none() {
+            self.said = Some("There's no page in view".into());
+            return Vec::new();
+        }
+        self.drop_pdf_pick();
+        self.add_comment(replica)
+    }
+
     pub(in crate::state::window) fn add_comment(&mut self, replica: &Replica) -> Vec<Out> {
         if replica.minor < cellix_wire::comments::ADD_SINCE {
             self.said = Some("Update Cellix to add comments here".into());
@@ -198,6 +250,7 @@ impl Window {
         match self.comment_on_file(replica) {
             Err(why) => self.said = Some(why.into()),
             Ok(writing) => {
+                self.drop_pdf_pick();
                 self.show_panel(Panel::Comments);
                 self.side.focused = true;
                 self.comments.lit = None;
@@ -487,6 +540,28 @@ impl Window {
                 self.serial += 1;
                 vec![self.send(*id, *revision, cellix_wire::state::Action::AddComment(new))]
             }
+            Source::Page {
+                id,
+                revision,
+                bounds,
+                quote,
+            } => {
+                let note = cellix_wire::preview::Note {
+                    page: u32::try_from(writing.draft.line).unwrap_or(u32::MAX),
+                    bounds: bounds.map(f32::from_bits),
+                    quote: quote.clone(),
+                    text: text.clone(),
+                    kind: writing.draft.kind.clone(),
+                };
+                let before = replica.preview_marks(*id).cloned();
+                self.readers.seek = Some((*id, super::super::preview::Seek::New(before)));
+                self.serial += 1;
+                vec![self.send(
+                    *id,
+                    *revision,
+                    cellix_wire::state::Action::CommentPage(note),
+                )]
+            }
         };
         if !out.is_empty()
             && let Some(writing) = self.comments.writing.as_mut()
@@ -509,6 +584,7 @@ impl Window {
         }
         let (_, sent, kind) = writing.pending.take().unwrap();
         if reply.outcome != Outcome::Done {
+            self.readers.seek = None;
             self.said = reply.correction.clone();
             return;
         }

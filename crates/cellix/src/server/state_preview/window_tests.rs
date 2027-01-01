@@ -6,7 +6,8 @@ use cellix_wire::{Input, Key, Mods, MouseKind, ServerMsg};
 
 fn paper() -> (tempfile::TempDir, Core) {
     let (dir, mut core) = core_with(&[("note.txt", "This stays here.")]);
-    let path = dir.path().join("manual.pdf");
+    // As the workspace names it, so its place in the project is its name.
+    let path = dir.path().canonicalize().unwrap().join("manual.pdf");
     std::fs::write(
         &path,
         cellix_doc::pdf::text_pages(&[
@@ -358,4 +359,160 @@ fn the_preview_and_program_share_the_divider_and_the_picture_uses_the_whole_shee
     settle_until(&mut core, &mut [&mut c], |c| sheet(c[0]).is_some());
     assert_eq!(c.state.window.layout().side.unwrap().divider.w, 0);
     centered(&c, 76.);
+}
+
+fn word(c: &StateClient, words: &str) -> (f32, f32) {
+    (0..c.grid.height())
+        .find_map(|y| {
+            let row = c.grid.row_text(y);
+            let at = row.find(words)?;
+            Some((row[..at].chars().count() as f32 + 0.5, f32::from(y) + 0.5))
+        })
+        .unwrap_or_else(|| panic!("no {words}: {}", c.grid.text()))
+}
+
+fn click(c: &mut StateClient, words: &str) {
+    let (x, y) = word(c, words);
+    press(c, MouseKind::Left, x, y);
+    press(c, MouseKind::Up, x, y);
+}
+
+/// Words picked on a page take a comment from the button beside them. Its place is kept outside
+/// the PDF, drawn in every window that shows it, and gone to from its card and by name.
+#[test]
+fn a_state_window_comments_on_a_pdfs_words_and_keeps_their_place() {
+    let (dir, mut core) = paper();
+    let root = dir.path().canonicalize().unwrap();
+    let path = root.join("manual.pdf");
+    let bytes = std::fs::read(&path).unwrap();
+    let mut a =
+        StateClient::attach_with_cell(&mut core, (140, 40), cellix_wire::MINOR, Some((8, 16)));
+    let mut b = StateClient::attach(&mut core, (120, 32));
+    settle(&mut core, &mut [&mut a, &mut b]);
+    for c in [&mut a, &mut b] {
+        if !c.grid.text().contains("Page 1 of 3") {
+            c.press_tab("manual.pdf");
+        }
+    }
+    settle_until(&mut core, &mut [&mut a, &mut b], |c| {
+        picture(c[0]).is_some()
+    });
+    // A bare caret picks nothing, so nothing is offered; a selection is.
+    a.key(Key::Enter, false);
+    a.draw();
+    assert!(!a.grid.text().contains(" Comment "), "{}", a.grid.text());
+    a.input(Input::Key {
+        key: Key::End,
+        mods: Mods {
+            shift: true,
+            ..Default::default()
+        },
+        repeat: false,
+    });
+    a.draw();
+    click(&mut a, "Comment (Alt");
+    a.draw();
+    assert!(a.grid.text().contains("First sheet"), "{}", a.grid.text());
+    a.typed("Say why");
+    a.key(Key::Enter, false);
+    settle_until(&mut core, &mut [&mut a, &mut b], |c| {
+        c.iter().all(|c| {
+            let id = c.state.window.active().unwrap();
+            (c.state.replica.preview_marks(id)).is_some_and(|m| m.len() == 1)
+        })
+    });
+    let kept = crate::pdf_anchors::load(&root, &path).unwrap();
+    assert_eq!(kept.len(), 1);
+    assert_eq!((kept[0].page, kept[0].quote.as_str()), (1, "First sheet"));
+    assert_eq!(kept[0].comment, "Say why");
+    let shown = a.state.replica.comments.as_ref().unwrap();
+    let thread = &shown.threads[0].thread;
+    assert_eq!((thread.file.as_str(), thread.line), ("manual.pdf", 1));
+    assert_eq!(
+        (thread.quote.as_str(), kept[0].thread),
+        ("First sheet", Some(thread.id))
+    );
+    // The page whole, from the other window on cells, on its second page.
+    b.key(Key::Right, false);
+    settle_until(&mut core, &mut [&mut a, &mut b], |c| {
+        c[1].grid.text().contains("Second sheet")
+    });
+    b.key(Key::Char('p'), true);
+    b.typed(">Comment: The Page in View");
+    b.key(Key::Enter, false);
+    b.draw();
+    assert!(
+        b.grid.text().contains("Page 2 of manual.pdf"),
+        "{}",
+        b.grid.text()
+    );
+    b.typed("All of it");
+    b.key(Key::Enter, false);
+    settle_until(&mut core, &mut [&mut a, &mut b], |c| {
+        let id = c[0].state.window.active().unwrap();
+        (c[0].state.replica.preview_marks(id)).is_some_and(|m| m.len() == 2)
+    });
+    // By name, each place in turn, in the first window.
+    for (at, said) in [
+        ("Page 2 of 3: All of it", "Next"),
+        ("Page 1 of 3: Say why", "Previous"),
+    ] {
+        a.key(Key::Char('p'), true);
+        a.typed(&format!(">Comments: Go to {said} Place"));
+        a.key(Key::Enter, false);
+        a.draw();
+        assert!(a.grid.text().contains(at), "{at}: {}", a.grid.text());
+    }
+    assert_eq!(
+        std::fs::read(&path).unwrap(),
+        bytes,
+        "the PDF is never written"
+    );
+}
+
+/// By line, and round again at the ends, as today's window goes.
+#[test]
+fn a_state_window_steps_through_the_comments_of_its_file() {
+    let (_dir, mut core) = core_with(&[("a.txt", "one\ntwo\nthree\nfour\n")]);
+    let mut a = StateClient::attach(&mut core, (140, 32));
+    settle(&mut core, &mut [&mut a]);
+    for (down, said) in [(2, "later"), (0, "first")] {
+        a.key(Key::Home, true);
+        for _ in 0..down {
+            a.key(Key::Down, false);
+        }
+        a.input(Input::Key {
+            key: Key::Char('c'),
+            mods: Mods {
+                alt: true,
+                ..Default::default()
+            },
+            repeat: false,
+        });
+        a.typed(said);
+        a.key(Key::Enter, false);
+        settle(&mut core, &mut [&mut a]);
+        a.key(Key::Esc, false);
+    }
+    let shown = a.state.replica.comments.as_ref().unwrap();
+    assert_eq!(shown.threads.len(), 2, "{}", a.grid.text());
+    a.key(Key::Home, true);
+    let caret = |a: &StateClient| {
+        let foot = a.grid.row_text(31);
+        let at = foot.find("Ln ").unwrap_or_else(|| panic!("{foot}"));
+        foot[at..].split(',').next().unwrap().to_string()
+    };
+    let mut seen = Vec::new();
+    for name in ["Next", "Next", "Next", "Previous"] {
+        a.key(Key::Char('p'), true);
+        a.typed(&format!(">Comments: {name} Comment"));
+        a.key(Key::Enter, false);
+        settle(&mut core, &mut [&mut a]);
+        a.draw();
+        assert!(a.grid.text().contains(" of 2"), "{}", a.grid.text());
+        seen.push(caret(&a));
+    }
+    assert_eq!(seen[0], seen[2], "round again");
+    assert_eq!(seen[1], seen[3]);
+    assert_ne!(seen[0], seen[1]);
 }

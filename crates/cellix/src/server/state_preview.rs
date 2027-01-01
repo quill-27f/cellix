@@ -13,10 +13,11 @@ mod window_tests;
 mod worker;
 
 use cellix_render::Bitmap;
-use cellix_wire::preview::{self, Fill, Head, Kind};
+use cellix_wire::preview::{self, Fill, Head, Kind, Marks, State};
 use cellix_wire::state::{Change, Object, ObjectId, Shell, Watch};
 use std::collections::BTreeMap;
 use std::sync::Arc;
+use std::time::SystemTime;
 
 use crate::App;
 use worker::{Batch, Pass, Request, Target, Worker};
@@ -39,6 +40,8 @@ pub(super) struct Link {
     watched: BTreeMap<ObjectId, Watch>,
     heads: BTreeMap<ObjectId, Head>,
     sent: BTreeMap<ObjectId, u64>,
+    /// The file each PDF's marks were last read from, as it stood then (1.107).
+    marked: BTreeMap<ObjectId, Option<(SystemTime, u64)>>,
     rows: BTreeMap<(ObjectId, u32), Sent>,
     worker: Option<Worker>,
     desired: Option<Arc<Request>>,
@@ -152,6 +155,7 @@ impl Link {
         });
         self.recent.retain(|id| self.watched.contains_key(id));
         self.sent.retain(|id, _| self.watched.contains_key(id));
+        self.marked.retain(|id, _| self.sent.contains_key(id));
         self.rows.retain(|(id, index), _| {
             self.watched.get(id).is_some_and(|w| {
                 self.sent.get(id) == Some(&w.revision)
@@ -209,12 +213,47 @@ impl Link {
         }
     }
 
+    /// The revision of `id` the window was last sent.
+    pub fn showing(&self, id: ObjectId) -> Option<u64> {
+        self.sent.get(&id).copied()
+    }
+
+    /// The comments' places on each PDF in view, whenever their file changed.
+    fn tell_marks(&mut self, app: &App, budget: &mut usize, changes: &mut Vec<Change>) {
+        for &id in self.sent.keys() {
+            if self
+                .heads
+                .get(&id)
+                .is_none_or(|h| h.of.state != State::Ready)
+            {
+                continue;
+            }
+            let Some((stamp, marks)) = app.state_marks(id, self.marked.get(&id)) else {
+                continue;
+            };
+            let cost = (marks.iter())
+                .map(|m| 64 + m.id.len() + m.quote.len() + m.comment.len())
+                .sum::<usize>();
+            if cost > *budget {
+                self.owed = true;
+                return;
+            }
+            *budget -= cost;
+            // A document with none, never told of any, has nothing to take away.
+            if !marks.is_empty() || self.marked.contains_key(&id) {
+                changes.push(Change::PreviewMarks(Marks { id, marks }));
+            }
+            self.marked.insert(id, stamp);
+        }
+    }
+
     /// A snapshot replaces the page cache. The window asks for the
     /// visible rows again, just as on its first watch.
     pub fn snapshot(&mut self, seq: u64, budget: &mut usize) -> Vec<Object> {
         self.reset = seq;
         self.figures = Default::default();
         self.sent.clear();
+        self.marked.clear();
         self.rows.clear();
         for watch in self.watched.values_mut() {
             watch.need.clone_from(&watch.ranges);
@@ -248,6 +287,7 @@ impl Link {
     ) {
         self.request(app, shell, bytes);
         self.owed = false;
+        self.tell_marks(app, budget, changes);
         let Some((request, batch)) = self
             .waiting
             .take()

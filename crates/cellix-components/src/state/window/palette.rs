@@ -110,6 +110,11 @@ fn offered(command: Command, settings: bool, review: bool, setup: bool) -> bool 
                 | CloseDock
                 | OpenInBrowser
                 | DocumentNotes
+                | CommentPage
+                | NextComment
+                | PreviousComment
+                | AnchorNext
+                | AnchorPrevious
                 | ZoomIn
                 | ZoomOut
                 | ResetZoom
@@ -1368,6 +1373,28 @@ impl Window {
         if command == Command::AskAgent && replica.minor >= cellix_wire::ask::SINCE {
             return Some(self.open_ask(replica));
         }
+        if matches!(
+            command,
+            Command::CommentPage
+                | Command::NextComment
+                | Command::PreviousComment
+                | Command::AnchorNext
+                | Command::AnchorPrevious
+        ) {
+            if let Some(out) = self.kept_from_file(replica, command) {
+                return Some(out);
+            }
+            return Some(match command {
+                Command::CommentPage => self.comment_on_page(replica),
+                Command::NextComment | Command::PreviousComment => {
+                    self.step_comment(replica, command == Command::NextComment)
+                }
+                _ => {
+                    self.step_mark(command == Command::AnchorNext);
+                    Vec::new()
+                }
+            });
+        }
         if command == Command::AddComment {
             return Some(self.add_comment(replica));
         }
@@ -1507,6 +1534,11 @@ mod tests {
                     | ShowAgents
                     | CloseDock
                     | OpenInBrowser
+                    | CommentPage
+                    | NextComment
+                    | PreviousComment
+                    | AnchorNext
+                    | AnchorPrevious
                     | ZoomIn
                     | ZoomOut
                     | ResetZoom

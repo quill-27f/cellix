@@ -590,6 +590,59 @@ impl Window {
         out
     }
 
+    /// Goes to the next or previous comment on the file in front, in the pane's order, and says
+    /// which of them it is.
+    pub(super) fn step_comment(&mut self, replica: &Replica, forward: bool) -> Vec<Out> {
+        let (Some(id), Some(shown)) = (self.file(), replica.comments.as_ref()) else {
+            self.said = Some("Open a file to go through its comments".into());
+            return Vec::new();
+        };
+        let Some(file) = path(self, replica) else {
+            return Vec::new();
+        };
+        let doc = replica.doc(id).filter(|d| d.known);
+        // Where its words start, or its line's start where they aren't on it.
+        let place = |t: &Thread| {
+            let line = u32::try_from(t.line.saturating_sub(1)).unwrap_or(u32::MAX);
+            let first = t.anchor().lines().next().unwrap_or_default();
+            let at = (doc.and_then(|d| d.line(line)))
+                .filter(|_| !first.is_empty())
+                .and_then(|words| words.find(first).map(|i| words[..i].chars().count()));
+            (line, at.unwrap_or(0))
+        };
+        let mut placed: Vec<_> = (shown.threads.iter())
+            .filter(|c| c.thread.file == file && !c.thread.resolved && !output(&c.thread))
+            .map(|c| (place(&c.thread), c))
+            .collect();
+        if placed.is_empty() {
+            self.said = Some("No comments on this file".into());
+            return Vec::new();
+        }
+        placed.sort_by_key(|(at, c)| (*at, c.thread.id));
+        let pane = &self.panes[self.focus];
+        let head = (pane.selection()).map_or_else(|| pane.view().caret, |(start, _)| start);
+        let count = placed.len();
+        let lit =
+            (self.comments.lit).and_then(|id| placed.iter().position(|(_, c)| c.thread.id == id));
+        let index = match (lit, forward) {
+            (Some(at), true) => (at + 1) % count,
+            (Some(at), false) => (at + count - 1) % count,
+            (None, true) => placed.iter().position(|(at, _)| *at > head).unwrap_or(0),
+            (None, false) => (placed.iter())
+                .rposition(|(at, _)| *at < head)
+                .unwrap_or(count - 1),
+        };
+        self.show_panel(super::side::Panel::Comments);
+        self.comments.reveal = true;
+        let out = self.show_card(replica, placed[index].1);
+        self.said = Some(format!("Comment {} of {count}", index + 1));
+        out
+    }
+
+    fn is_preview(&self, replica: &Replica, id: cellix_wire::state::ObjectId) -> bool {
+        (replica.shell.tabs.iter()).any(|t| t.id == id && t.preview.is_some())
+    }
+
     pub(super) fn follow_comment(&mut self, replica: &Replica) {
         if self.opening.is_some() {
             return;
@@ -611,6 +664,10 @@ impl Window {
         let t = &card.thread;
         self.comments.lit = Some(id);
         let Some(file) = self.file() else { return };
+        if self.is_preview(replica, file) {
+            self.readers.seek = Some((file, super::preview::Seek::Thread(id, t.line)));
+            return;
+        }
         let doc = replica.doc(file).filter(|d| d.known);
         let line = u32::try_from(t.line.saturating_sub(1)).unwrap_or(u32::MAX - 1);
         let line = doc.map_or(line, |d| line.min(d.head.lines.saturating_sub(1)));

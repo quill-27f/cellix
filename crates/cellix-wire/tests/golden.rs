@@ -308,6 +308,7 @@ fn golden_bytes() -> Vec<u8> {
         .chain(golden_figures())
         .chain(golden_layouts())
         .chain(golden_badge())
+        .chain(golden_marks())
     {
         match msg {
             Either::Client(msg) => cellix_wire::write(&mut out, &msg, false).unwrap(),
@@ -3968,6 +3969,44 @@ fn golden_diagnostics() -> Vec<Either> {
         }))
     })
     .collect()
+}
+
+/// The comments' places on a PDF, and a comment made on one of its pages (1.107).
+fn golden_marks() -> Vec<Either> {
+    use cellix_wire::preview::{Mark, Marks, Note};
+    use cellix_wire::state::{Act, Action, Change, Delta};
+    vec![
+        Either::Server(ServerMsg::Delta(Delta {
+            epoch: 3,
+            base: 30,
+            seq: 31,
+            through: 9,
+            changes: vec![Change::PreviewMarks(Marks {
+                id: 12,
+                marks: vec![Mark {
+                    id: "k3".into(),
+                    page: 2,
+                    bounds: [0.1, 0.2, 0.4, 0.3],
+                    quote: "Second sheet".into(),
+                    comment: "Say why".into(),
+                    thread: Some(4),
+                }],
+            })],
+        })),
+        Either::Client(ClientMsg::Act(Act {
+            epoch: 3,
+            serial: 10,
+            target: 12,
+            revision: 5,
+            action: Action::CommentPage(Note {
+                page: 2,
+                bounds: [0.0, 0.0, 1.0, 1.0],
+                quote: String::new(),
+                text: "This figure".into(),
+                kind: "question".into(),
+            }),
+        })),
+    ]
 }
 
 /// What the status bar says of a file, on its tab in the shell (1.89): its language, its

@@ -1,14 +1,14 @@
 //! A PDF in a file pane or an image in the side pane. Layout, scrolling, zoom and selection are the
 //! window's. Only the visible page numbers and picture width are watched.
 use super::{Out, Replica, Window, merged, side::Panel};
-use crate::preview::{CaretMove, Hit, Preview, SIDEWAYS};
+use crate::preview::{CaretMove, Hit, Picked, Preview, SIDEWAYS};
 use cellix_render::{Grid, Rect};
 use cellix_wire::{
     ClientMsg, Input, Key, Mods, MouseKind,
-    preview::{Kind, MOST_VISIBLE, State},
+    preview::{Kind, MOST_VISIBLE, Mark, State},
     state::{Lines, ObjectId},
 };
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, rc::Rc};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, PartialOrd, Ord)]
 struct Place(Option<usize>, ObjectId);
@@ -21,6 +21,10 @@ pub(super) struct Readers {
     tab: Vec<(Rect, super::Hit)>,
     watches: BTreeMap<ObjectId, Wanted>,
     drag: Option<(Place, u64, Drag)>,
+    /// Where the press it follows began: a click picks nothing.
+    pressed: (f32, u16),
+    /// A comment's place to go to once the page's marks are here.
+    pub(super) seek: Option<(ObjectId, Seek)>,
     pub cell: Option<(u32, u32)>,
 }
 
@@ -31,8 +35,18 @@ struct Wanted {
     width: u16,
 }
 
+#[derive(Debug, Clone)]
+pub(super) enum Seek {
+    /// A comment's, by its number and the page it says it's on.
+    Thread(u32, usize),
+    /// The one just made: the last, once the marks aren't these.
+    New(Option<Rc<[Mark]>>),
+}
+
 #[derive(Debug, Clone, Copy)]
 enum Drag {
+    /// A region being marked, from where it began.
+    Region(usize, f32, f32),
     Bar(Hit),
     Words(usize, f32, f32),
     Pan(f32, f32),
@@ -48,6 +62,7 @@ struct Reader {
     position: Option<(usize, f32)>,
     drawn: Option<Picture>,
     presented: Option<Picture>,
+    marks: Option<Rc<[Mark]>>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -72,6 +87,7 @@ impl Reader {
             position: None,
             drawn: None,
             presented: None,
+            marks: None,
         }
     }
 
@@ -144,6 +160,22 @@ impl Reader {
         }
         if let Some(position) = self.position.take() {
             self.sheet.restore_position(position, self.cells);
+        }
+        if let Some(marks) = replica.preview_marks(id)
+            && self.marks.as_ref().is_none_or(|m| !Rc::ptr_eq(m, marks))
+        {
+            let anchor = |m: &Mark| cellix_core::pdf::Anchor {
+                id: m.id.clone(),
+                page: m.page as usize,
+                bounds: m.bounds,
+                quote: m.quote.clone(),
+                comment: m.comment.clone(),
+                at: 0,
+                thread: m.thread,
+                uncertain: false,
+            };
+            self.sheet.set_anchors(marks.iter().map(anchor).collect());
+            self.marks = Some(marks.clone());
         }
         if self.cells {
             let at = self.sheet.page_shown(true) as u32;
@@ -229,6 +261,12 @@ impl Window {
                     .or_insert_with(|| Reader::new(tab.label.clone(), kind));
                 reader.fit(area, self.readers.cell);
                 reader.sync(replica, id, kind, next.entry(id).or_default());
+                if let Some((doc, seek)) = &self.readers.seek
+                    && *doc == id
+                    && reader.seek(seek)
+                {
+                    self.readers.seek = None;
+                }
             }
         }
         if let Some(side) = replica.shell.preview.as_ref()
@@ -503,6 +541,62 @@ impl Window {
         })
     }
 
+    /// What's picked on the PDF in front, its document and the revision it was drawn at.
+    pub(super) fn pdf_picked(&self) -> Option<(ObjectId, u64, Picked)> {
+        let place = self.focused_preview()?;
+        let reader = self.readers.open.get(&place)?;
+        Some((place.1, reader.revision, reader.picked()?.clone()))
+    }
+
+    /// The page in view of the PDF in front, whole, for a comment made without a mouse.
+    pub(super) fn pdf_page(&self) -> Option<(ObjectId, u64, Picked)> {
+        let id = self.file().filter(|id| self.preview_tab(*id))?;
+        let reader = self.readers.open.get(&Place(Some(self.focus), id))?;
+        let picked = Picked {
+            page: reader.sheet.page_shown(reader.cells) + 1,
+            bounds: [0.0, 0.0, 1.0, 1.0],
+            ..Picked::default()
+        };
+        reader
+            .sheet
+            .has_sizes()
+            .then_some((id, reader.revision, picked))
+    }
+
+    /// Lets go of what's picked, a comment taking its place.
+    pub(super) fn drop_pdf_pick(&mut self) {
+        if let Some(place) = self.focused_preview()
+            && let Some(reader) = self.readers.open.get_mut(&place)
+        {
+            reader.sheet.cancel_keys();
+        }
+    }
+
+    pub(super) fn pdf_pick_bar(
+        &self,
+        layout: &crate::selection::Layout<'_>,
+        labels: crate::selection::Labels,
+    ) -> Option<crate::selection::Bar> {
+        let reader = self.readers.open.get(&self.focused_preview()?)?;
+        reader
+            .sheet
+            .pick_bar(reader.picked()?, reader.area, layout, labels)
+    }
+
+    /// Goes to the next or previous comment's place on the PDF in front, and says it.
+    pub(super) fn step_mark(&mut self, forward: bool) {
+        let id = self.file().filter(|id| self.preview_tab(*id));
+        let Some(reader) =
+            id.and_then(|id| self.readers.open.get_mut(&Place(Some(self.focus), id)))
+        else {
+            self.said = Some("There's no PDF in front".into());
+            return;
+        };
+        let cells = reader.cells;
+        let said = reader.sheet.step_anchor(forward, cells);
+        self.said = Some(said.unwrap_or_else(|| "No comments on this PDF yet".into()));
+    }
+
     fn focused_preview(&self) -> Option<Place> {
         let id = self.file()?;
         (self.preview_tab(id) && !self.side.focused).then_some(Place(Some(self.focus), id))
@@ -570,6 +664,17 @@ impl Window {
                 let Some(place) = self.focused_preview() else {
                     return false;
                 };
+                if mods.alt && !mods.cmd && !mods.ctrl && !mods.shift && *key == Key::Char('r') {
+                    let r = self.readers.open.get_mut(&place).unwrap();
+                    let page = r.sheet.page_shown(r.cells);
+                    if r.sheet.start_region(page) {
+                        self.said = Some(format!(
+                            "Marking a region on page {}: arrows move it, Shift+arrows resize, Enter marks it, Esc cancels",
+                            page + 1
+                        ));
+                    }
+                    return true;
+                }
                 if mods.cmd || mods.ctrl || mods.alt || matches!(key, Key::F(_)) {
                     return false;
                 }
@@ -605,7 +710,20 @@ impl Window {
                         .get_mut(&place)
                         .filter(|r| r.revision == revision)
                     {
+                        let (from, row) = self.readers.pressed;
+                        if matches!(drag, Drag::Words(..) | Drag::Region(..))
+                            && (x - from).abs() < 0.5
+                            && y == row
+                        {
+                            if *kind == MouseKind::Up {
+                                reader.sheet.marking = None;
+                            }
+                            return true;
+                        }
                         reader.drag(drag, x, y, &mut self.said);
+                        if *kind == MouseKind::Up && matches!(drag, Drag::Region(..)) {
+                            reader.sheet.highlight = reader.sheet.confirm_region();
+                        }
                         if *kind == MouseKind::Up
                             && matches!(drag, Drag::Words(..))
                             && reader.sheet.highlight.is_some()
@@ -667,7 +785,8 @@ impl Window {
                             self.said = Some("The preview changed. Press again.".into());
                             return true;
                         }
-                        if let Some(drag) = reader.press(x, y) {
+                        self.readers.pressed = (x, y);
+                        if let Some(drag) = reader.press(x, y, mods.alt) {
                             self.readers.drag = Some((place, reader.revision, drag));
                         }
                     }
@@ -680,7 +799,51 @@ impl Window {
 }
 
 impl Reader {
-    fn press(&mut self, x: f32, y: u16) -> Option<Drag> {
+    /// Goes to a comment's place, once it's known where that is.
+    fn seek(&mut self, seek: &Seek) -> bool {
+        let Some(marks) = self.marks.clone().filter(|_| self.sheet.has_sizes()) else {
+            // None are sent of a PDF that has none: its page is all there is to go to.
+            if let Seek::Thread(_, page) = seek
+                && self.sheet.has_sizes()
+            {
+                self.sheet.show_page(*page);
+            }
+            return false;
+        };
+        let found = match seek {
+            Seek::Thread(id, page) => {
+                let found = self.sheet.anchor_for_thread(*id);
+                if found.is_none() {
+                    self.sheet.show_page(*page);
+                    return true;
+                }
+                found
+            }
+            Seek::New(before) => {
+                if before.as_ref().is_some_and(|b| Rc::ptr_eq(b, &marks)) {
+                    return false;
+                }
+                self.sheet.anchors().last().cloned()
+            }
+        };
+        if let Some(anchor) = found {
+            self.sheet.show_anchor(&anchor);
+        }
+        true
+    }
+
+    /// What's picked on one page, for the buttons beside it; a caret on a word picks nothing.
+    fn picked(&self) -> Option<&Picked> {
+        let sheet = &self.sheet;
+        let bare = sheet.caret.is_some() && sheet.caret_anchor.is_none();
+        if self.revision == 0 || bare || sheet.region_keys || sheet.marking.is_some() {
+            return None;
+        }
+        let mut picked = sheet.selected();
+        picked.next().filter(|_| picked.next().is_none())
+    }
+
+    fn press(&mut self, x: f32, y: u16, region: bool) -> Option<Drag> {
         let sheet = &mut self.sheet;
         sheet.cancel_keys();
         if self.cells || self.revision == 0 || sheet.error.is_some() {
@@ -696,6 +859,10 @@ impl Reader {
                 sheet.follow_bar(bar, self.area, x, y);
                 Some(Drag::Bar(bar))
             }
+            Some(Hit::Page(page, a, b)) if region => {
+                sheet.marking = Some((page, a, b, a, b));
+                Some(Drag::Region(page, a, b))
+            }
             Some(Hit::Page(page, a, b)) if sheet.word_at(page, a, b).is_some() => {
                 Some(Drag::Words(page, a, b))
             }
@@ -709,6 +876,11 @@ impl Reader {
         match drag {
             Drag::Bar(bar) => sheet.follow_bar(bar, self.area, x, y),
             Drag::Pan(left, top) => sheet.place(left - x, top - f32::from(y)),
+            Drag::Region(page, a, b) => {
+                if let Some((c, d)) = sheet.point_on(page, self.area, x, y) {
+                    sheet.marking = Some((page, a, b, c, d));
+                }
+            }
             Drag::Words(page, a, b) => {
                 let to = match sheet.hit(self.area, x as u16, y) {
                     Some(Hit::Page(i, _, _)) => i,
@@ -737,6 +909,28 @@ impl Reader {
             *said = None;
             return;
         }
+        if sheet.region_keys {
+            let (across, down) = match key {
+                Key::Enter => {
+                    if let Some(picked) = sheet.confirm_region() {
+                        *said = Some(format!(
+                            "Region marked on page {}. Alt+C comments, Alt+A asks",
+                            picked.page
+                        ));
+                    }
+                    return;
+                }
+                Key::Left => (-1.0, 0.0),
+                Key::Right => (1.0, 0.0),
+                Key::Up => (0.0, -1.0),
+                Key::Down => (0.0, 1.0),
+                _ => (0.0, 0.0),
+            };
+            if (across, down) != (0.0, 0.0) {
+                sheet.region_step(across, down, mods.shift);
+                return;
+            }
+        }
         if sheet.caret.is_some() {
             let motion = match key {
                 Key::Left => Some(CaretMove::Left),
@@ -762,7 +956,7 @@ impl Reader {
                 }
                 *said = Some(if sheet.start_caret(page) {
                     format!(
-                        "Word caret on page {} of {}. Shift+arrows select, Esc leaves",
+                        "Word caret on page {} of {}: arrows move, Shift+arrows select, Alt+R marks a region, Esc leaves",
                         page + 1,
                         sheet.page_count()
                     )
@@ -776,7 +970,7 @@ impl Reader {
                 } else if !sheet.text_ready(page) {
                     "Reading this page's words…".into()
                 } else {
-                    "This page has no text layer.".into()
+                    "This page has no text layer. Alt+R marks a region".into()
                 });
             }
             Key::PageUp | Key::PageDown => {
@@ -1000,18 +1194,15 @@ mod tests {
         );
     }
 
+    /// The page in view, whole, where nothing's picked: the draft opens in the pane.
     #[test]
-    fn a_pdf_comment_says_which_window_lacks_it() {
+    fn a_comment_on_a_pdf_with_nothing_picked_is_on_its_page() {
         let (mut w, mut r, mut grid, _) = start(Kind::Pdf, State::Ready);
         w.command(&mut r, cellix_input::Command::AddComment, &CellMeasure)
             .unwrap();
         w.draw(&r, &mut grid, &CellMeasure);
-        assert_eq!(
-            w.said.as_deref(),
-            Some("Comments on a PDF aren't in this window yet"),
-            "{}",
-            grid.text()
-        );
+        assert_eq!(w.said, None);
+        assert!(grid.text().contains("Page 1 of"), "{}", grid.text());
     }
 
     #[test]

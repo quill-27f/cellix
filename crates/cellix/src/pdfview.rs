@@ -10,8 +10,10 @@ use cellix_doc::synctex::Map;
 use cellix_render::Rect;
 use cellix_render::{Bitmap, Pixels};
 
+#[cfg(test)]
+pub use cellix_components::preview::PICK_RING;
 use cellix_components::preview::Preview;
-pub use cellix_components::preview::{CaretMove, Hit, PICK_RING, Picked, SIDEWAYS};
+pub use cellix_components::preview::{CaretMove, Hit, Picked, SIDEWAYS};
 
 enum Update {
     /// The size of each page, in points.

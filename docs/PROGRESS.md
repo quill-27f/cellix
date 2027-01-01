@@ -12234,6 +12234,16 @@ Reviewed 68 pictures in target/tour-askb-{frame,state}-{cells,pixels}. Both rout
 - The Compass test for Stop across another reading changed a number each poll reads again from Settings, so it could wait
   for a reading that never came. It changes the setting now.
 
+## 2027-01-01: Comments on PDFs in a state window (#525)
+
+- Words or a region picked on a PDF's page take a comment from the button beside them, and The Page in View takes one
+  whole. Alt+drag or Alt+R marks a region. The marks are kept and drawn as on frames, and come to every window that
+  shows the PDF (1.107).
+- Go to Next and Previous Place step through a PDF's marks, and Next and Previous Comment through any file's comments.
+- The button's place, the stepping and its words are one piece of code for both routes (`cellix_components::preview`).
+- `a_pdf_comment_says_which_window_lacks_it` proved the old refusal; its ledger row now proves the comment on a page.
+- A click on a PDF's word no longer selects it, as on frames; only a drag does. Going from a PDF to its source is next.
+
 ## 2027-01-01: Proposals and the side pane by name in a state window (#522)
 
 - Accept and Reject Proposed Change are in a state window's palette. The page they answer has to be what the window

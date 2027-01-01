@@ -2743,6 +2743,34 @@ impl Link {
                         .map_err(|why| (Outcome::Rejected, why))
                 }
             }
+            Action::CommentPage(note) if self.add_comments => {
+                if self.shows.over().is_some()
+                    || app.state_question().is_some()
+                    || self.preview.as_ref().and_then(|p| p.showing(id)) != Some(act.revision)
+                {
+                    Err((
+                        Outcome::Conflict,
+                        "The PDF changed. Copy your draft and select the words again".into(),
+                    ))
+                } else {
+                    match app.state_comment_page(id, note) {
+                        Ok(said) => {
+                            self.replies.push(Reply {
+                                serial: act.serial,
+                                revision: act.revision,
+                                outcome: Outcome::Done,
+                                correction: None,
+                                refused: None,
+                            });
+                            if let Some(words) = said {
+                                self.tell(words);
+                            }
+                            Ok(())
+                        }
+                        Err(why) => Err((Outcome::Rejected, why)),
+                    }
+                }
+            }
             Action::AddComment(new) if self.add_comments => {
                 if self.shows.over().is_some()
                     || app.state_question().is_some()
@@ -3051,6 +3079,7 @@ impl Link {
             | Action::OpenFrom { .. }
             | Action::Remote(_)
             | Action::AddComment(_)
+            | Action::CommentPage(_)
             | Action::Rewrite { .. }
             | Action::Carets { .. }
             | Action::Conflict { .. }

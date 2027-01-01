@@ -1,6 +1,7 @@
 //! A PDF or image in a pane. The window owns the view, including selection,
 //! scrolling and zoom. Sizes, words and bitmaps can arrive separately.
 
+use crate::selection::{Bar, Labels, Layout};
 use cellix_core::pdf::{self, Anchor, Word};
 use cellix_render::{Bitmap, Bounds, Grid, Icon, Paint, Rect, Style};
 
@@ -816,6 +817,108 @@ impl Preview {
             false,
         ));
         self.reveal();
+    }
+
+    /// The buttons by what's picked on a page, lifted from their row's top toward it.
+    pub fn pick_bar(
+        &self,
+        picked: &Picked,
+        area: Rect,
+        layout: &Layout<'_>,
+        labels: Labels,
+    ) -> Option<Bar> {
+        let page = picked.page.saturating_sub(1);
+        let (x, y, width, height) = self.page_rect(page, area)?;
+        let comment_wide = layout.chip_width(&labels.comment);
+        let ask_wide = (labels.ask.as_ref()).map_or(0, |ask| layout.chip_width(ask));
+        let width_cells = comment_wide + ask_wide;
+        let top = y + picked.bounds[1].clamp(0.0, 1.0) * height;
+        let foot = y + picked.bounds[3].clamp(0.0, 1.0) * height;
+        let start = x + picked.bounds[0].clamp(0.0, 1.0) * width;
+        let end = x + picked.bounds[2].clamp(0.0, 1.0) * width;
+        let furthest = area.right().saturating_sub(width_cells + 1).max(area.x + 1);
+        let clamped = |left: f32| (left.max(f32::from(area.x + 1)).floor() as u16).min(furthest);
+        let low = area.y + 1;
+        let high = area.bottom().saturating_sub(1).max(low);
+        let row_of = |at: f32| (at.floor() as i32).clamp(i32::from(low), i32::from(high)) as u16;
+        // As the app's selection buttons are placed: beside what's picked at its end, then
+        // in a clear row under it, over it, or, only where nothing is clear, at the top.
+        let beside = clamped(end + 1.0);
+        let under = clamped(start);
+        // The ring's middle, in rows: beside the words the pair centres on it, and stands in
+        // a row of its own anywhere else. Lifted by no more than a third of a row, so it
+        // never reaches the words under the picked line.
+        let middle = (top + foot) / 2.0 + (PICK_RING.0 + PICK_RING.1) / 2.0;
+        let lift = |row: u16| (f32::from(row) + 0.5 - middle).clamp(-0.3, 0.3);
+        let row = row_of(foot);
+        let candidates = [
+            (beside, row, lift(row)),
+            (under, row_of(foot + 1.0), 0.0),
+            (under, row_of(top - 1.0), 0.0),
+            (under, low, 0.0),
+        ];
+        let (left, row, lift) = candidates
+            .iter()
+            .copied()
+            .find(|(left, row, _)| self.row_clear(page, area, *row, *left, width_cells))
+            .unwrap_or((under, row_of(foot + 1.0), 0.0));
+        Some(Bar::beside(
+            labels,
+            Rect::new(left, row, comment_wide, 1),
+            Rect::new(left + comment_wide, row, ask_wide, 1),
+            lift,
+        ))
+    }
+
+    /// Goes to the next or previous comment's place, wrapping at the ends, and gives what it
+    /// says; none where there are no comments.
+    pub fn step_anchor(&mut self, forward: bool, cells: bool) -> Option<String> {
+        if self.anchors.is_empty() {
+            return None;
+        }
+        self.highlight = None;
+        let mut places = self.anchors.clone();
+        places.sort_by(|a, b| {
+            a.page
+                .cmp(&b.page)
+                .then(a.bounds[1].total_cmp(&b.bounds[1]))
+        });
+        let lit = self
+            .lit
+            .clone()
+            .and_then(|id| places.iter().position(|place| place.id == id));
+        let index = match lit {
+            Some(at) if forward => (at + 1) % places.len(),
+            Some(at) => (at + places.len() - 1) % places.len(),
+            None => {
+                let page = if cells {
+                    self.page + 1
+                } else {
+                    self.page_in_view()
+                };
+                if forward {
+                    places
+                        .iter()
+                        .position(|place| place.page >= page)
+                        .unwrap_or(0)
+                } else {
+                    places
+                        .iter()
+                        .rposition(|place| place.page <= page)
+                        .unwrap_or(places.len() - 1)
+                }
+            }
+        };
+        let anchor = places[index].clone();
+        self.show_anchor(&anchor);
+        let first = anchor.comment.lines().next().unwrap_or("").trim();
+        let said = if first.is_empty() {
+            &anchor.quote
+        } else {
+            first
+        };
+        let count = self.page_count();
+        Some(format!("Page {} of {count}: {said}", anchor.page))
     }
 
     /// A page number is one based, like a line number in the editor.

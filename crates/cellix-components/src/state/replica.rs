@@ -648,6 +648,8 @@ pub struct Replica {
     /// The diff pages this window was offered or watches (#134).
     diffs: HashMap<ObjectId, Diff>,
     previews: previews::Held,
+    /// The comments' places on each PDF, as last sent (1.107).
+    marks: HashMap<ObjectId, Rc<[cellix_wire::preview::Mark]>>,
     /// The batch of the last snapshot, which rows of a page name: any made before it are
     /// passed over (`Fill::reset`).
     reset: u64,
@@ -1160,6 +1162,7 @@ impl Replica {
         let mut program_work: HashMap<ObjectId, Prog> = HashMap::new();
         let mut diff_work: HashMap<ObjectId, Diff> = HashMap::new();
         let mut previews = previews::Held::new();
+        let mut marked = Vec::new();
         let mut questions: Option<Vec<Question>> = None;
         let mut gone = Vec::new();
         let mut applied = Applied {
@@ -1547,6 +1550,7 @@ impl Replica {
                 }
                 Change::PreviewHead(head) => self.preview_head(&mut previews, *head, false)?,
                 Change::PreviewRows(fill) => self.preview_rows(&mut previews, fill, self.reset)?,
+                Change::PreviewMarks(marks) => marked.push(marks),
                 Change::PreviewBitmap(bitmap) => self.preview_bitmap(&mut previews, bitmap)?,
                 Change::Figures(shown) => {
                     if self.minor >= cellix_wire::figures::SINCE
@@ -1568,6 +1572,9 @@ impl Replica {
         self.check_previews(&previews, false)?;
         applied.pages.extend(previews.keys().copied());
         self.previews.extend(previews);
+        for marks in marked {
+            self.marks.insert(marks.id, marks.marks.into());
+        }
         if let Some(shell) = shell {
             self.shell = shell;
             applied.shell = true;
