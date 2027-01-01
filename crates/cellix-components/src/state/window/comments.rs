@@ -79,7 +79,7 @@ pub(super) struct Part {
     task_picker: Option<todo::Picker>,
     /// File, revision and count behind the displayed Next and bulk buttons.
     suggestions: Option<(cellix_wire::state::ObjectId, u64, usize)>,
-    lit: Option<u32>,
+    pub(super) lit: Option<u32>,
     pub(super) target: Option<(u32, u64)>,
     discussion: Option<u32>,
     pub(super) want: Option<(cellix_wire::state::ObjectId, cellix_wire::state::Lines)>,

@@ -433,6 +433,12 @@ fn a_state_window_comments_on_a_pdfs_words_and_keeps_their_place() {
         (thread.quote.as_str(), kept[0].thread),
         ("First sheet", Some(thread.id))
     );
+    assert_eq!(a.state.window.lit_comment(), Some(thread.id), "in hand");
+    assert_eq!(
+        b.state.window.lit_comment(),
+        None,
+        "where it was written alone"
+    );
     // The page whole, from the other window on cells, on its second page.
     b.key(Key::Right, false);
     settle_until(&mut core, &mut [&mut a, &mut b], |c| {

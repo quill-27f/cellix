@@ -267,6 +267,11 @@ impl Window {
                     && *doc == id
                     && reader.seek(seek)
                 {
+                    // One just written is the one in hand in the Comments pane, as on frames.
+                    if matches!(seek, Seek::New(_)) {
+                        let new = reader.marks.as_ref().and_then(|marks| marks.last());
+                        self.comments.lit = new.and_then(|mark| mark.thread);
+                    }
                     self.readers.seek = None;
                 }
             }
