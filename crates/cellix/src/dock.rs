@@ -2527,6 +2527,15 @@ impl Session {
         self.selection = None;
     }
 
+    /// The command that printed line `line` of its numbering `epoch`, as a window counts lines
+    /// (`program_head`). None where they've been numbered anew since.
+    pub fn command_of(&self, epoch: u32, line: u32) -> Option<String> {
+        let head = self.program_head();
+        let first = i64::from(head.base) - i64::from(self.history());
+        let at = usize::try_from(i64::from(line) - first).ok()?;
+        (head.epoch == epoch).then(|| self.command_at(at))?
+    }
+
     /// The command entered at the shell's prompt that printed a line, counting from the top
     /// of the scrollback, when the shell was at its prompt as it was typed.
     fn command_at(&self, line: usize) -> Option<String> {

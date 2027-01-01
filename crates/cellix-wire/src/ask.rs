@@ -77,6 +77,16 @@ pub const QUESTION: usize = 8 * 1024;
 pub const ANSWER: usize = 256 * 1024;
 pub const PIECE: usize = 16 * 1024;
 
+/// Output selected in a program's tab, in the words its window showed (1.107).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Output {
+    pub text: String,
+    /// The line the selection starts on, and the numbering it's in: the host finds the command
+    /// that printed it there.
+    pub line: u32,
+    pub epoch: u32,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Ask {
     /// Resolve the host's default agent while the local field is already usable.
@@ -111,6 +121,11 @@ pub enum Ask {
     },
     Follow {
         turn: u64,
+        question: String,
+    },
+    /// About output; the act's target is its program.
+    Output {
+        output: Output,
         question: String,
     },
 }

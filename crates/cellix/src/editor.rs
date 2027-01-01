@@ -90,7 +90,7 @@ pub struct Marks {
     pub problems: Vec<(usize, usize, u64)>,
 }
 
-pub use cellix_components::selection::{ASCENT, DESCENT, Ink};
+pub use cellix_components::selection::Ink;
 
 /// A page's rows, its figures, and where its formulas and images are.
 type LaidOut = (

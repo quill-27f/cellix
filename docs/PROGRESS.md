@@ -12475,3 +12475,11 @@ written, whose message covered the words it looks for, so it now waits for the r
 
 - The menu of an agent's row has Rename…, in the editor's place over Stop…. The window asks the name itself, as it does for
   a tab's.
+
+## 2027-01-01: Comment and Ask on a program's output in a state window (#546)
+
+- Output selected in a terminal tab has the two buttons by it, as in the editor, which now places them by the same code
+  (`selection::Layout::output_bar`). Ask sends all of the output, the command that printed it where the shell said, and the
+  project's places it names; Comment keeps the same.
+- The window sends the words it shows selected, with the line they start on (`ask::Output`, 1.107), so a program that goes
+  on printing doesn't change what was asked about. Words scrolled past what the window holds aren't in it, as with Copy.

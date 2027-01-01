@@ -3775,6 +3775,8 @@ mod state_offer_tests;
 #[cfg(test)]
 mod state_outline_tests;
 #[cfg(test)]
+mod state_output_tests;
+#[cfg(test)]
 mod state_page_tests;
 #[cfg(test)]
 mod state_palette_tests;

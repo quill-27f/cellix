@@ -2369,6 +2369,18 @@ impl Link {
                 }
                 done.map_err(|why| (Outcome::Rejected, why))
             }
+            Action::CommentOutput { output, text, kind } => app
+                .state_comment_output(id, &output, text, kind)
+                .map(|()| {
+                    self.replies.push(Reply {
+                        serial: act.serial,
+                        revision: act.revision,
+                        outcome: Outcome::Done,
+                        correction: None,
+                        refused: None,
+                    });
+                })
+                .map_err(|why| (Outcome::Rejected, why)),
             Action::MoveTab(before) => app
                 .state_move_tab(id, before)
                 .map_err(|why| (Outcome::Rejected, why)),
@@ -2718,6 +2730,7 @@ impl Link {
                     Err((Outcome::Conflict, why.into()))
                 } else if !self.watched.contains_key(&id)
                     && previewed.is_none()
+                    && app.state_session(id).is_none()
                     && !matches!(ask, cellix_wire::ask::Ask::Follow { .. })
                 {
                     Err((Outcome::Rejected, "That file isn't in view".into()))
