@@ -5,7 +5,7 @@
 use cellix_input::Command;
 use cellix_render::{Grid, Measure, Rect};
 use cellix_wire::agents_list::{Menu as Offer, MenuRow, Panel as Shown, Press};
-use cellix_wire::state::{Action, SHELL};
+use cellix_wire::state::{Action, ObjectId, SHELL};
 use cellix_wire::{Input, Key, MouseKind};
 
 use super::side::Panel;
@@ -21,18 +21,20 @@ pub(super) struct Part {
     places: Vec<(Rect, On)>,
     folds: Vec<(Rect, String)>,
     /// The act that may bring a menu, and where that hangs.
-    asked: Option<(u64, Hangs)>,
+    pub asked: Option<(u64, Hangs)>,
     offer: Option<(Offer, Hangs)>,
 }
 
 /// Where a menu opens: at a cell, and whose row it is.
 #[derive(Clone, Copy, Debug)]
-struct Hangs {
-    at: (u16, u16),
+pub(super) struct Hangs {
+    pub at: (u16, u16),
     /// From an agent's row, which stays lit while it's open.
-    lit: bool,
+    pub lit: bool,
     /// From New Role…, dropped clear of the row.
-    drop: bool,
+    pub drop: bool,
+    /// From this program's tab, whose menu has rows of the window's own.
+    pub tab: Option<ObjectId>,
 }
 
 impl Part {
@@ -263,6 +265,7 @@ impl Window {
             at: (x, y + 1),
             lit,
             drop,
+            tab: None,
         });
         // One that starts something takes the keyboard to its tab, as the + menu's do.
         let starts = !menu && matches!(press, Press::Start(..) | Press::Role(..));
@@ -292,15 +295,28 @@ impl Window {
         }
     }
 
-    pub(super) fn offered_menu(&mut self, measure: &dyn Measure, clear: bool) {
-        let Some((offer, Hangs { at, lit, drop })) = self.agents.offer.take() else {
+    pub(super) fn offered_menu(&mut self, replica: &Replica, measure: &dyn Measure, clear: bool) {
+        let Some((offer, hangs)) = self.agents.offer.take() else {
             return;
         };
         if !clear || self.menu.is_some() || self.palette.is_open() {
             return;
         }
+        let mut rows = items(offer.rows, offer.serial, &[]);
+        if let Some(id) = hangs.tab {
+            rows = self.program_rows(replica, id, rows);
+        }
+        self.hang_menu(rows, hangs, measure);
+    }
+
+    /// Opens a menu where a press was, off the lines it would stand on.
+    pub(super) fn hang_menu(
+        &mut self,
+        rows: Vec<Item<LinkPick>>,
+        Hangs { at, lit, drop, .. }: Hangs,
+        measure: &dyn Measure,
+    ) {
         let screen = Rect::new(0, 0, self.size.0, self.size.1);
-        let rows = items(offer.rows, offer.serial, &[]);
         let mut menu = Menu::new(at, rows, measure, screen);
         // On the row under the tab row it would stand on that row's line.
         let under = |row: Rect| menu.top() == row.bottom();

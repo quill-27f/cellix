@@ -1144,6 +1144,8 @@ pub enum Change {
     Branches(crate::branches::List),
     /// A list of Git's this window asked for (1.107).
     Git(crate::git::List),
+    /// Where a line of a paper came out in its PDF (1.107).
+    Synctex(crate::synctex::Shown),
     /// What came of reading or searching every turn of a chat (1.107).
     Turns(crate::turns::Told),
     /// What an agent works from here, while the window shows it (1.107).
@@ -1493,6 +1495,8 @@ pub enum Action {
     Branches(crate::branches::Press),
     /// Stashes, a file's history and comparing it, on that file or the workspace (1.107).
     Git(crate::git::Press),
+    /// From a paper's line to its PDF, or from a place on the PDF to its line (1.107).
+    Synctex(crate::synctex::Press),
     /// Every turn of a big chat, to its transcript's page; a stop or a pick to the shell (1.107).
     Turns(crate::turns::Press),
     /// A press in Agent Context (1.107).

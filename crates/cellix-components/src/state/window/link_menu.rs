@@ -24,6 +24,7 @@ pub struct CodeAt {
 #[derive(Clone, Debug, PartialEq)]
 pub enum LinkPick {
     Explorer(super::tree_menu::Pick),
+    Tab(super::tab_menu::Pick),
     PageLink(super::page::menu::Follow, bool),
     Task(super::task::Pick),
     Page(super::page::menu::Target),
@@ -404,6 +405,7 @@ impl Window {
             } => self.pick_starter(replica, serial, index, launch),
             LinkPick::NewWorktree => self.new_worktree(replica),
             LinkPick::Explorer(pick) => self.pick_explorer(replica, pick),
+            LinkPick::Tab(pick) => self.pick_tab(replica, pick),
             LinkPick::Zoom(size) => {
                 self.zoom_to(replica, size);
                 Vec::new()
@@ -464,7 +466,9 @@ impl Window {
                 self.act_on(replica, id, Action::ApplyFix { serial, index })
             }
             LinkPick::Code(command, at) => self.pick_code(replica, command, at),
-            LinkPick::Run(command) => self.pane_command(replica, command).unwrap_or_default(),
+            LinkPick::Run(command) => (self.pane_command(replica, command))
+                .or_else(|| self.command(replica, command, measure))
+                .unwrap_or_default(),
             LinkPick::ShowPanel(panel) => {
                 self.show_panel(panel);
                 Vec::new()

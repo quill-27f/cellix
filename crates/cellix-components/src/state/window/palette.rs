@@ -375,6 +375,7 @@ impl Palette {
                     ))
                 || (self.task && matches!(command, Command::ShowAgentTask | Command::UndoTurn))
                 || (self.latex && matches!(command, Command::BuildPdf | Command::ExportPdf))
+                || (self.latex && self.names && command == Command::ShowInPdf)
                 || (self.markdown && matches!(command, Command::ExportPdf | Command::ExportWord))
                 || (self.recent && command == Command::OpenRecent)
                 || (self.tasks
@@ -1542,6 +1543,12 @@ impl Window {
         if command == Command::UndoTurn && replica.minor >= cellix_wire::task::SINCE {
             let act = Action::Command(id_of(command)?.into());
             return Some(self.act_on(replica, SHELL, act));
+        }
+        if command == Command::ShowInPdf && replica.minor >= cellix_wire::synctex::SINCE {
+            let file = self.file()?;
+            let line = self.panes[self.focus].view().caret.0 + 1;
+            let at = cellix_wire::synctex::Press::Line(line);
+            return Some(self.act_on(replica, file, Action::Synctex(at)));
         }
         if matches!(
             command,

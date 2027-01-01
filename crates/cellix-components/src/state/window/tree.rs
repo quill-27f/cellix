@@ -61,6 +61,8 @@ pub struct Tree {
     pub area: Option<Rect>,
     /// The folder a new name goes in, or what's renamed, while its name is asked.
     pub naming: String,
+    /// A file to bring into view, as the folders over it are listed.
+    revealing: Option<String>,
 }
 
 impl Tree {
@@ -98,10 +100,54 @@ impl Tree {
         }
     }
 
+    /// Chooses the file at `path` and brings it into view, its folders opened.
+    pub fn reveal(&mut self, path: String) {
+        self.revealing = Some(path);
+    }
+
+    /// Opens what's listed of the folders over the file to reveal, and then finds it. One
+    /// that isn't in the tree, as a file outside the project, leaves nothing chosen.
+    fn find_revealed(&mut self, replica: &Replica) {
+        let Some(path) = self.revealing.take() else {
+            return;
+        };
+        self.chosen.clear();
+        self.focus = None;
+        loop {
+            let items = self.items(replica);
+            if let Some(at) = items.iter().position(|i| i.path == path) {
+                self.focus = Some(path.clone());
+                self.anchor = Some(path);
+                let rows = self.area.map_or(0, Self::rows);
+                if at < self.top || at >= self.top + rows {
+                    self.top = at.saturating_sub(rows / 2);
+                }
+                return;
+            }
+            let over = |i: &&Item| {
+                let inside = path.strip_prefix(i.path.as_str());
+                i.dir && inside.is_some_and(|rest| rest.starts_with('/'))
+            };
+            let closed = items.iter().filter(over).find(|i| !i.open).map(|i| i.id);
+            if let Some(id) = closed {
+                self.open.insert(id);
+                continue;
+            }
+            // The last of them isn't listed yet, or the whole tree: it's looked for again then.
+            let waits = match items.iter().rfind(over) {
+                Some(folder) => replica.folder(folder.id).is_none(),
+                None => replica.folder(TREE).is_none(),
+            };
+            self.revealing = waits.then_some(path);
+            return;
+        }
+    }
+
     /// Watches the workspace's folder and each opened one still in the tree, and lets go of
     /// the others: a folder inside one closed is let go with it, and comes back open when
     /// that one opens again.
     pub fn watch(&mut self, replica: &mut Replica) -> Vec<Watch> {
+        self.find_revealed(replica);
         let mut wanted = vec![TREE];
         wanted.extend(
             (self.items(replica).iter())
@@ -265,6 +311,7 @@ impl Tree {
         row: usize,
         (ctrl, shift): (bool, bool),
     ) -> Option<Pressed> {
+        self.revealing = None;
         let path = self.drawn.get(row)?;
         let items = self.items(replica);
         let at = items.iter().position(|i| &i.path == path)?;

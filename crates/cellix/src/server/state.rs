@@ -2234,10 +2234,16 @@ impl Link {
             Action::PickMenu { serial, path }
                 if self.agents && id == SHELL && app.state_question().is_none() =>
             {
-                (self.offered.take_if(|(of, _)| *of == serial))
+                let before = app.take_said();
+                let done = (self.offered.take_if(|(of, _)| *of == serial))
                     .ok_or_else(|| "Open the menu again".to_string())
-                    .and_then(|(_, items)| app.pick_state_menu(&items, &path))
-                    .map_err(|why| (Outcome::Rejected, why))
+                    .and_then(|(_, items)| app.pick_state_menu(&items, &path));
+                let said = app.take_said();
+                app.say(before);
+                if !said.is_empty() {
+                    self.tell(said);
+                }
+                done.map_err(|why| (Outcome::Rejected, why))
             }
             Action::Folders(press)
                 if self.agents
@@ -2336,6 +2342,19 @@ impl Link {
                 }
                 done.map_err(|why| (Outcome::Rejected, why))
             }
+            Action::Synctex(press) if self.agents => app
+                .state_synctex(id, press)
+                .map(|went| {
+                    use crate::app::state_synctex::Went;
+                    self.programs.pending.push(match went {
+                        Went::Pdf(shown) => Change::Synctex(shown),
+                        Went::Source(id, line) => Change::Opened {
+                            id,
+                            line: Some(line),
+                        },
+                    });
+                })
+                .map_err(|why| (Outcome::Rejected, why)),
             Action::Turns(press) if self.agents && app.state_question().is_none() => {
                 let running = self.turns.running();
                 let done = app.state_turns(&mut self.turns, (id, act.serial), press);
@@ -2363,6 +2382,12 @@ impl Link {
                         self.programs
                             .pending
                             .push(Change::ReviewName { serial, name });
+                    }
+                    Named::Menu(items) => {
+                        let (serial, rows) = (act.serial, crate::app::state_agents::said(&items));
+                        let menu = cellix_wire::agents_list::Menu { serial, rows };
+                        self.programs.pending.push(Change::Menu(menu));
+                        self.offered = Some((serial, items));
                     }
                 });
                 let said = app.take_said();
@@ -3457,6 +3482,7 @@ impl Link {
             | Action::Name(_)
             | Action::Explorer(_)
             | Action::Turns(_)
+            | Action::Synctex(_)
             | Action::Context(_)
             | Action::Problems(_)
             | Action::Task(_)

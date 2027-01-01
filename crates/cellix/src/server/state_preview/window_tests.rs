@@ -674,3 +674,74 @@ fn a_scans_page_is_answered_without_an_agent_in_a_state_window() {
     );
     assert_eq!(runs(&root, "claude"), 0);
 }
+
+#[test]
+fn a_state_window_goes_between_a_papers_line_and_its_pdf() {
+    use std::io::Write;
+    let (dir, mut core) = core_with(&[(
+        "paper.tex",
+        "\\documentclass{article}\n\\begin{document}\nFirst words.\n\nSecond words.\n\\end{document}\n",
+    )]);
+    let root = dir.path().canonicalize().unwrap();
+    let pdf = root.join("paper.pdf");
+    let sheets = cellix_doc::pdf::text_pages(&[
+        vec![(36., 78., 20., "First words.")],
+        vec![(36., 78., 20., "Second words.")],
+    ]);
+    std::fs::write(&pdf, sheets).unwrap();
+    core.app_mut().open(&root.join("paper.tex")).unwrap();
+    core.app_mut().open(&pdf).unwrap();
+    let mut a =
+        StateClient::attach_with_cell(&mut core, (140, 40), cellix_wire::MINOR, Some((8, 16)));
+    let mut b = StateClient::attach(&mut core, (120, 32));
+    settle(&mut core, &mut [&mut a, &mut b]);
+    let run = |a: &mut StateClient| {
+        let command = cellix_input::Command::ShowInPdf;
+        let state = &mut a.state;
+        let out = (state.window).command(&mut state.replica, command, &cellix_render::CellMeasure);
+        a.out(out.expect("a way to run it"));
+    };
+    a.press_tab("paper.tex");
+    settle(&mut core, &mut [&mut a, &mut b]);
+    let other = b.label_of_active();
+    // With no map beside the PDF there's nowhere to go, and it says what makes one.
+    run(&mut a);
+    settle(&mut core, &mut [&mut a, &mut b]);
+    let said = a.state.window.said.clone().unwrap_or_default();
+    assert!(said.contains("Build the PDF first"), "{said}");
+
+    let map = format!(
+        "SyncTeX Version:1\nInput:1:{}\nContent:\n!1\n{{1\nh1,3:2368143,5130977:0,0,0\n}}1\n\
+         {{2\nh1,5:2368143,5130977:0,0,0\n}}2\n",
+        root.join("paper.tex").display()
+    );
+    let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+    gz.write_all(map.as_bytes()).unwrap();
+    std::fs::write(root.join("paper.synctex.gz"), gz.finish().unwrap()).unwrap();
+    for _ in 0..4 {
+        a.key(Key::Down, false);
+    }
+    run(&mut a);
+    settle_until(&mut core, &mut [&mut a, &mut b], |c| {
+        c[0].label_of_active().as_deref() == Some("paper.pdf") && picture(c[0]).is_some()
+    });
+    settle_until(&mut core, &mut [&mut a, &mut b], |c| {
+        c[0].grid.text().contains("Page 2 of 2")
+    });
+    assert_eq!(b.label_of_active(), other, "in the window that asked alone");
+
+    // A click on the page goes back to the line it came from, in the file's own tab.
+    settle(&mut core, &mut [&mut a, &mut b]);
+    a.draw();
+    let (_, bounds) = picture(&a).unwrap();
+    let cells = |units: i32| units as f32 / cellix_render::units(1.) as f32;
+    let (x, y) = (cells(bounds.x + bounds.w / 2), cells(bounds.y).max(1.) + 4.);
+    press(&mut a, MouseKind::Left, x, y);
+    press(&mut a, MouseKind::Up, x, y);
+    settle_until(&mut core, &mut [&mut a, &mut b], |c| {
+        c[0].label_of_active().as_deref() == Some("paper.tex")
+    });
+    settle_until(&mut core, &mut [&mut a, &mut b], |c| {
+        c[0].grid.text().contains("Ln 5, Col 1")
+    });
+}

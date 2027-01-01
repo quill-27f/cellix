@@ -12401,3 +12401,23 @@ Reviewed 68 pictures in target/tour-askb-{frame,state}-{cells,pixels}. Both rout
 - The rail's fifth place has the layers again, as the editor's has, in place of the robot that listed the agents. The
   Agents tab in the side pane still says which of them need you.
 - Unverified: real use over SSH, and a session that writes while it's shown (it's read on Show, as in the editor).
+
+## 2027-01-01: Between a paper's line and its PDF in a state window (#537)
+
+- Show Line in PDF works in a state window, and a click on a page of a PDF goes to the line it came from, as in the
+  editor (`Action::Synctex`, 1.107). The server reads the map LaTeX writes beside the PDF, and each answer is for the
+  window that asked. A drag still selects words, and a click on a picture does nothing.
+- On cells a PDF is its words, where a click goes nowhere.
+- Unverified: a real LaTeX build's map in a state window, and real use over SSH.
+## 2027-01-01: The menus of a file's tab and a program's in a state window (#536)
+
+- A right click on a tab did nothing in a state window. A file's tab has Close, Close Others, Close All, Copy Path, Copy
+  Relative Path, Document Notes and Reveal in Sidebar, and on Desktop Reveal in Finder, Open with Default App and Open
+  in Browser, as the editor's has. They go by the tab, so no path comes from a window (`names::Press`, 1.107).
+- A program's tab has Open Transcript, Rename, Send to Background, Stop, Put Under, its pane's splits and Close Tab.
+  The workspace sends the rows only it knows, and the window adds those about its own panes.
+- Open Transcript opened the page in a state window and left it behind the file in front. It comes forward now.
+- Unverified: the Desktop rows in the packaged app, and real use over SSH.
+- The Comments tab's menu copies or saves the review, and a program's tab moves its agent to another machine or back.
+  Review Changes from the other machine isn't in a state window's menu yet: what it reads arrives after the press, and
+  would show in the shared review. Moving is tested by the PTY tests in today's windows only.
