@@ -1073,6 +1073,7 @@ impl Window {
         self.take_starters(replica, applied);
         self.take_offer(replica, applied);
         self.take_turns(applied);
+        self.take_synctex(replica, applied);
         self.outline.take(applied);
         self.agent_context.take(applied);
         self.take_source(replica, applied);

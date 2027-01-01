@@ -12401,3 +12401,11 @@ Reviewed 68 pictures in target/tour-askb-{frame,state}-{cells,pixels}. Both rout
 - The rail's fifth place has the layers again, as the editor's has, in place of the robot that listed the agents. The
   Agents tab in the side pane still says which of them need you.
 - Unverified: real use over SSH, and a session that writes while it's shown (it's read on Show, as in the editor).
+
+## 2027-01-01: Between a paper's line and its PDF in a state window (#537)
+
+- Show Line in PDF works in a state window, and a click on a page of a PDF goes to the line it came from, as in the
+  editor (`Action::Synctex`, 1.107). The server reads the map LaTeX writes beside the PDF, and each answer is for the
+  window that asked. A drag still selects words, and a click on a picture does nothing.
+- On cells a PDF is its words, where a click goes nowhere.
+- Unverified: a real LaTeX build's map in a state window, and real use over SSH.

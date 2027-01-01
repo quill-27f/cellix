@@ -2,6 +2,7 @@
 //! window's. Only the visible page numbers and picture width are watched.
 use super::{Out, Replica, Window, merged, side::Panel};
 use crate::preview::{CaretMove, Hit, Picked, Preview, SIDEWAYS};
+use crate::state::replica::Applied;
 use cellix_render::{Grid, Rect};
 use cellix_wire::{
     ClientMsg, Input, Key, Mods, MouseKind,
@@ -23,6 +24,8 @@ pub(super) struct Readers {
     drag: Option<(Place, u64, Drag)>,
     /// Where the press it follows began: a click picks nothing.
     pressed: (f32, u16),
+    /// A click on a page of a PDF, which goes to the source of what's there.
+    clicked: Option<(ObjectId, cellix_wire::synctex::Press)>,
     /// A comment's place to go to once the page's marks are here.
     pub(super) seek: Option<(ObjectId, Seek)>,
     pub cell: Option<(u32, u32)>,
@@ -41,6 +44,8 @@ pub(super) enum Seek {
     Thread(u32, usize),
     /// A page, counting from one.
     Page(usize),
+    /// A place on a page, counting from zero, in points from its top.
+    Point(usize, f32),
     /// The one just made: the last, once the marks aren't these.
     New(Option<Rc<[Mark]>>),
 }
@@ -296,6 +301,12 @@ impl Window {
                 side.kind,
                 next.entry(side.id).or_default(),
             );
+            if let Some((doc, seek @ Seek::Point(..))) = &self.readers.seek
+                && *doc == side.id
+                && reader.seek(seek)
+            {
+                self.readers.seek = None;
+            }
         }
         self.readers.open.retain(|place, reader| {
             let keep = match place.0 {
@@ -408,6 +419,27 @@ impl Readers {
 }
 
 impl Window {
+    /// Asks for the source of the place on a PDF a click was on.
+    fn clicked_page(&mut self, replica: &Replica) -> Vec<Out> {
+        let clicked = self.readers.clicked.take();
+        let Some((id, at)) = clicked.filter(|_| replica.minor >= cellix_wire::synctex::SINCE)
+        else {
+            return Vec::new();
+        };
+        self.act_on(replica, id, cellix_wire::state::Action::Synctex(at))
+    }
+
+    /// Brings the PDF a line of a paper is in to the front, at that line.
+    pub(super) fn take_synctex(&mut self, replica: &Replica, applied: &Applied) {
+        let Some(shown) = &applied.synctex else {
+            return;
+        };
+        if !self.open_image(replica, shown.id) {
+            self.pick(Some(shown.id));
+        }
+        self.readers.seek = Some((shown.id, Seek::Point(shown.page as usize, shown.y)));
+    }
+
     pub(super) fn take_image(&mut self, replica: &Replica) {
         let next = replica.shell.preview.as_ref().map(|side| side.id);
         if self.readers.image == next {
@@ -493,7 +525,7 @@ impl Window {
                 } else if !self.layout().side?.screen().contains(*x as u16, *y as u16) {
                     return None;
                 }
-                self.preview_input(replica, input).then(Vec::new)
+                (self.preview_input(replica, input)).then(|| self.clicked_page(replica))
             }
             Input::Key { key, mods, .. } if self.side.focused => {
                 if *key == Key::Esc {
@@ -722,10 +754,19 @@ impl Window {
                         .filter(|r| r.revision == revision)
                     {
                         let (from, row) = self.readers.pressed;
-                        if matches!(drag, Drag::Words(..) | Drag::Region(..))
-                            && (x - from).abs() < 0.5
-                            && y == row
+                        let still = (x - from).abs() < 0.5 && y == row;
+                        if *kind == MouseKind::Up
+                            && still
+                            && matches!(drag, Drag::Words(..) | Drag::Pan(..))
+                            && !reader.sheet.is_image()
+                            && let Some(Hit::Page(page, x, y)) =
+                                reader.sheet.hit(reader.area, x as u16, y)
                         {
+                            let page = page as u32;
+                            let at = cellix_wire::synctex::Press::At { page, x, y };
+                            self.readers.clicked = Some((place.1, at));
+                        }
+                        if matches!(drag, Drag::Words(..) | Drag::Region(..)) && still {
                             if *kind == MouseKind::Up {
                                 reader.sheet.marking = None;
                             }
@@ -823,6 +864,12 @@ impl Reader {
             }
             return self.sheet.has_sizes();
         }
+        if let Seek::Point(page, y) = seek {
+            if self.sheet.has_sizes() {
+                self.sheet.show_point(*page, *y);
+            }
+            return self.sheet.has_sizes();
+        }
         let Some(marks) = self.marks.clone().filter(|_| self.sheet.has_sizes()) else {
             // None are sent of a PDF that has none: its page is all there is to go to.
             if let Seek::Thread(_, page) = seek
@@ -841,7 +888,7 @@ impl Reader {
                 }
                 found
             }
-            Seek::Page(_) => return true,
+            Seek::Page(_) | Seek::Point(..) => return true,
             Seek::New(before) => {
                 if before.as_ref().is_some_and(|b| Rc::ptr_eq(b, &marks)) {
                     return false;
@@ -1072,7 +1119,7 @@ impl Window {
             let out = command.and_then(|cmd| self.key_command(replica, cmd));
             return Some(out.unwrap_or_default());
         }
-        self.preview_input(replica, input).then(Vec::new)
+        (self.preview_input(replica, input)).then(|| self.clicked_page(replica))
     }
 }
 

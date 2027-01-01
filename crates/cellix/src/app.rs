@@ -131,6 +131,7 @@ mod state;
 mod state_ask;
 pub(crate) mod state_explorer;
 pub(crate) mod state_language;
+pub(crate) mod state_synctex;
 pub(crate) mod state_task;
 pub(crate) mod turns;
 pub(crate) use state::{Behalf, Over, Stand};

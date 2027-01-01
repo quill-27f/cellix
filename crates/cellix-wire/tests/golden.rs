@@ -1087,6 +1087,17 @@ fn golden_program() -> Vec<Either> {
         })),
         Either::Client(ClientMsg::Act(Act {
             epoch: 9,
+            serial: 31,
+            target: 9,
+            revision: 3,
+            action: Action::Synctex(cellix_wire::synctex::Press::At {
+                page: 1,
+                x: 72.0,
+                y: 90.25,
+            }),
+        })),
+        Either::Client(ClientMsg::Act(Act {
+            epoch: 9,
             serial: 30,
             target: 7,
             revision: 3,
@@ -4111,6 +4122,15 @@ fn golden_quick() -> Vec<Either> {
             Change::Branches(cellix_wire::branches::List {
                 serial: 5,
                 rows: vec![("main".into(), "current".into())],
+            }),
+        ),
+        say(
+            25,
+            8,
+            Change::Synctex(cellix_wire::synctex::Shown {
+                id: 9,
+                page: 2,
+                y: 144.5,
             }),
         ),
         say(

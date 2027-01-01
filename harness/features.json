@@ -30312,6 +30312,13 @@
     "passes": true
   },
   {
+    "id": "state-synctex",
+    "milestone": 17,
+    "title": "A state window goes between a paper's line and its PDF (#537)",
+    "test": "a_state_window_goes_between_a_papers_line_and_its_pdf",
+    "passes": true
+  },
+  {
     "id": "state-rename",
     "milestone": 17,
     "title": "Rename Symbol changes open and closed files from a state window (#529)",

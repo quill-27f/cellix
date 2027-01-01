@@ -2336,6 +2336,19 @@ impl Link {
                 }
                 done.map_err(|why| (Outcome::Rejected, why))
             }
+            Action::Synctex(press) if self.agents => app
+                .state_synctex(id, press)
+                .map(|went| {
+                    use crate::app::state_synctex::Went;
+                    self.programs.pending.push(match went {
+                        Went::Pdf(shown) => Change::Synctex(shown),
+                        Went::Source(id, line) => Change::Opened {
+                            id,
+                            line: Some(line),
+                        },
+                    });
+                })
+                .map_err(|why| (Outcome::Rejected, why)),
             Action::Turns(press) if self.agents && app.state_question().is_none() => {
                 let running = self.turns.running();
                 let done = app.state_turns(&mut self.turns, (id, act.serial), press);
@@ -3457,6 +3470,7 @@ impl Link {
             | Action::Name(_)
             | Action::Explorer(_)
             | Action::Turns(_)
+            | Action::Synctex(_)
             | Action::Context(_)
             | Action::Problems(_)
             | Action::Task(_)
