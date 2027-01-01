@@ -33,6 +33,19 @@ impl App {
         Ok(())
     }
 
+    /// Keeps the order a window's person gave the files' tabs.
+    pub(crate) fn state_move_tab(
+        &mut self,
+        id: ObjectId,
+        before: Option<ObjectId>,
+    ) -> Result<(), String> {
+        let at = |id| self.editors.iter().position(|e| e.object == id);
+        let from = at(id).ok_or("That file isn't open here any more")?;
+        let to = before.and_then(at).unwrap_or(self.editors.len());
+        self.move_editor(from, to);
+        Ok(())
+    }
+
     /// Offers `language`'s server, its install being `shell`.
     #[cfg(test)]
     pub(crate) fn offer_for_test(&mut self, language: &'static str, shell: &str) {

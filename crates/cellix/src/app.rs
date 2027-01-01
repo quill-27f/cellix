@@ -5,7 +5,7 @@ mod workflow;
 use cellix_components::offer;
 use cellix_components::selection::{CHIP_SIDE, SELECTION_CHIP, Serves};
 use cellix_components::support::{Client as UiClient, Feature, Support};
-use cellix_components::tab_drag::{self, DROP_WASH};
+use cellix_components::tab_drag;
 use cellix_components::{dialog, layout_form, selection, tabs};
 use cellix_wire::files::Open;
 use std::cell::RefCell;
@@ -184,8 +184,6 @@ const VIEW_PILL: (f32, f32) = (2.5, 0.89);
 const VIEW_LINE: (f32, f32) = (0.3, 0.06);
 /// How thick the accent's line under the tab in front is, in rows.
 const TAB_LINE: f32 = tabs::LINE;
-/// How far into a tab's mark's box its ink starts, in columns: about 2 px.
-const MARK_INK: f32 = tabs::MARK_INK;
 /// How far down the row the count of changed files starts, at its icon's top right corner.
 const VIEW_BADGE: f32 = 0.02;
 const ACTIVITY_WIDTH_CELLS: u16 = 4;
@@ -424,9 +422,8 @@ const COMPACT_WIDTH: u16 = cellix_components::tree::COMPACT_WIDTH;
 /// its own columns need the room a sidebar at a quarter of the window would take, so the
 /// sidebar is a drawer there, as it is beside a file in a window under `COMPACT_WIDTH`.
 const PAGE_COMPACT_WIDTH: u16 = cellix_components::tree::PAGE_COMPACT_WIDTH;
-/// Columns for the menu button at the start of the tab bar, in the compact layout.
-const MENU_BUTTON: u16 = 3;
 use cellix_components::page_menu::DOCK_WIDTH;
+use tabs::MENU_BUTTON;
 /// A transcript page over this opens as text: laying a bigger one out for the screen takes
 /// long enough to feel, and searching it is what Find in a chat is for.
 const RENDER_BYTES: u64 = 2_000_000;
@@ -821,8 +818,7 @@ struct TabDrag {
     held: tab_drag::Held,
 }
 
-/// The narrowest a pane may be split to.
-const LEAST_PANE: u16 = 20;
+use cellix_components::tab_drag::LEAST_PANE;
 
 /// What the tooltip on the pane's maximize button says.
 const MAXIMIZE_TIP: &str = "Maximize or double-click the tab";
@@ -32289,17 +32285,12 @@ impl App {
                 let Some(pane) = self.pane_at(x, y) else {
                     return Landing::Nowhere;
                 };
-                let area = self.pane_area(pane);
                 let here = self.panes[pane] == editor;
-                let third = area.w / 3;
-                let middle = x >= area.x + third && x < area.right() - third;
-                if !here && (middle || !self.room_to_split()) {
-                    return Landing::Show(pane);
+                match tab_drag::on_pane(self.pane_area(pane), x, here, self.room_to_split()) {
+                    Some(tab_drag::OnPane::Show) => Landing::Show(pane),
+                    Some(tab_drag::OnPane::Split(right)) => Landing::Split(pane, right),
+                    None => Landing::Nowhere,
                 }
-                if !self.room_to_split() {
-                    return Landing::Nowhere;
-                }
-                Landing::Split(pane, x >= area.x + area.w / 2)
             }
             Dragged::View(_) | Dragged::Session(_) => {
                 if let Dragged::Session(i) = drag.what
@@ -32341,13 +32332,11 @@ impl App {
 
     /// What letting go would do, for the status bar.
     fn landing_said(&self, drag: &TabDrag) -> String {
-        let other = " · on the tab bar to move it there";
         match self.landing(drag) {
             Landing::Group(_, side) => layouts::drop_label(side).into(),
-            Landing::Tabs(_) | Landing::PaneTabs(_) => "Drop to move the tab here".to_string(),
-            Landing::Split(_, true) => format!("Drop to split right{other}"),
-            Landing::Split(_, false) => format!("Drop to split left{other}"),
-            Landing::Show(_) => "Drop to show it in this pane".to_string(),
+            Landing::Tabs(_) | Landing::PaneTabs(_) => tab_drag::DROP_TAB.into(),
+            Landing::Split(_, right) => tab_drag::drop_split(right),
+            Landing::Show(_) => tab_drag::DROP_SHOW.into(),
             Landing::Under => {
                 let side = self.pane_side_word();
                 format!("Drop to put the pane under the file · on the {side} edge to put it back")
@@ -32356,7 +32345,7 @@ impl App {
                 format!("Drop to put the pane back on the {}", self.pane_side_word())
             }
             Landing::Nowhere if matches!(drag.what, Dragged::Editor(_)) => {
-                "Drop on the tab bar to move it, or on a pane to split it · Esc cancels".to_string()
+                tab_drag::DROP_NOWHERE.into()
             }
             Landing::Nowhere => format!(
                 "Drop under the file, or on the {} edge, to move the pane · Esc cancels",
@@ -32427,54 +32416,17 @@ impl App {
         let theme = &self.view.theme;
         match self.landing(&drag) {
             Landing::Tabs(slot) => {
-                let tabs = self.visible_tabs();
+                let names: Vec<String> = (0..self.editors.len() + 1)
+                    .map(|index| self.tab_title(index))
+                    .collect();
+                let tabs: Vec<tabs::Tab> = (names.iter().enumerate())
+                    .map(|(index, name)| self.strip_tab(index, name))
+                    .collect();
                 let area = self.tabs_area();
-                // In the gap before a tab, and never left of the bar.
-                let first = f32::from(area.x) + 0.2;
-                let x = match tabs.iter().position(|(index, ..)| *index == slot) {
-                    // Where there are pictures, in the middle of the air before the tab's
-                    // mark's ink, from the sheet's line or from what the tab before paints,
-                    // where the line between two tabs stands: at the start of the strip it
-                    // stood on the sheet's line and read as that line lit (0.11.0's release
-                    // check, 97-tab-drag-reorder).
-                    Some(at) if !self.view.measure.in_cells() => {
-                        let (index, x, width) = tabs[at];
-                        let (mark_at, ..) = self.tab_places(&self.tab_title(index), x, width);
-                        let ink = mark_at + MARK_INK;
-                        let before = match at.checked_sub(1).map(|p| tabs[p]) {
-                            Some((p, px, pw)) => {
-                                let name = self.tab_title(p);
-                                let (_, name_at, close) = self.tab_places(&name, px, pw);
-                                let shown = (px + pw).saturating_sub(1) < area.right();
-                                self.tab_painted_end(p, &name, (name_at, close), shown)
-                            }
-                            // The button at the start of the tabs, to its icon's ink.
-                            None if self.sidebar_button() && x == area.x => {
-                                let measure = self.view.measure.as_ref();
-                                let side = ACTION_ICON * measures::rows_to_columns(measure)
-                                    / measure.row_air();
-                                let middle =
-                                    f32::from(self.main_area().x) + f32::from(MENU_BUTTON) / 2.0;
-                                // Its box from `ACTION_ICON` before its middle, its ink ending
-                                // about 2 of its 24 before the box does.
-                                middle - ACTION_ICON + side * (1.0 - 2.0 / 24.0)
-                            }
-                            // The sheet's line, as thick as it's painted.
-                            None if x == area.x => {
-                                let line = measures::line_pixels(self.view.measure.as_ref());
-                                f32::from(x)
-                                    + measures::columns(line, self.view.measure.as_ref())
-                                        .unwrap_or(0.0)
-                            }
-                            None => f32::from(x) - 1.0,
-                        };
-                        (before + ink) / 2.0
-                    }
-                    Some(at) => (f32::from(tabs[at].1) - 0.5).max(first),
-                    None => tabs.last().map_or(f32::from(area.x), |(_, at, width)| {
-                        f32::from(at + width) + 0.5
-                    }),
-                };
+                let button = (self.sidebar_button()).then(|| (self.main_area().x, ACTION_ICON));
+                let strip = self.strip();
+                let measure = self.view.measure.as_ref();
+                let x = tabs::gap_before(measure, (&tabs, &strip), (slot, area), button);
                 self.insertion_bar(grid, x, area.y);
             }
             Landing::Group(g, side) => self.draw_group_drop(grid, g, side),
@@ -32486,10 +32438,9 @@ impl App {
                 }
             }
             Landing::Split(pane, right) => {
-                let area = self.pane_area(pane);
-                let half = area.w / 2;
-                let x = if right { area.x + half } else { area.x };
-                self.drop_zone(grid, Rect::new(x, area.y, area.w - half, area.h));
+                let zone =
+                    tab_drag::pane_zone(self.pane_area(pane), tab_drag::OnPane::Split(right));
+                self.drop_zone(grid, zone);
             }
             Landing::Show(pane) => self.drop_zone(grid, self.pane_area(pane)),
             Landing::Under => {
@@ -32541,42 +32492,21 @@ impl App {
         tab_drag::draw_held(grid, look, &drag.held, (icon, &name), self.view.size);
     }
 
+    fn drag_look(&self) -> cellix_components::look::Look<'_> {
+        cellix_components::look::Look {
+            theme: &self.view.theme,
+            measure: &*self.view.measure,
+        }
+    }
+
     /// The thin accent bar between tabs where a dragged one would go.
     fn insertion_bar(&self, grid: &mut Grid, x: f32, y: u16) {
-        let theme = &self.view.theme;
-        if self.view.measure.in_cells() {
-            let style = Style {
-                fg: theme.accent,
-                ..theme.tab
-            };
-            grid.put_str(x.round() as u16, y, "▏", style, self.view.size.0);
-            return;
-        }
-        let bounds = Bounds::cells(x - 0.06, f32::from(y) + 0.18, 0.12, 0.64);
-        grid.panel(bounds, 6, Some(theme.accent), None);
+        tab_drag::draw_bar(grid, self.drag_look(), (x, y), self.view.size.0);
     }
 
     /// The accent wash, with a border, over where a dragged tab would land.
     fn drop_zone(&self, grid: &mut Grid, zone: Rect) {
-        let theme = &self.view.theme;
-        if zone.w < 3 || zone.h < 2 {
-            return;
-        }
-        if self.view.measure.in_cells() {
-            grid.set_style(zone, |style| Style {
-                bg: theme.tint,
-                ..style
-            });
-            return;
-        }
-        // Clear of the edges, as the design's 12 px are.
-        let bounds = Bounds::cells(
-            f32::from(zone.x) + 0.7,
-            f32::from(zone.y) + 0.35,
-            f32::from(zone.w) - 1.4,
-            f32::from(zone.h) - 0.7,
-        );
-        grid.wash(bounds, 28, (theme.accent, DROP_WASH), Some(theme.accent));
+        tab_drag::draw_zone(grid, self.drag_look(), zone);
     }
 
     /// Whether the pointer is on the side pane's maximize button.
@@ -33134,18 +33064,6 @@ impl App {
     fn sheet_area(&self) -> Rect {
         let main = self.main_area();
         Rect::new(main.x, main.y + 1, main.w, main.h.saturating_sub(1))
-    }
-
-    /// Where a file tab named `name`, `width` columns from `x`, has its parts where there are
-    /// pictures, as (its mark, its name, its ×) (`tabs::places`).
-    fn tab_places(&self, name: &str, x: u16, width: u16) -> (f32, f32, f32) {
-        tabs::places(self.view.measure.as_ref(), name, x, width)
-    }
-
-    /// Where what tab `index` paints ends, to the ink (`tabs::painted_end`).
-    fn tab_painted_end(&self, index: usize, name: &str, places: (f32, f32), shown: bool) -> f32 {
-        let tab = self.strip_tab(index, name);
-        tabs::painted_end(self.view.measure.as_ref(), &tab, places, shown)
     }
 
     /// The sidebar's button at the start of the tabs, where there is one: the window with its

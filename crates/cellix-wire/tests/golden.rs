@@ -1097,6 +1097,13 @@ fn golden_program() -> Vec<Either> {
             serial: 33,
             target: 3,
             revision: 3,
+            action: Action::MoveTab(Some(2)),
+        })),
+        Either::Client(ClientMsg::Act(Act {
+            epoch: 9,
+            serial: 33,
+            target: 3,
+            revision: 3,
             action: Action::Offer(cellix_wire::offer::Answer {
                 title: "Install Java support?".into(),
                 button: "Not Now".into(),

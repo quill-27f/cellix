@@ -30375,6 +30375,20 @@
     "passes": true
   },
   {
+    "id": "state-tab-reorder",
+    "milestone": 17,
+    "title": "A file's tab is dragged to another place in its strip in a state window, and a new window has the order (#544)",
+    "test": "a_files_tab_is_dragged_to_another_place_in_a_state_window",
+    "passes": true
+  },
+  {
+    "id": "state-tab-to-pane",
+    "milestone": 17,
+    "title": "A file's tab dropped on a pane shows there, or beside it, in a state window (#544)",
+    "test": "a_files_tab_dropped_on_a_pane_shows_there_or_beside_it_in_a_state_window",
+    "passes": true
+  },
+  {
     "id": "state-rename",
     "milestone": 17,
     "title": "Rename Symbol changes open and closed files from a state window (#529)",

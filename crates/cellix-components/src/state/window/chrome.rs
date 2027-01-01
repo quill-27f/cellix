@@ -21,6 +21,8 @@ pub struct Chrome {
     hinted: bool,
     /// The strip as last drawn: which tabs fit, and the chips for those out of view.
     strip: tabs::Strip,
+    /// Where the strip had to stand.
+    strip_area: Rect,
     /// Where the wheel left the strip, as `tabs::strip` takes it.
     turned: Option<(usize, usize)>,
     /// The columns the terminal's workspace chips take at the status row's left and right,
@@ -96,6 +98,89 @@ impl Chrome {
         }
     }
 
+    /// The strip's tabs: `shown`, and the Task page's after them.
+    fn each<'a>(
+        shown: &[&'a Tab],
+        active: Option<ObjectId>,
+        task: Option<&'a (String, bool)>,
+    ) -> Vec<tabs::Tab<'a>> {
+        let mut each: Vec<tabs::Tab> = (shown.iter().enumerate())
+            .map(|(i, tab)| tabs::Tab {
+                name: &tab.label,
+                mark: if tab.remote {
+                    tabs::Mark::Remote
+                } else {
+                    tabs::Mark::File
+                },
+                dirty: tab.dirty,
+                front: Some(tab.id) == active,
+                key: tabs::key(i, &tab.label),
+            })
+            .collect();
+        if let Some((name, front)) = task {
+            each.push(tabs::Tab {
+                name,
+                mark: tabs::Mark::Task,
+                dirty: false,
+                front: *front,
+                key: tabs::key(each.len(), name),
+            });
+        }
+        each
+    }
+
+    /// The tab a drag at `x` would go before, counted among the strip's: past the files' where
+    /// it would go after them all.
+    pub(super) fn slot(&self, x: u16) -> usize {
+        let found = (self.strip.tabs.iter()).find(|(_, at, width)| x < at + width / 2);
+        found.map_or(self.order.len(), |(index, ..)| *index)
+    }
+
+    pub(super) fn strip_area(&self) -> Rect {
+        self.strip_area
+    }
+
+    /// The file whose tab is the strip's `slot`.
+    pub(super) fn nth_file(&self, slot: usize) -> Option<ObjectId> {
+        self.order.get(slot).copied()
+    }
+
+    /// The column of the bar before the strip's tab `slot` (`tabs::gap_before`).
+    pub(super) fn gap_before(
+        &self,
+        replica: &Replica,
+        measure: &dyn cellix_render::Measure,
+        place: (usize, Rect),
+        button: Option<(u16, f32)>,
+    ) -> f32 {
+        let shown = self.shown(replica);
+        let each = Self::each(&shown, None, self.task.as_ref());
+        tabs::gap_before(measure, (&each, &self.strip), place, button)
+    }
+
+    /// Stands `id`'s tab before `before`'s, or after them all. Whether that moved it.
+    pub(super) fn move_tab(&mut self, id: ObjectId, before: Option<ObjectId>) -> bool {
+        let Some(from) = self.order.iter().position(|of| *of == id) else {
+            return false;
+        };
+        let was = self.order.clone();
+        self.order.remove(from);
+        let to = match before {
+            Some(before) if before == id => from,
+            Some(before) => (self.order.iter().position(|of| *of == before)).unwrap_or(from),
+            None => self.order.len(),
+        };
+        self.order.insert(to, id);
+        self.order != was
+    }
+
+    /// The file whose tab stands beside `id`'s: the one before, or the one after the first.
+    pub(super) fn beside(&self, id: ObjectId) -> Option<ObjectId> {
+        let at = self.order.iter().position(|of| *of == id)?;
+        let next = at.checked_sub(1).unwrap_or(at + 1);
+        self.order.get(next).copied()
+    }
+
     /// The shell's tabs in this window's order.
     fn shown<'a>(&self, replica: &'a Replica) -> Vec<&'a Tab> {
         (self.order.iter())
@@ -139,33 +224,13 @@ impl Chrome {
         }
         // Its last columns are for what stands at the window's top right.
         let area = strip;
+        self.strip_area = area;
         let shown = self.shown(replica);
         // The Task page's tab comes after every file's.
         let task = self.task.clone();
         let ahead = task.as_ref().is_some_and(|(_, front)| *front);
         let active = active.filter(|_| !ahead);
-        let mut each: Vec<tabs::Tab> = (shown.iter().enumerate())
-            .map(|(i, tab)| tabs::Tab {
-                name: &tab.label,
-                mark: if tab.remote {
-                    tabs::Mark::Remote
-                } else {
-                    tabs::Mark::File
-                },
-                dirty: tab.dirty,
-                front: Some(tab.id) == active,
-                key: tabs::key(i, &tab.label),
-            })
-            .collect();
-        if let Some((name, front)) = &task {
-            each.push(tabs::Tab {
-                name,
-                mark: tabs::Mark::Task,
-                dirty: false,
-                front: *front,
-                key: tabs::key(each.len(), name),
-            });
-        }
+        let each = Self::each(&shown, active, task.as_ref());
         let widths: Vec<u16> = each.iter().map(|t| tabs::width(look.measure, t)).collect();
         let front = if ahead {
             shown.len()

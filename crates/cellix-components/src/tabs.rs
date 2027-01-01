@@ -301,6 +301,59 @@ pub fn painted_end(
     (name_at + wide - measures::words_run_on(measure)).min(close)
 }
 
+/// Columns the sidebar's button takes at the start of the tabs.
+pub const MENU_BUTTON: u16 = 3;
+
+/// The column the bar that shows where a dragged tab would go stands at, before the tab `slot`
+/// of `tabs`, or after the last in view where `slot` isn't: in the gap on cells. Where there are
+/// pictures, in the middle of the air before the tab's mark's ink, from the sheet's line or from
+/// what the tab before paints, where the line between two tabs stands: at the start of the strip
+/// it stood on the sheet's line and read as that line lit (0.11.0's release check,
+/// 97-tab-drag-reorder). `button` is the sheet's first column where the sidebar's button stands
+/// before the tabs, its icon `tall` rows.
+pub fn gap_before(
+    measure: &dyn Measure,
+    (tabs, strip): (&[Tab], &Strip),
+    (slot, area): (usize, Rect),
+    button: Option<(u16, f32)>,
+) -> f32 {
+    let drawn = &strip.tabs;
+    let Some(at) = drawn.iter().position(|(index, ..)| *index == slot) else {
+        return drawn.last().map_or(f32::from(area.x), |(_, at, width)| {
+            f32::from(at + width) + 0.5
+        });
+    };
+    let (index, x, width) = drawn[at];
+    if measure.in_cells() {
+        // Never left of the bar.
+        return (f32::from(x) - 0.5).max(f32::from(area.x) + 0.2);
+    }
+    let (mark_at, ..) = places(measure, tabs[index].name, x, width);
+    let ink = mark_at + MARK_INK;
+    let before = match at.checked_sub(1).map(|p| drawn[p]) {
+        Some((p, px, pw)) => {
+            let (_, name_at, close) = places(measure, tabs[p].name, px, pw);
+            let shown = (px + pw).saturating_sub(1) < area.right();
+            painted_end(measure, &tabs[p], (name_at, close), shown)
+        }
+        // The button at the start of the tabs, to its icon's ink.
+        None if let Some((sheet, tall)) = button.filter(|_| x == area.x) => {
+            let side = tall * measures::rows_to_columns(measure) / measure.row_air();
+            let middle = f32::from(sheet) + f32::from(MENU_BUTTON) / 2.0;
+            // Its box from `tall` before its middle, its ink ending about 2 of its 24 before
+            // the box does.
+            middle - tall + side * (1.0 - 2.0 / 24.0)
+        }
+        // The sheet's line, as thick as it's painted.
+        None if x == area.x => {
+            let line = measures::line_pixels(measure);
+            f32::from(x) + measures::columns(line, measure).unwrap_or(0.0)
+        }
+        None => f32::from(x) - 1.0,
+    };
+    (before + ink) / 2.0
+}
+
 /// Draws `strip` of `tabs` on `area`'s row, with the pointer at `hover`: each tab, the line
 /// between two behind the one in front, and the chips for those out of view. Tags each tab's
 /// region with its key.

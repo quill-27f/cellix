@@ -3809,6 +3809,8 @@ mod state_start_tests;
 #[cfg(test)]
 mod state_tab_menu_tests;
 #[cfg(test)]
+mod state_tab_move_tests;
+#[cfg(test)]
 mod state_tabs_tests;
 #[cfg(test)]
 mod state_task_page_tests;

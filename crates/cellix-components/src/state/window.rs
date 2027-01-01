@@ -62,6 +62,7 @@ mod start_page;
 mod stopped;
 mod suggesting;
 mod tab_menu;
+mod tab_move;
 pub mod task;
 mod timeline;
 mod todos;
@@ -296,6 +297,8 @@ pub struct Window {
     pub tree: Tree,
     /// Explorer file and whether the pointer has left the tree.
     file_drag: Option<FileDrag>,
+    /// A file's tab held by the pointer.
+    tab_held: Option<(ObjectId, crate::tab_drag::Held)>,
     readers: preview::Readers,
     drawn_cell: Option<(u32, u32)>,
     /// A success message only after the agent accepted the name.
@@ -494,6 +497,7 @@ impl Window {
             pastes: paste::Pastes::default(),
             tree: Tree::default(),
             file_drag: None,
+            tab_held: None,
             readers: Default::default(),
             drawn_cell: None,
             file_drop: None,
@@ -2110,6 +2114,7 @@ impl Window {
         }
         if !floats && question::asked(replica).is_none() {
             self.draw_held_tab(look, replica, grid);
+            self.draw_held_file(look, replica, grid);
         }
         if !floats
             && self.menu.is_none()
@@ -2949,6 +2954,12 @@ impl Window {
             return out;
         }
         if let Some(out) = self.plan_mouse(replica, input) {
+            return out;
+        }
+        if let Some(mut out) = self.drag_tab(replica, input) {
+            self.lay_out();
+            self.clamp(replica);
+            out.extend(self.watch(replica));
             return out;
         }
         if let Some(mut drag) = file_drag
@@ -3982,6 +3993,7 @@ impl Window {
             MouseKind::Left => match self.hit_at(x, at.1) {
                 Some(Hit::Tab(id)) => {
                     self.pick(Some(id));
+                    self.tab_held = Some((id, crate::tab_drag::Held::new(at)));
                     if self.count_press(at) == 2 {
                         self.maximize_editor();
                     }
@@ -4242,7 +4254,8 @@ impl Window {
     }
 
     fn cancel_file_drag(&mut self) {
-        let tab = self.let_go_of_tab();
+        let file = self.tab_held.take().is_some_and(|(_, held)| held.moving);
+        let tab = self.let_go_of_tab() || file;
         if self.file_drag.take().is_some_and(|drag| drag.moved) || tab {
             self.said = Some("The window changed size: drag it again".into());
         }

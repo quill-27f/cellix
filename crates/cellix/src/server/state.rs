@@ -2369,6 +2369,9 @@ impl Link {
                 }
                 done.map_err(|why| (Outcome::Rejected, why))
             }
+            Action::MoveTab(before) => app
+                .state_move_tab(id, before)
+                .map_err(|why| (Outcome::Rejected, why)),
             Action::Timeline(press) if self.agents => self
                 .timeline_press(app, id, press)
                 .map_err(|why| (Outcome::Rejected, why)),

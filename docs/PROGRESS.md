@@ -12455,3 +12455,14 @@ Reviewed 68 pictures in target/tour-askb-{frame,state}-{cells,pixels}. Both rout
 ## 2027-01-01: A middle click closes a file's tab in a state window (#543)
 
 - It closed a program's tab, the Comments tab and the Task page's, and did nothing on a file's or the Preview's.
+
+## 2027-01-01: Dragging a file's tab in a state window (#544)
+
+- A file's tab goes to another place in its strip, onto a pane, or to a pane of its own beside one, with the bar, the wash
+  and the words the editor has (`cellix_components::tab_drag`, which the editor now draws by too).
+- The order is each window's own, where frames share one. The server keeps the last (`Action::MoveTab`, 1.107) for a new
+  window and the next run.
+- The audit's window (`harness/x test-state`) now does each turn what the server does for a real one. It skipped hints,
+  the map, the Timeline, offers, what the workspace says by itself and comments on their way to an agent, so some of what
+  it counted as missing wasn't.
+- Not yet: a program's tab to another place in its own strip, and the side pane moved under the file by dragging.

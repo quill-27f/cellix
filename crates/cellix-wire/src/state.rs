@@ -1506,6 +1506,9 @@ pub enum Action {
     Git(crate::git::Press),
     /// A file's history under the Explorer (1.107).
     Timeline(crate::timeline::Press),
+    /// A file's tab was dragged before this one's, or after them all (1.107). Each window has
+    /// its own order; the server keeps the last for a new window and the next run.
+    MoveTab(Option<ObjectId>),
     /// The answer to the corner's offer for this file, or the workspace's (1.107).
     Offer(crate::offer::Answer),
     /// The rows this window has for the file's map; 0 for none (1.107).
