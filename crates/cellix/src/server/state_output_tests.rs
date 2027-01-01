@@ -134,3 +134,40 @@ fn a_comment_on_output_in_a_state_window_keeps_it_and_the_places_it_names() {
         "{text}"
     );
 }
+
+/// A selection from a line's start is often begun in the air before it, which is the
+/// program's as on frames, not the file's beside it.
+#[test]
+fn a_selection_begun_in_the_air_before_a_state_windows_output_takes_its_line() {
+    let (_dir, mut core, mut a) = failing(true);
+    let (x, y) = find(&a, "BOOM failed");
+    // Lets go of what's selected, and the file takes the keyboard.
+    mouse(&mut a, MouseKind::Left, (x + 20, y + 6));
+    mouse(&mut a, MouseKind::Up, (x + 20, y + 6));
+    a.press_tab("beta.rs");
+    settle(&mut core, &mut [&mut a]);
+    mouse(&mut a, MouseKind::Left, (x - 1, y));
+    mouse(&mut a, MouseKind::Drag, (x + 10, y));
+    mouse(&mut a, MouseKind::Up, (x + 10, y));
+    // Copied as it's let go of, as in any terminal, and said.
+    assert_eq!(a.copied.last().map(String::as_str), Some("BOOM failed"));
+    assert_eq!(a.state.window.said.as_deref(), Some("Copied"));
+    // Shift+click takes its end further; a plain click copies nothing.
+    for kind in [MouseKind::Left, MouseKind::Up] {
+        a.input(Input::Mouse {
+            kind,
+            x: f32::from(x + 1) + 0.5,
+            y: f32::from(y + 1) + 0.5,
+            steps: 1,
+            mods: cellix_wire::Mods {
+                shift: true,
+                ..Default::default()
+            },
+        });
+    }
+    assert_eq!(a.copied.last().map(String::as_str), Some("BOOM failed\nat"));
+    let copies = a.copied.len();
+    mouse(&mut a, MouseKind::Left, (x + 3, y + 1));
+    mouse(&mut a, MouseKind::Up, (x + 3, y + 1));
+    assert_eq!(a.copied.len(), copies);
+}

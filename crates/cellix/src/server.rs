@@ -3789,6 +3789,8 @@ mod state_ports_tests;
 #[cfg(test)]
 mod state_problems_tests;
 #[cfg(test)]
+mod state_program_find_tests;
+#[cfg(test)]
 mod state_program_tests;
 #[cfg(test)]
 mod state_question_tests;

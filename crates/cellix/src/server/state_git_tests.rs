@@ -130,6 +130,8 @@ fn a_state_window_opens_a_files_history_and_compares_it_as_it_is() {
     let text = a.grid.text();
     assert!(text.contains("earlier \u{2194} working copy"), "{text}");
     assert!(text.contains("old();") && text.contains("typed"), "{text}");
+    assert!(text.contains("That's every difference."), "{text}");
+    assert!(text.contains("Reviewing 1 file"), "{text}");
     run(&mut core, &mut a, Command::CloseTab);
     a.key(Key::Char('a'), true);
     a.key(Key::Char('c'), true);

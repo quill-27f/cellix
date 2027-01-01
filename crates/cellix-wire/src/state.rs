@@ -85,6 +85,9 @@ pub const COMMAND_AT_SINCE: u16 = 107;
 
 /// Answer F8 in the document this window is watching.
 pub const STEP_PROBLEM_SINCE: u16 = 59;
+/// The first minor whose server finds in a program with the file's switches (`Action::Search`),
+/// and again as it prints.
+pub const PROGRAM_SEARCH_SINCE: u16 = 107;
 /// Tagged language-server definitions from this window's caret.
 pub const DEFINITION_SINCE: u16 = 60;
 /// Tagged results of a window's own workspace search.

@@ -1,7 +1,7 @@
 //! A press belongs to the file, pane and range the person saw. A draw might
 //! already have a different selection by the time the press arrives.
 use cellix_input::Command;
-use cellix_render::Grid;
+use cellix_render::{Grid, Rect};
 use cellix_wire::state::ObjectId;
 
 use super::{Out, Place, Window};
@@ -102,6 +102,7 @@ impl Window {
         if self.ask.is_some()
             || self.comments.writing.is_some()
             || !self.side.focused
+            || self.finds_in_output()
             || replica.minor < cellix_wire::ask::SINCE
         {
             return None;
@@ -109,6 +110,17 @@ impl Window {
         let area = self.layout().side?.body;
         let part = (self.programs.iter()).find(|p| Some(p.id) == self.side.active)?;
         let cells = self.program_cells(replica, part.id, area);
+        let area = self.under_find(replica, part.id, area);
+        // The pair stands by the pane's last column, which a program is kept out of.
+        let side = self.layout().side?;
+        let area = if self.side.group_rects(side).is_empty() {
+            Rect {
+                w: side.screen().w,
+                ..area
+            }
+        } else {
+            area
+        };
         let (output, [from, to]) = part.selected_output(replica, cells)?;
         let zoom = self.program_zoom(replica, part.id);
         let rows = part.shown_rows(replica, cells);

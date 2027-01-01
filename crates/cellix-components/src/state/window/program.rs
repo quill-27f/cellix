@@ -123,6 +123,8 @@ pub struct ProgramPart {
     watched: Option<(u32, Lines)>,
     /// The match Find is on, of those the replica holds.
     found_at: Option<usize>,
+    /// That match, and whether it was the newest then.
+    on: Option<(Found, bool)>,
 }
 
 impl ProgramPart {
@@ -237,6 +239,11 @@ impl ProgramPart {
                 blinks: c.blinks,
             });
         terminal::draw_rows(grid, area, prog.head.columns, &rows, &look, mark, cursor);
+        if let Some(on) = found_at.and_then(|at| found.get(at)) {
+            let row = i64::from(on.line) - i64::from(top);
+            let row = i32::try_from(row).unwrap_or(-1);
+            terminal::ring_match(grid, area, (row, on.column, on.columns), theme);
+        }
         self.draw_pictures(prog, theme, area, top, grid);
     }
 
@@ -439,7 +446,10 @@ impl ProgramPart {
                 if to_program {
                     let column = (x.max(0.0) as u16).saturating_sub(area.x);
                     let row = (y.max(0.0) as u16).saturating_sub(area.y);
-                    let fine = (x - f32::from(area.x), y - f32::from(area.y));
+                    let fine = (
+                        (x - f32::from(area.x)).max(0.0),
+                        (y - f32::from(area.y)).max(0.0),
+                    );
                     for _ in 0..(*steps).max(1) {
                         said.push(Said::Act(Action::Mouse {
                             kind: *kind,
@@ -464,7 +474,9 @@ impl ProgramPart {
                     match kind {
                         MouseKind::Left => {
                             self.selecting = true;
-                            self.selection = Some((at, at));
+                            // Shift ends the one there is where it lands, as in any terminal.
+                            let from = self.selection.filter(|_| mods.shift);
+                            self.selection = Some((from.map_or(at, |(from, _)| from), at));
                         }
                         MouseKind::Drag if self.selecting => {
                             if let Some((_, end)) = &mut self.selection {
@@ -476,6 +488,8 @@ impl ProgramPart {
                             if let Some((_, end)) = &mut self.selection {
                                 *end = at;
                             }
+                            // What's selected here is copied as it's let go of.
+                            said.extend(self.picked(prog, replica).map(Said::Clipboard));
                         }
                         _ => {}
                     }
@@ -563,9 +577,23 @@ impl ProgramPart {
             (Some(0), false) => last,
             (Some(at), false) => at.min(last + 1) - 1,
         };
+        self.show_found(prog, area, at);
+        self.watch(replica, area)
+            .map(Said::Watch)
+            .into_iter()
+            .collect()
+    }
+
+    /// Goes to the match `at`, scrolled to where it's out of view.
+    fn show_found(&mut self, prog: &Prog, area: Rect, at: usize) {
+        let Some(found) = found_of(prog).get(at) else {
+            self.found_at = None;
+            self.on = None;
+            return;
+        };
         self.found_at = Some(at);
-        let line = found[at].line;
-        let top = self.top(prog);
+        self.on = Some((*found, at + 1 == found_of(prog).len()));
+        let (line, top) = (found.line, self.top(prog));
         if line < top || line >= top + u32::from(area.h) {
             let screen = prog.screen().start;
             let wanted = line
@@ -573,10 +601,53 @@ impl ProgramPart {
                 .clamp(prog.numbered().start, screen);
             self.back = screen - wanted;
         }
-        self.watch(replica, area)
-            .map(Said::Watch)
-            .into_iter()
-            .collect()
+    }
+
+    /// Takes what Find found now: on the newest for words just typed, else still on the match it
+    /// was on, or on the newest now where that was. Gives how many there are, and which it's on.
+    pub(super) fn take_found(
+        &mut self,
+        replica: &Replica,
+        area: Rect,
+        fresh: bool,
+    ) -> Option<(usize, usize)> {
+        let prog = replica.program(self.id)?;
+        let found = found_of(prog);
+        let last = found.len().saturating_sub(1);
+        let on = self.on.as_ref().filter(|(_, newest)| !fresh && !newest);
+        match on.and_then(|(on, _)| found.iter().position(|f| f == on)) {
+            // Where it was, and so is the view, which the person may have scrolled since.
+            Some(at) => self.found_at = Some(at),
+            None if !fresh
+                && self
+                    .on
+                    .as_ref()
+                    .is_some_and(|(f, _)| found.last() == Some(f)) =>
+            {
+                self.found_at = Some(last);
+            }
+            None => self.show_found(prog, area, last),
+        }
+        Some((found.len(), self.found_at.unwrap_or(0)))
+    }
+
+    /// The match Find is on, as how many it found and which it is.
+    pub(super) fn found_now(&self, replica: &Replica) -> (usize, usize) {
+        let count = replica.program(self.id).map_or(0, |p| found_of(p).len());
+        (count, self.found_at.unwrap_or(0))
+    }
+
+    /// The row of the area that match stands in.
+    pub(super) fn found_row(&self, replica: &Replica) -> Option<u32> {
+        let prog = replica.program(self.id)?;
+        let line = found_of(prog).get(self.found_at?)?.line;
+        line.checked_sub(self.top(prog))
+    }
+
+    /// Lets go of the match Find was on.
+    pub(super) fn leave_found(&mut self) {
+        self.found_at = None;
+        self.on = None;
     }
 
     /// Back at the screen, nothing selected: as a key to the program leaves a terminal.
@@ -641,6 +712,13 @@ impl ProgramPart {
                 text.trim_end().to_string()
             })
             .collect()
+    }
+
+    /// What a release copies: more than the one letter a click leaves, and all of it held.
+    fn picked(&self, prog: &Prog, replica: &Replica) -> Option<String> {
+        let (from, to) = self.ordered()?;
+        let held = (from.1..=to.1).all(|line| prog.line(line).is_some());
+        (from != to && held).then(|| self.selected(replica))?
     }
 
     /// The text selected, as far as it's held: one line to a line, each without what its

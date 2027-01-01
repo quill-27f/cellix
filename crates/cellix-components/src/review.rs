@@ -1495,6 +1495,8 @@ impl<K: Copy> View<K> {
             return match page.heading {
                 "IN THIS COMMIT" if listed => "That's every change in this commit.",
                 "IN THIS STASH" if listed => "That's every change in this stash.",
+                // What's only to read has all its files here.
+                "COMPARED" if page.offers == Offers::Nothing => "That's every difference.",
                 _ => "End of this file's changes.",
             }
             .to_string();

@@ -30417,6 +30417,20 @@
     "passes": true
   },
   {
+    "id": "state-program-find",
+    "milestone": 17,
+    "title": "Find looks through a program's output in a state window, and keeps its place as the program prints (#547)",
+    "test": "find_looks_through_a_program_in_a_state_window_and_keeps_its_place_as_it_prints",
+    "passes": true
+  },
+  {
+    "id": "state-output-air",
+    "milestone": 17,
+    "title": "A selection begun in the air before a program's output in a state window takes its line (#546)",
+    "test": "a_selection_begun_in_the_air_before_a_state_windows_output_takes_its_line",
+    "passes": true
+  },
+  {
     "id": "state-rename",
     "milestone": 17,
     "title": "Rename Symbol changes open and closed files from a state window (#529)",

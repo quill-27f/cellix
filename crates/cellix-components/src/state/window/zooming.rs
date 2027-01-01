@@ -65,6 +65,7 @@ impl Window {
     /// `body` in the cells of the program `id` shown there: from the same corner, as many as
     /// fit at its size.
     pub(super) fn program_cells(&self, replica: &Replica, id: ObjectId, body: Rect) -> Rect {
+        let body = self.under_find(replica, id, body);
         let size = (body.w, body.h);
         if size.0 == 0 || size.1 == 0 {
             return body;
@@ -80,6 +81,7 @@ impl Window {
         (id, body): (ObjectId, Rect),
         (x, y): (f32, f32),
     ) -> (f32, f32) {
+        let body = self.under_find(replica, id, body);
         let scale = 100.0 / f32::from(self.program_zoom(replica, id));
         let from = |v: f32, start: u16| f32::from(start) + (v - f32::from(start)) * scale;
         (from(x, body.x), from(y, body.y))
@@ -95,6 +97,17 @@ impl Window {
         grid: &mut Grid,
     ) {
         let percent = self.program_zoom(replica, part.id);
+        let focused = focused && !self.finds_in_output();
+        let whole = body;
+        let body = self.under_find(replica, part.id, whole);
+        if body.h < whole.h {
+            // The rows over it, behind the bar.
+            let style = Style {
+                bg: look.theme.sidebar.bg,
+                ..look.theme.text
+            };
+            grid.fill(whole, style);
+        }
         if percent == zoom::NORMAL || body.w == 0 || body.h == 0 {
             part.draw(look, replica, body, focused, grid);
             return;

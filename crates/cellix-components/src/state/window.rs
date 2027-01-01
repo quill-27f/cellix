@@ -3034,6 +3034,14 @@ impl Window {
             out.extend(self.watch(replica));
             return out;
         }
+        // Find's bar over the side pane's program, before the program's own input.
+        if self.over_output().is_some()
+            && let Some(mut out) = self.find_input(replica, input, measure)
+        {
+            self.clamp(replica);
+            out.extend(self.watch(replica));
+            return out;
+        }
         // The side pane's, after the question's and the palette's, before the editor's.
         if let Some(mut out) = self.side_input(replica, input, measure) {
             self.lay_out();
@@ -3267,6 +3275,15 @@ impl Window {
         {
             return self.key_command(replica, cellix_input::Command::CommandPalette);
         }
+        // Find looks through the program with the keyboard, as on frames.
+        if self.side.focused
+            && self.side.active.is_some()
+            && let Input::Key { key, mods, .. } = input
+            && self.bindings.command(cellix_wire::key_event(*key, *mods))
+                == Some(cellix_input::Command::FindInFile)
+        {
+            return Some(self.open_find(replica));
+        }
         match input {
             Input::Mouse { kind, x, y, .. } if self.drag_held(replica, *kind, *x, *y) => {
                 return Some(Vec::new());
@@ -3385,7 +3402,9 @@ impl Window {
                             self.side.held = Some((id, crate::tab_drag::Held::new(at)));
                             Some(Vec::new())
                         }
-                        _ if over_body => {
+                        // The air beside a program's first and last column is its too: a
+                        // selection from a line's start is often begun there.
+                        _ if over_body || (!on_groups && area.beside_body(at)) => {
                             self.side.focused = true;
                             Some(self.send_to_program(replica, input, area.body))
                         }
@@ -4421,7 +4440,10 @@ impl Window {
                     self.send(id, 0, action)
                 }
                 Said::Watch(watch) => Out::Send(ClientMsg::Watch(watch)),
-                Said::Clipboard(text) => Out::Clipboard(text),
+                Said::Clipboard(text) => {
+                    self.said = Some("Copied".into());
+                    Out::Clipboard(text)
+                }
             })
             .collect()
     }

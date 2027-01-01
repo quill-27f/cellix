@@ -12490,3 +12490,27 @@ written, whose message covered the words it looks for, so it now waits for the r
   many columns and rows as fit, and a press, a selection, a link and the buttons by selected output are where it's drawn.
 - Not yet: a program is told the window's own cell in pixels, so a picture it draws while zoomed is scaled rather than sharp;
   an agent's chat keeps the interface's size; and a file's zoom isn't kept over a restart.
+
+## 2027-01-01: Find in a terminal of a state window (#547)
+
+- Ctrl+F with the keyboard in a program's tab opens the editor's bar over it, with the same switches, steps and room made
+  over a covered match, which both now share (`find::lift`, `find::clear_beside`). The server keeps the search with the
+  program and looks again as it prints (`Action::Search` on a program, 1.107); Find stays on the match it was on, or on
+  the newest where it was on that.
+- An agent that keeps its own screen has no scrollback, so its transcript opens instead, as in the editor. The bar isn't
+  opened over that page yet: Ctrl+F again does.
+- `the_agents_icon_signals_a_waiting_question_without_covering_its_antenna` looked for a state window's icon in the left
+  rail, where it no longer is; it now looks where the editor's stands.
+
+## 2027-01-01: What a design review of the state window's pictures found
+
+- A comparison (Git: Compare With) ended with "End of this file's changes." and had no "Reviewing 1 file" at the foot; both
+  say what the editor says now. Review had no button to hide the sidebar, or to show it again once hidden.
+- The comparison's name is grey there and purple in the editor: that's the editor's slip, which draws this one page as a
+  terminal of cells would.
+- Still missing: Save to Local and Receive Files in the Explorer's menu.
+- A drag begun in the air just before a terminal's first column selected nothing in a state window and gave the file the
+  keyboard: that air is the program's, as in the editor. 108-terminal-ask's picture showed it.
+- What's selected in a terminal of a state window is copied as it's let go of, as in the editor, and Shift+click takes its
+  end further. Find's bar and the buttons by selected output stood a column left of the editor's, and the match Find is
+  on had no outline (`terminal::ring_match`, now shared).

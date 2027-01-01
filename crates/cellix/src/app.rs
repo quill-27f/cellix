@@ -287,9 +287,6 @@ use crate::find::{BUTTON as FIND_BUTTON, CHEVRON as FIND_CHEVRON, NAMES as FIND_
 use crate::find::{
     SWITCHES_WIDTH, query_input as find_query, replacement_input as find_replacement,
 };
-/// Columns beside the Find bar over the pane narrow enough to be cleared rather than show
-/// the ends of what's under it.
-const FIND_SLIVER: u16 = 4;
 const CONFIRM_WIDTH: u16 = dialog::WIDTH;
 
 /// What a question about a marked record says in a window too small to show where it may run.
@@ -13178,35 +13175,7 @@ impl App {
         let Some(row) = self.dock.session().and_then(Session::found_row) else {
             return 0;
         };
-        // The bar stands a row under the screen's top, which it leaves in sight.
-        let bar = self.find_bar();
-        let covered = bar.bottom().saturating_sub(screen.y);
-        // Where the match's row is drawn, in the window's rows: zoomed, a program's rows are
-        // smaller or larger than the window's, and compared row for row, one drawn under the
-        // bar was taken to be clear of it (Codex, batch 7's review, 9).
-        let zoom = self.program_zoom();
-        let scale = f32::from(zoom) / 100.0;
-        let (top, foot) = (row as f32 * scale, (row + 1) as f32 * scale);
-        let under = foot > f32::from(bar.y.saturating_sub(screen.y)) && top < f32::from(covered);
-        if !under {
-            return 0;
-        }
-        // Drawn that much lower, whether the match's row is still drawn: the program keeps its
-        // rows, and those past the screen's foot aren't. On a terminal four rows high the bar
-        // and its air left one row, and the match on the second was cut off.
-        let fits = |lift: u16| {
-            lift < screen.h
-                && row < i32::from(Self::program_size((screen.w, screen.h - lift), zoom).1)
-        };
-        // Lower by as much as clears the bar with `air` rows under it.
-        let clear = |air: u16| (f32::from(covered + air) - top).ceil().max(0.0) as u16;
-        // The whole screen under the bar and a row of air: right under, the panel's foot was
-        // 7 px over a "$" (ui-expert, 108-terminal-find-first). Else just the match, with its
-        // air, or, where even that doesn't fit, right under the bar.
-        [covered + 1, clear(1), clear(0)]
-            .into_iter()
-            .find(|&lift| fits(lift))
-            .unwrap_or(0)
+        crate::find::lift(screen, self.find_bar(), row, self.program_zoom())
     }
 
     /// Where the terminal in front is drawn and pressed: its screen, less the rows Find's
@@ -13245,19 +13214,7 @@ impl App {
         // count showed in the column before it. After it the sheet's line stands in the last
         // column, which a cover would take away with them.
         if let Some(screen) = self.dock_screen().filter(|_| self.find_on_pane()) {
-            let left = area.x.saturating_sub(screen.x);
-            let right = screen.right().saturating_sub(area.right());
-            for y in area.y..area.bottom() {
-                if left > 0 && left < FIND_SLIVER {
-                    grid.fill(Rect::new(screen.x, y, left, 1), theme.sidebar);
-                    let (x, w) = (f32::from(screen.x), f32::from(left));
-                    let ground = Bounds::cells(x, f32::from(y), w, 1.0);
-                    grid.panel(ground, 0, Some(theme.sidebar.bg), None);
-                }
-                if right > 0 && right < FIND_SLIVER {
-                    grid.fill(Rect::new(area.right(), y, right, 1), theme.sidebar);
-                }
-            }
+            crate::find::clear_beside(grid, screen, area, theme);
         }
         let look = (self.view.measure.as_ref(), theme);
         let count = find.count_label();
@@ -15900,6 +15857,21 @@ impl App {
             .map(|(id, _)| id.clone())
             .unwrap_or_default();
         self.open_transcript_file(&name, &id, source);
+    }
+
+    /// The chat of the agent `id` opened as a page, by its identity on the state route. None
+    /// where there's none to open yet, which the bar says.
+    pub(crate) fn state_open_transcript(
+        &mut self,
+        id: cellix_wire::state::ObjectId,
+    ) -> Option<cellix_wire::state::ObjectId> {
+        let index = (self.dock.sessions.iter()).position(|s| s.object == id)?;
+        self.open_transcript(Some(index));
+        let session = &self.dock.sessions[index];
+        let (chat, _) = session.transcript.as_ref()?;
+        let name = crate::transcript::page_name(&session.name, chat);
+        let page = crate::transcript::page_file(self.workspace.root(), &name);
+        self.state_id_of(&page)
     }
 
     /// Opens a transcript, written as a page and followed as it grows, while it's small
@@ -62854,7 +62826,8 @@ def held():
         let (_, first) = find(&screen(&app), "BOOM failed");
         // A state window names the line by its number, and the command is found by it.
         let id = app.dock.session().unwrap().object;
-        let (epoch, found) = app.state_program_find(id, "BOOM failed").unwrap();
+        let options = cellix_core::pattern::Options::default();
+        let (epoch, found) = app.state_program_find(id, "BOOM failed", options).unwrap();
         let line = found.last().unwrap().line;
         let printed = |epoch| app.state_session(id).unwrap().command_of(epoch, line);
         assert_eq!(printed(epoch).as_deref(), Some(failing));

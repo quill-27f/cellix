@@ -673,13 +673,14 @@ impl App {
         &self,
         id: ObjectId,
         query: &str,
+        options: cellix_core::pattern::Options,
     ) -> Result<(u32, Vec<cellix_wire::state::program::Found>), String> {
-        use cellix_core::pattern::{Options, char_ranges};
+        use cellix_core::pattern::char_ranges;
         let session = self.state_session(id).ok_or("That program has closed")?;
         if session.acp.is_some() {
             return Err("Find isn't in this tab".into());
         }
-        let matcher = Options::default().matcher(query)?;
+        let matcher = options.matcher(query)?;
         let lines = session.lines();
         let mut starts = Vec::with_capacity(lines.len());
         let mut at = 0;

@@ -226,6 +226,62 @@ pub fn bar_area(screen: Rect, end: u16, replacing: bool) -> Rect {
     Rect::new(x, screen.y + 1, width, if replacing { 2 } else { 1 })
 }
 
+/// Columns beside the bar too few for what's under it to read as anything.
+const SLIVER: u16 = 4;
+
+/// Clears the column or two a pane narrower than the bar leaves of what's under it either side:
+/// the ends of a terminal's line stuck out of it. Before the bar, what's painted there is covered
+/// too, as a list's words are. After it the sheet's line stands in the last column, which a cover
+/// would take away with them.
+pub fn clear_beside(grid: &mut Grid, screen: Rect, area: Rect, theme: &Theme) {
+    let left = area.x.saturating_sub(screen.x);
+    let right = screen.right().saturating_sub(area.right());
+    for y in area.y..area.bottom() {
+        if left > 0 && left < SLIVER {
+            grid.fill(Rect::new(screen.x, y, left, 1), theme.sidebar);
+            let (x, w) = (f32::from(screen.x), f32::from(left));
+            let ground = Bounds::cells(x, f32::from(y), w, 1.0);
+            grid.panel(ground, 0, Some(theme.sidebar.bg), None);
+        }
+        if right > 0 && right < SLIVER {
+            grid.fill(Rect::new(area.right(), y, right, 1), theme.sidebar);
+        }
+    }
+}
+
+/// Rows a terminal in `screen` is drawn lower while the match Find is on, in the program's `row`
+/// at `zoom` percent, would be under the `bar`: the rows down to the bar's foot and one of air.
+/// Its program keeps its size, so its last rows are out of sight until Find moves on. Where that
+/// would put the match out of sight too, only as much as keeps it in sight.
+pub fn lift(screen: Rect, bar: Rect, row: i32, zoom: u16) -> u16 {
+    // The bar stands a row under the screen's top, which it leaves in sight.
+    let covered = bar.bottom().saturating_sub(screen.y);
+    // Where the match's row is drawn, in the window's rows: zoomed, a program's rows are smaller
+    // or larger than the window's, and compared row for row, one drawn under the bar was taken
+    // to be clear of it (Codex, batch 7's review, 9).
+    let scale = f32::from(zoom) / 100.0;
+    let (top, foot) = (row as f32 * scale, (row + 1) as f32 * scale);
+    let under = foot > f32::from(bar.y.saturating_sub(screen.y)) && top < f32::from(covered);
+    if !under {
+        return 0;
+    }
+    // Drawn that much lower, whether the match's row is still drawn: on a terminal four rows
+    // high the bar and its air left one row, and the match on the second was cut off.
+    let fits = |lift: u16| {
+        let room = (screen.w, screen.h.saturating_sub(lift));
+        lift < screen.h && row < i32::from(crate::zoom::program_size(room, zoom).1)
+    };
+    // Lower by as much as clears the bar with `air` rows under it.
+    let clear = |air: u16| (f32::from(covered + air) - top).ceil().max(0.0) as u16;
+    // The whole screen under the bar and a row of air: right under, the panel's foot was 7 px
+    // over a "$" (ui-expert, 108-terminal-find-first). Else just the match, with its air, or,
+    // where even that doesn't fit, right under the bar.
+    [covered + 1, clear(1), clear(0)]
+        .into_iter()
+        .find(|&lift| fits(lift))
+        .unwrap_or(0)
+}
+
 /// The bar's parts: the field, where the switches start inside it, and where the count and
 /// then the buttons start. A chevron stands before the field where there's something to
 /// replace, and the replace row's field is as wide, with its two buttons straight after.

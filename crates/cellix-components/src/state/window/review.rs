@@ -458,6 +458,12 @@ impl Window {
             ),
             look.theme.border,
         );
+        // Desktop has the button in its own bar.
+        let row = if self.foot.framed {
+            self.draw_sidebar_button(grid, look, row)
+        } else {
+            row
+        };
         let tab = tabs::draw_page(grid, look, row, "Review", Icon::Git);
         let close = tab.right().saturating_sub(3).max(tab.x);
         let close = Rect::new(close, tab.y, tab.right() - close, 1);
@@ -679,6 +685,11 @@ impl Window {
                     "Reviewing {}",
                     counted(view.changes.len() + elsewhere, "file")
                 )
+            }
+            // A comparison, a commit or the like has all its files listed. The tree's from a
+            // server that sends one file's page alone may have others.
+            Some(page) if page.offers == Offers::Nothing || view.changes.len() > 1 => {
+                format!("Reviewing {}", counted(view.changes.len(), "file"))
             }
             _ => String::new(),
         }

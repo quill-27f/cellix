@@ -249,24 +249,32 @@ fn a_state_windows_program_zooms_with_the_file_in_front() {
     });
     let id = a.state.replica.shell.programs[0].id;
     let columns = |core: &Core| core.app().state_session(id).unwrap().program_head().columns;
+    // A window sizes the programs once it's used one.
+    a.press_tab("Build");
+    a.typed("x");
+    settle(&mut core, &mut [&mut a]);
     let was = columns(&core);
     a.press_tab("notes.txt");
-    for _ in 0..2 {
-        by_name(&mut core, &mut a, "Zoom In");
-    }
+    // 110%, the most the code's rows hold here.
+    by_name(&mut core, &mut a, "View: Zoom In");
     settle_until(&mut core, &mut [&mut a], |_| true);
     a.draw();
-    assert!(a.grid.text().contains("Zoom 125%"), "{}", a.grid.text());
-    assert_eq!(columns(&core), was * 4 / 5);
+    // The bar has no room for the size beside the pane, so the program's columns tell it.
+    let said = a.state.window.said.clone();
+    assert_eq!(
+        columns(&core),
+        was * 100 / 110,
+        "{was} columns before; {said:?}"
+    );
     let (x, y, size) = at(&a, "FIND");
     assert!(size > 100, "{size}");
     // From its first letter to its last, at the size they're drawn.
-    let wide = 1.25;
+    let wide = 1.1;
     mouse(&mut a, MouseKind::Left, (x + 0.2, y), false);
     mouse(&mut a, MouseKind::Drag, (x + wide * 3.5, y), false);
     mouse(&mut a, MouseKind::Up, (x + wide * 3.5, y), false);
     a.draw();
-    assert!(a.grid.text().contains("Comment"), "{}", a.grid.text());
+    assert!(painted(&a, "Comment").is_some(), "{}", text_of(&a.grid));
     a.input(Input::Key {
         key: Key::Char('c'),
         mods: Mods {
@@ -277,7 +285,7 @@ fn a_state_windows_program_zooms_with_the_file_in_front() {
         repeat: false,
     });
     assert_eq!(a.copied.last().map(String::as_str), Some("FIND"));
-    by_name(&mut core, &mut a, "Reset Zoom");
+    by_name(&mut core, &mut a, "View: Reset Zoom");
     settle(&mut core, &mut [&mut a]);
     assert_eq!(columns(&core), was);
 }

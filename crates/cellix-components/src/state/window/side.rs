@@ -79,6 +79,12 @@ impl SideArea {
         Rect::new(x, self.body.y, self.tabs.right() - x, self.body.h)
     }
 
+    /// Whether `at` is in the air at either side of the body, level with its rows.
+    pub(super) fn beside_body(self, (x, y): (u16, u16)) -> bool {
+        (self.tabs.x..self.tabs.right()).contains(&x)
+            && (self.body.y..self.body.bottom()).contains(&y)
+    }
+
     /// The frame's dock_screen. Only the PTY leaves out the last
     /// column on pixels. Lists and pictures supply their own inset.
     pub(super) fn screen(self) -> Rect {
