@@ -12483,3 +12483,10 @@ written, whose message covered the words it looks for, so it now waits for the r
   project's places it names; Comment keeps the same.
 - The window sends the words it shows selected, with the line they start on (`ask::Output`, 1.107), so a program that goes
   on printing doesn't change what was asked about. Words scrolled past what the window holds aren't in it, as with Copy.
+
+## 2027-01-01: Programs zoom in a state window (#524)
+
+- A program in the side pane is set at the size of the file in front, or at its own with none, as in the editor. Each has as
+  many columns and rows as fit, and a press, a selection, a link and the buttons by selected output are where it's drawn.
+- Not yet: a program is told the window's own cell in pixels, so a picture it draws while zoomed is scaled rather than sharp;
+  an agent's chat keeps the interface's size; and a file's zoom isn't kept over a restart.

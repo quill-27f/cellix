@@ -390,6 +390,8 @@ pub struct Window {
     pub foot: Foot,
     /// Where the foot's items stood when it was last drawn.
     foot_spots: FootSpots,
+    /// The size of the side pane's programs while no file is in front, in percent.
+    program_zoom: u16,
     zoom_spot: zooming::Spot,
     /// The status row's paint in the grid it was last drawn into, which a client raises
     /// with its bar's, as it raises a frame window's (#153).
@@ -559,6 +561,7 @@ impl Window {
             review: ReviewPart::default(),
             foot: Foot::default(),
             foot_spots: FootSpots::default(),
+            program_zoom: crate::zoom::NORMAL,
             zoom_spot: None,
             foot_paint: (0, 0),
             bindings: crate::keys::Bindings::default(),
@@ -1360,6 +1363,10 @@ impl Window {
         let shown = (self.layout().side)
             .map(|area| self.side.in_view(area, programs))
             .unwrap_or_default();
+        // Each in its own cells.
+        let shown: Vec<_> = (shown.into_iter())
+            .map(|(id, body)| (id, self.program_cells(replica, id, body)))
+            .collect();
         let (mut out, mut sized) = (Vec::new(), Vec::new());
         for part in &mut self.programs {
             let body = shown.iter().find(|(id, _)| *id == part.id);
@@ -1832,7 +1839,7 @@ impl Window {
                 (self.programs.iter()).find(|p| Some(p.id) == self.side.active)
             {
                 if !grouped {
-                    part.draw(look, replica, area.body, self.side.focused, grid);
+                    self.draw_program(look, replica, (part, area.body), self.side.focused, grid);
                 }
                 // Under the tabs' line, which was drawn first here.
                 if !grouped
@@ -3453,7 +3460,15 @@ impl Window {
                 }
             };
         }
-        let said = part.input(replica, input, body);
+        let cells = self.program_cells(replica, id, body);
+        let mut input = input.clone();
+        if let Input::Mouse { x, y, .. } = &mut input {
+            (*x, *y) = self.program_point(replica, (id, body), (*x, *y));
+        }
+        let Some(part) = self.programs.iter_mut().find(|p| p.id == id) else {
+            return Vec::new();
+        };
+        let said = part.input(replica, &input, cells);
         self.program_out(id, said)
     }
 
@@ -4297,7 +4312,11 @@ impl Window {
     fn named_at(&self, replica: &Replica, x: f32, y: f32) -> Option<Named> {
         let body = self.layout().side?.body;
         let part = (self.programs.iter()).find(|p| Some(p.id) == self.side.active)?;
-        part.named_at(replica, body, x, y)
+        if !body.contains(x.max(0.0) as u16, y.max(0.0) as u16) {
+            return None;
+        }
+        let (x, y) = self.program_point(replica, (part.id, body), (x, y));
+        part.named_at(replica, self.program_cells(replica, part.id, body), x, y)
     }
 
     /// Opens what a program's output names. A server from 1.33 reads a file from the

@@ -30410,6 +30410,13 @@
     "passes": true
   },
   {
+    "id": "state-program-zoom",
+    "milestone": 17,
+    "title": "A program in a state window's side pane zooms with the file in front, and a press lands where it's drawn (#524)",
+    "test": "a_state_windows_program_zooms_with_the_file_in_front",
+    "passes": true
+  },
+  {
     "id": "state-rename",
     "milestone": 17,
     "title": "Rename Symbol changes open and closed files from a state window (#529)",

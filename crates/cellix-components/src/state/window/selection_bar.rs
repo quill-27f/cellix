@@ -69,6 +69,32 @@ impl Part {
     }
 }
 
+/// A zoomed program's rows as the screen's `height` rows are covered by them, a letter where any
+/// of its letters is drawn.
+fn on_screen(rows: &[String], zoom: u16, height: u16) -> Vec<String> {
+    let scale = f32::from(zoom) / 100.0;
+    let mut screen = vec![Vec::new(); usize::from(height)];
+    let cover = |n: usize| {
+        let (from, to) = (n as f32 * scale, (n + 1) as f32 * scale);
+        from.floor() as usize..to.ceil() as usize
+    };
+    for (y, row) in rows.iter().enumerate() {
+        for (x, _) in row.chars().enumerate().filter(|(_, c)| !c.is_whitespace()) {
+            let columns = cover(x);
+            for line in cover(y) {
+                let Some(line) = screen.get_mut(line) else {
+                    continue;
+                };
+                if line.len() < columns.end {
+                    line.resize(columns.end, ' ');
+                }
+                line[columns.clone()].fill('x');
+            }
+        }
+    }
+    screen.into_iter().map(String::from_iter).collect()
+}
+
 impl Window {
     /// What's selected in the program in front of the side pane, and where its pair stands. It
     /// goes with the pane's focus, so it isn't over the pane while the file is worked on.
@@ -82,8 +108,24 @@ impl Window {
         }
         let area = self.layout().side?.body;
         let part = (self.programs.iter()).find(|p| Some(p.id) == self.side.active)?;
-        let (output, [from, to]) = part.selected_output(replica, area)?;
-        let rows = part.shown_rows(replica, area);
+        let cells = self.program_cells(replica, part.id, area);
+        let (output, [from, to]) = part.selected_output(replica, cells)?;
+        let zoom = self.program_zoom(replica, part.id);
+        let rows = part.shown_rows(replica, cells);
+        // On the screen's rows and columns, which the buttons stand on.
+        let on = |(x, y): (u16, u16)| {
+            let at = |n: u16| (u32::from(n) * u32::from(zoom) / 100) as u16;
+            (
+                at(x).min(area.w.saturating_sub(1)),
+                at(y).min(area.h.saturating_sub(1)),
+            )
+        };
+        let rows = if zoom == crate::zoom::NORMAL {
+            rows
+        } else {
+            on_screen(&rows, zoom, area.h)
+        };
+        let (from, to) = (on(from), on(to));
         Some(OutputOffer {
             program: part.id,
             bar: Layout(look.measure).output_bar((area, &rows), (from, to), true),

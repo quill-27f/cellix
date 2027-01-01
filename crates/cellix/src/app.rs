@@ -18303,10 +18303,8 @@ impl App {
             .map_or(self.view.program_zoom, Editor::zoom_shown)
     }
 
-    fn program_size((cols, rows): (u16, u16), zoom: u16) -> (u16, u16) {
-        let fit =
-            |n: u16| (u32::from(n) * 100 / u32::from(zoom)).clamp(1, u32::from(u16::MAX)) as u16;
-        (fit(cols), fit(rows))
+    fn program_size(cells: (u16, u16), zoom: u16) -> (u16, u16) {
+        crate::zoom::program_size(cells, zoom)
     }
 
     fn draw_program(
