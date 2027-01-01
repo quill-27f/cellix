@@ -150,12 +150,10 @@ impl Window {
 
     /// Whether `id` is shown as its page or as its source, where this window can show either.
     pub(super) fn page_or_source(&self, replica: &Replica, id: ObjectId) -> Option<bool> {
-        let plan = replica.shell.plan.as_deref();
         let tab = replica.shell.tabs.iter().find(|t| t.id == id)?;
         let facts = tab.facts.as_ref()?;
         let can = !self.vim.enabled()
             && !self.remote.wraps(id)
-            && plan.is_none_or(|p| p.document != id)
             && (self.page.documents).is_some_and(|with| with.opens(&tab.path))
             && (!facts.tracking || replica.minor >= cellix_wire::state::MARKED_SINCE)
             && (replica.doc(id)).is_some_and(|d| {
@@ -171,6 +169,20 @@ impl Window {
                     && (!paper || d.paper.is_some())
             });
         can.then_some(facts.writing)
+    }
+
+    /// Whether the page of `id` in the pane with the keyboard is drawn from its `revision`.
+    /// None where it's shown as its source.
+    pub(super) fn page_is_of(
+        &self,
+        replica: &Replica,
+        id: ObjectId,
+        revision: u64,
+    ) -> Option<bool> {
+        self.as_page(replica, id).then(|| {
+            (self.page.open.get(&(self.focus, id)))
+                .is_some_and(|open| open.doc.head.revision == revision)
+        })
     }
 
     pub(super) fn writing_page(&self, replica: &Replica, id: ObjectId) -> bool {

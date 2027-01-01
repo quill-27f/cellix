@@ -12657,6 +12657,8 @@ The `71-state-track-*` scenes wait for the page rather than the source's marks, 
     or Project setup opened Review behind the page: it takes the page's place.
   - Running a cell where Python has no Jupyter offered nothing in a state window: the corner card offers it now, naming the
     command, over that notebook only. Opening a transcript with no agent says to start one first.
+  - A plan that waits for an answer showed as its Markdown source in a state window: it shows as its page, as on frames, and
+    Approve answers only for the version its page was drawn from. Three tests of a plan's wrapped source ask for the source now.
 - Tests changed for what the new window shows by design: a change accepted only once read to its end, a server's window that
   takes state and not frames, each window's own file in front, and Review plan before Approve.
 - Left: files copied on the person's computer and pasted over kitty's SSH aren't fetched there as on frames.

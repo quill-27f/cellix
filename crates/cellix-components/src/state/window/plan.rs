@@ -128,7 +128,8 @@ impl Window {
             && replica.doc(plan.document).is_some_and(|doc| {
                 doc.known
                     && doc.head.revision == plan.revision
-                    && doc.line(self.panes[self.focus].view().top).is_some()
+                    && (self.page_is_of(replica, plan.document, plan.revision))
+                        .unwrap_or_else(|| doc.line(self.panes[self.focus].view().top).is_some())
             })
     }
 
