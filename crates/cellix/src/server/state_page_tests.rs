@@ -1331,3 +1331,40 @@ fn typing_on_a_state_page_starts_after_a_hidden_mark() {
     settle(&mut core, &mut [&mut a]);
     assert_eq!(buffer_text(&core, "README.md"), "# Title\n");
 }
+
+/// Tab goes to a formula's next empty place, as on frames, and doesn't indent in it.
+#[test]
+fn tab_on_a_state_page_walks_a_formulas_empty_places() {
+    let (_dir, mut core, mut a) = opened("x $\\frac{}{}$\n", (120, 40));
+    a.key(Key::End, false);
+    for _ in 0..3 {
+        a.key(Key::Left, false);
+        a.draw();
+    }
+    a.typed("a");
+    a.draw();
+    a.key(Key::Tab, false);
+    a.typed("b");
+    settle(&mut core, &mut [&mut a]);
+    assert_eq!(buffer_text(&core, "README.md"), "x $\\frac{a}{b}$\n");
+}
+
+/// A numbered item deleted on a page leaves the rest counting on, and one undo brings it back
+/// with its number and theirs.
+#[test]
+fn a_numbered_item_deleted_on_a_state_page_renumbers_the_rest() {
+    use cellix_input::Command;
+    let (_dir, mut core, mut a) = opened("1. one\n2. two\n3. three\n", (120, 40));
+    press_word(&mut a, "two");
+    command(&mut a, Command::DeleteLine);
+    settle(&mut core, &mut [&mut a]);
+    assert_eq!(buffer_text(&core, "README.md"), "1. one\n2. three\n");
+    a.draw();
+    assert!(a.grid.text().contains("2. three"));
+    command(&mut a, Command::Undo);
+    settle(&mut core, &mut [&mut a]);
+    assert_eq!(
+        buffer_text(&core, "README.md"),
+        "1. one\n2. two\n3. three\n"
+    );
+}

@@ -3212,3 +3212,33 @@ fn undo_pressed_again_before_the_server_answers_takes_another_step() {
         assert!(buffer_text(&core, name).contains('Z'), "{name}");
     }
 }
+
+/// An agent's write to a file open in a window sends it the lines it changed, not the file
+/// again, and the window's caret stays on its words (#489).
+#[test]
+fn an_agents_write_to_an_open_file_sends_a_window_only_its_changes() {
+    let lines: Vec<String> = (0..600).map(|n| format!("row {n}\n")).collect();
+    let was = lines.concat();
+    let (dir, mut core) = core_with(&[("many.txt", &was)]);
+    let mut a = StateClient::attach(&mut core, (120, 40));
+    settle(&mut core, &mut [&mut a]);
+    a.draw();
+    press_word(&mut a, "row 12");
+    let line = |a: &StateClient| {
+        let window = &a.state.window;
+        window.panes[window.focus].view().caret.0
+    };
+    assert_eq!(line(&a), 12);
+    let held = a.down[0];
+    let now = was.replacen("row 3\n", "new\nnew\nrow 3\n", 1);
+    std::fs::write(dir.path().join("many.txt"), &now).unwrap();
+    settle_until(&mut core, &mut [&mut a], |c| {
+        let window = &c[0].state.window;
+        window.panes[window.focus].view().caret.0 != 12
+    });
+    a.draw();
+    assert!(a.grid.text().contains("new"));
+    assert_eq!(buffer_text(&core, "many.txt"), now);
+    assert_eq!(line(&a), 14);
+    assert!(a.down[0] - held < 2048, "{} bytes", a.down[0] - held);
+}

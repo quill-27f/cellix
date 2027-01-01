@@ -30585,6 +30585,34 @@
     "passes": true
   },
   {
+    "id": "reload-only-changes",
+    "milestone": 17,
+    "title": "An agent's write to an open file edits only the lines it changed: carets keep their words and one undo brings the text back (#489)",
+    "test": "a_reload_edits_only_what_differs_and_carets_keep_their_words",
+    "passes": true
+  },
+  {
+    "id": "state-reload-sends-changes",
+    "milestone": 17,
+    "title": "A window is sent only the changed lines of an open file an agent wrote (#489)",
+    "test": "an_agents_write_to_an_open_file_sends_a_window_only_its_changes",
+    "passes": true
+  },
+  {
+    "id": "state-page-tab-formula",
+    "milestone": 17,
+    "title": "Tab on a state window's page goes to a formula's next empty place (#134)",
+    "test": "tab_on_a_state_page_walks_a_formulas_empty_places",
+    "passes": true
+  },
+  {
+    "id": "state-page-renumber",
+    "milestone": 17,
+    "title": "Deleting a numbered item on a state window's page renumbers the rest (#134)",
+    "test": "a_numbered_item_deleted_on_a_state_page_renumbers_the_rest",
+    "passes": true
+  },
+  {
     "id": "state-rename",
     "milestone": 17,
     "title": "Rename Symbol changes open and closed files from a state window (#529)",

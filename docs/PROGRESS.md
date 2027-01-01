@@ -12596,3 +12596,12 @@ The `71-state-track-*` scenes wait for the page rather than the source's marks, 
   Vim's own paste, as they have Receive Files now.
 - `state_outline_rejects_a_replaced_heading_at_both_ends` typed a heading before the page's hidden `#`, which was the fault
   fixed under #555: it adds its heading below the first.
+
+## 2027-01-01: An agent's write to an open file changes only its lines (#489)
+
+- A reload replaced the whole text: carets stayed at their number of letters, so on other words, and every state window was
+  sent the file again. It is now the edits that differ, by line and within a line, looked for during 60 ms at most. Undo
+  takes them back in one step, and the same bytes written again add no step.
+- `the_journal_replays_every_change_in_bytes` said a reload can't be replayed; it can now.
+- Checked, and no gaps: Tab through a formula's empty places, a numbered list after a deleted item, and the Explorer's Git
+  colours, which already come with Git's answer (#491).

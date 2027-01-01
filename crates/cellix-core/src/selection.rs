@@ -167,6 +167,24 @@ impl Selections {
         self.normalize();
     }
 
+    /// Moves each end with the text, as `inserted` characters took the place of the `removed`
+    /// at `at`. One inside what went stays as far in as the new text goes, and one at `at`
+    /// stays before the new text unless `push`.
+    pub(crate) fn follow(&mut self, at: usize, (removed, inserted): (usize, usize), push: bool) {
+        let moved = |p: usize| match p {
+            p if p < at || p == at && !push => p,
+            p if p >= at + removed => p - removed + inserted,
+            p => at + (p - at).min(inserted),
+        };
+        for s in &mut self.items {
+            let was = s.head;
+            (s.anchor, s.head) = (moved(s.anchor), moved(s.head));
+            if s.head != was {
+                s.goal = None;
+            }
+        }
+    }
+
     fn normalize(&mut self) {
         let primary = self.items[self.primary];
         self.items.sort_by_key(Selection::start);

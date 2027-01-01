@@ -715,6 +715,7 @@ dependencies = [
  "ropey",
  "same-file",
  "serde",
+ "similar",
  "unicode-width",
 ]
 
