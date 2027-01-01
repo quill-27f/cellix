@@ -30417,7 +30417,7 @@
     "passes": true
   },
   {
-    "id": "state-program-find",
+    "id": "state-program-find-bar",
     "milestone": 17,
     "title": "Find looks through a program's output in a state window, and keeps its place as the program prints (#547)",
     "test": "find_looks_through_a_program_in_a_state_window_and_keeps_its_place_as_it_prints",
