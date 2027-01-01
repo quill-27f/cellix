@@ -736,6 +736,9 @@ pub struct Shell {
     /// Changed files on the Git icon, even when Source Control is closed (1.107).
     #[serde(default, skip_serializing_if = "is_zero16")]
     pub changed_files: u16,
+    /// Pages show their lines' numbers, a setting of the machine's (1.107).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub page_numbers: bool,
     /// What Cellix itself waits on, for the foot: a language server, a build, a task (1.107).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub waits: Option<Box<Waits>>,
@@ -1342,6 +1345,9 @@ pub enum Action {
     /// The pane size at launch, before even a short command can print.
     ProjectTask(TaskPress, (u16, u16)),
     OpenRecent(RecentPress),
+    /// The link at this byte of the document, or else the document as a page, in the browser
+    /// (1.107).
+    OpenInBrowser(u64),
     Todo(crate::review::todos::Press),
     EditTodo(crate::review::todos::Edit),
     GiveTodo(Box<crate::review::todos::Give>),

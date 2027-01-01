@@ -282,7 +282,7 @@ impl Window {
                     .ink
                     .iter()
                     .zip(area.y..area.bottom())
-                    .filter_map(|(r, y)| r.selected.map(|(x, _)| (f32::from(x), y)));
+                    .filter_map(|(r, y)| r.selected.map(|(x, _)| (pane.on_screen(x), y)));
                 let first = selected
                     .next()
                     .or_else(|| pane.caret_cell().map(|(x, y)| (f32::from(x), y)));

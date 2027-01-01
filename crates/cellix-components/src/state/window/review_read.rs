@@ -14,6 +14,7 @@ use crate::review::{HunkButton, KeepAt, PageHead, PageLine, RowsRead};
 /// What a press on Keep says when it's not sent.
 pub const TO_THE_END: &str = "Scroll to this change's end first, then press Keep";
 pub const ALL_OF_IT: &str = "Scroll through all of this change first, then press Keep";
+pub const ALL_OF_CHANGE: &str = "Scroll through all of the change first, then accept it";
 pub const JUST_THERE: &str =
     "That change just came there: nothing done, press again once you've read it";
 pub const CHANGED: &str =
@@ -48,6 +49,11 @@ pub struct Read {
     starts: BTreeMap<usize, usize>,
     hunks: usize,
     len: usize,
+    /// Since when the page has been on the screen.
+    since: Option<Instant>,
+    /// The longest it stood there before something covered it, as the palette it's answered
+    /// from does.
+    stood: Duration,
     /// The headers on the screen, each since when it has stood there.
     heads: Vec<(PageHead, Instant)>,
     /// The Keeps the last draw showed ready, each where it stood: one that has moved since is
@@ -65,8 +71,9 @@ impl Read {
     /// What was last drawn is on the screen, at `now`.
     pub fn presented(&mut self, now: Instant) {
         let Some(drawn) = &self.drawn else {
-            self.heads.clear();
-            self.undo = None;
+            let stood = (self.since).map(|since| now.saturating_duration_since(since));
+            self.stood = self.stood.max(stood.unwrap_or_default());
+            self.unseen();
             return;
         };
         if self.of != Some(drawn.of) {
@@ -80,6 +87,7 @@ impl Read {
             return;
         };
         self.undo = drawn.undo;
+        self.since.get_or_insert(now);
         self.rows.presented(drawn.width, &drawn.lines);
         self.starts.extend(drawn.starts.iter().copied());
         (self.hunks, self.len) = (drawn.hunks, drawn.rows);
@@ -97,6 +105,25 @@ impl Read {
     pub fn unseen(&mut self) {
         self.heads.clear();
         self.undo = None;
+        self.since = None;
+    }
+
+    /// How long the page has stood on the screen at `now`, to answer all of it: to accept it,
+    /// once every row of it has been there.
+    pub fn whole(&self, accept: bool, now: Instant) -> Result<Duration, &'static str> {
+        if accept {
+            if self.starts.len() < self.hunks {
+                return Err(ALL_OF_CHANGE);
+            }
+            let missing = |(row, hunk): (&usize, &usize)| self.missing(*hunk, *row).is_some();
+            if self.starts.iter().any(missing) {
+                return Err(ALL_OF_CHANGE);
+            }
+        }
+        let now = (self.since).map(|since| now.saturating_duration_since(since));
+        Some(self.stood.max(now.unwrap_or_default()))
+            .filter(|stood| *stood >= WAIT)
+            .ok_or(JUST_THERE)
     }
 
     /// The first row of hunk `hunk` from its header at `row` that hasn't been read, and whether

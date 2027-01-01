@@ -19,6 +19,7 @@ use crate::look::Look;
 use crate::margin;
 use crate::state::replica::Doc;
 use crate::theme::Theme;
+use crate::zoom;
 
 /// Columns below which a pane keeps its margin small, as the frame route's editor does.
 const NARROW: u16 = 60;
@@ -70,6 +71,13 @@ pub struct Pane {
     shown_match: Option<ShownMatch>,
     text_left: u16,
     text_right: u16,
+    /// Its code goes to its last column, with none left for a scrollbar.
+    full: bool,
+    /// The sizes its documents are asked at, those not at their own.
+    zooms: HashMap<ObjectId, u16>,
+    /// Cells across one of its code's columns as last drawn, zoomed. `text_left`, `hits`,
+    /// `caret` and `ink` are all in those columns, from the area's left edge.
+    scale: Option<f32>,
     /// Source character for each painted cell, including wide glyphs.
     hits: Vec<Vec<usize>>,
     pub(super) ink: Vec<super::selection_bar::CodeRow>,
@@ -170,6 +178,32 @@ impl Pane {
     /// Lets go of what it kept for documents no longer open.
     pub fn keep(&mut self, open: &[ObjectId]) {
         self.views.retain(|id, _| open.contains(id));
+        self.zooms.retain(|id, _| open.contains(id));
+    }
+
+    /// The size `id` is asked at here, in percent of its own.
+    pub(super) fn zoom_asked(&self, id: ObjectId) -> u16 {
+        self.zooms.get(&id).copied().unwrap_or(zoom::NORMAL)
+    }
+
+    pub(super) fn set_zoom(&mut self, id: ObjectId, size: u16) {
+        if size == zoom::NORMAL {
+            self.zooms.remove(&id);
+        } else {
+            self.zooms.insert(id, size);
+        }
+    }
+
+    /// The screen's column, with its fraction, that its code's column `x` is drawn at.
+    pub(super) fn on_screen(&self, x: u16) -> f32 {
+        let left = f32::from(self.area.x);
+        left + (f32::from(x) - left) * self.scale.unwrap_or(1.0)
+    }
+
+    /// Its code's column, with its fraction, that the screen's column `x` shows.
+    fn in_columns(&self, x: f32) -> f32 {
+        let left = f32::from(self.area.x);
+        left + (x - left) / self.scale.unwrap_or(1.0)
     }
 
     /// Rows of text it shows.
@@ -363,6 +397,15 @@ impl Pane {
         let x = |p: Row, c| {
             usize::from(self.text_left) + p.x(doc, c, self.tab_width()).saturating_sub(left)
         };
+        // The bar stands in the screen's columns.
+        let bar = {
+            let (from, to) = (f32::from(bar.x), f32::from(bar.right()));
+            let (from, to) = (
+                self.in_columns(from) as u16,
+                self.in_columns(to).ceil() as u16,
+            );
+            Rect::new(from, bar.y, to.saturating_sub(from), bar.h)
+        };
         for y in bar.y..bar.bottom().min(self.area.bottom()) {
             let row = y - self.area.y;
             let index = top + u32::from(row);
@@ -415,6 +458,90 @@ impl Pane {
         let Some(id) = self.doc else {
             return;
         };
+        let size = self.zoom_asked(id).min(zoom::code_most(look.measure));
+        let zoomed = size != zoom::NORMAL && !look.measure.in_cells();
+        self.scale = zoomed.then(|| zoom::code_scale(size, look.measure));
+        let from = grid.painted_so_far();
+        let Some(scale) = self.scale else {
+            let drawn = self.draw_rows(look, doc, area, (focused, keys, finding), grid);
+            return self.draw_edge(grid, from, drawn, look.theme, id);
+        };
+        // Drawn as it would be in code's own columns, as many as fit short of the scrollbar's,
+        // then moved onto the screen's, as on frames.
+        let edge = 2.min(area.w);
+        let wide = (f32::from(area.w - edge) / scale).floor().max(1.0) as u16;
+        let mut columns = Grid::new(area.x + wide + edge, grid.height(), look.theme.text);
+        (columns.roomy, columns.row_air) = (grid.roomy, grid.row_air);
+        let at = Rect {
+            w: wide + edge,
+            ..area
+        };
+        let drawn = self.draw_rows(look, doc, at, (focused, keys, finding), &mut columns);
+        if focused && keys {
+            grid.cursor = None;
+        }
+        let area = self.area();
+        let text = Rect {
+            w: area.w - edge,
+            ..area
+        };
+        let letters = zoom::code_size(size, look.measure);
+        zoom::blit(grid, &columns, text, (wide, scale), letters);
+        // The caret's line is marked under the scrollbar too.
+        for y in area.y..area.bottom().min(grid.height()) {
+            let bg = columns.cell(at.right() - 1, y).style.bg;
+            let ground = Style {
+                bg,
+                ..look.theme.text
+            };
+            grid.fill(Rect::new(text.right(), y, edge, 1), ground);
+        }
+        self.draw_edge(grid, from, drawn, look.theme, id);
+    }
+
+    /// What's known of its code once its rows, `total` from `top`, are on the screen: the area
+    /// they scroll in, and the scrollbar.
+    fn draw_edge(
+        &self,
+        grid: &mut Grid,
+        from: usize,
+        (total, top): (u32, u32),
+        theme: &Theme,
+        id: ObjectId,
+    ) {
+        let area = self.area();
+        grid.tag_since(
+            from,
+            RegionKind::ScrollArea {
+                content_rows: total,
+                top,
+            },
+            Bounds::cells(
+                f32::from(area.x),
+                f32::from(area.y),
+                f32::from(area.w),
+                f32::from(area.h),
+            ),
+            id,
+        );
+        if let Some(track) = self.track() {
+            scrollbar(grid, track, (total, top), theme, id);
+        }
+    }
+
+    /// Draws its rows in `area`, in its code's own columns, and says how many it has and the
+    /// first it shows.
+    fn draw_rows(
+        &mut self,
+        look: Look,
+        doc: &Doc,
+        area: Rect,
+        (focused, keys, finding): (bool, bool, Option<&super::finding::Finding>),
+        grid: &mut Grid,
+    ) -> (u32, u32) {
+        let Some(id) = self.doc else {
+            return (0, 0);
+        };
         let current = finding.and_then(|f| {
             Some(ShownMatch {
                 id,
@@ -444,6 +571,7 @@ impl Pane {
             area.right()
         };
         self.text_right = right;
+        self.full = right == area.right();
         self.caret = None;
         self.hits.resize_with(usize::from(area.h), Vec::new);
         for row in &mut self.hits {
@@ -496,8 +624,10 @@ impl Pane {
                 }
             }
         }
-        let area = self.area();
-        let track = self.track();
+        let area = Rect {
+            w: area.w,
+            ..self.area()
+        };
         // The caret's line, while the pane has the keyboard, as the frame route marks it.
         let current = focused.then_some(view.caret.0);
         // The brackets the caret touches, and where they're drawn.
@@ -528,7 +658,6 @@ impl Pane {
             fg: theme.disabled,
             ..text_style
         };
-        let from = grid.paint.len();
         let mut marked_line = None;
         let mut spans = Vec::new();
         for row in 0..area.h {
@@ -776,43 +905,37 @@ impl Pane {
                 grid.wash(shape, 10, tint, Some(theme.bracket_ring()));
             }
         }
-        grid.tag_since(
-            from,
-            RegionKind::ScrollArea {
-                content_rows: total,
-                top,
-            },
-            Bounds::cells(
-                f32::from(area.x),
-                f32::from(area.y),
-                f32::from(area.w),
-                f32::from(area.h),
-            ),
-            id,
-        );
-        if let Some(track) = track {
-            scrollbar(grid, track, (total, top), theme, id);
-        }
         self.caret = self.caret.filter(|(x, _)| *x < right);
         if focused && keys {
             grid.cursor = self.caret;
         }
+        (total, top)
     }
 
     /// The column its code starts at, as last drawn.
     pub fn code_column(&self) -> u16 {
-        self.text_left
+        self.on_screen(self.text_left).ceil() as u16
     }
 
     pub(super) fn code_area(&self) -> (Rect, u16) {
-        (self.area(), self.text_left.saturating_sub(self.area.x))
+        (self.area(), self.code_column().saturating_sub(self.area.x))
     }
 
     /// The place in the text at a cell of its area, as last drawn. Beside its line numbers
     /// that's where the row starts, as on frames.
     pub fn place_at(&self, x: u16, y: u16) -> Option<Place> {
+        // The middle of the cell, where zoomed letters don't keep to cells.
+        self.place_near(f32::from(x) + 0.5, y)
+    }
+
+    /// As `place_at`, by a spot within the cell.
+    pub(super) fn place_near(&self, x: f32, y: u16) -> Option<Place> {
         let area = self.area();
-        if !area.contains(x, y) || x >= self.text_right {
+        if !area.contains(x as u16, y) {
+            return None;
+        }
+        let x = self.in_columns(x).max(0.0) as u16;
+        if x >= self.text_right {
             return None;
         }
         let at = y - area.y;
@@ -835,7 +958,7 @@ impl Pane {
     /// The cell the caret is in, as last drawn, while it's in view.
     pub fn caret_cell(&self) -> Option<(u16, u16)> {
         self.doc?;
-        self.caret
+        self.caret.map(|(x, y)| (self.on_screen(x) as u16, y))
     }
 
     pub fn visual_total(&self, lines: u32) -> u32 {
@@ -1056,8 +1179,7 @@ impl Pane {
     /// is wide enough for one.
     pub fn track(&self) -> Option<Rect> {
         let area = self.area();
-        (self.doc.is_some() && self.text_right < area.right())
-            .then(|| Rect::new(area.right() - 1, area.y, 1, area.h))
+        (self.doc.is_some() && !self.full).then(|| Rect::new(area.right() - 1, area.y, 1, area.h))
     }
 }
 

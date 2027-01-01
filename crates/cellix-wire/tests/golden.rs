@@ -546,6 +546,7 @@ fn golden_tree() -> Vec<Either> {
                 Change::Shell(Shell {
                     disabled_starters: Default::default(),
                     memory_tip: None,
+                    page_numbers: false,
                     changed_files: 0,
                     waits: None,
                     vim: false,
@@ -2714,6 +2715,16 @@ fn golden_review() -> Vec<Either> {
                 accept: true,
             }),
         })),
+        Either::Client(ClientMsg::Act(cellix_wire::state::Act {
+            epoch: 9,
+            serial: 16,
+            target: PAGE,
+            revision: 3,
+            action: cellix_wire::state::Action::Review(cellix_wire::review::Press::DecideAll {
+                ms: 470,
+                accept: false,
+            }),
+        })),
         delta(24, 15, Change::Gone(PAGE)),
     ]
 }
@@ -3660,6 +3671,13 @@ fn golden_project_tasks() -> Vec<Either> {
         }))
     };
     vec![
+        Either::Client(ClientMsg::Act(Act {
+            epoch: 3,
+            serial: 5,
+            target: 7,
+            revision: 4,
+            action: Action::OpenInBrowser(12),
+        })),
         act(6, TaskPress::List),
         Either::Server(ServerMsg::Delta(Delta {
             epoch: 3,
@@ -4487,6 +4505,7 @@ fn a_shell_reads_across_1_13_and_1_16_both_ways() {
     use cellix_wire::state::{Shell, Tab};
     let new = Shell {
         memory_tip: Some("Memory short".into()),
+        page_numbers: true,
         changed_files: 7,
         waits: Some(Box::new(cellix_wire::state::Waits(
             "rust-analyzer: indexing".into(),
@@ -4575,6 +4594,7 @@ fn a_shell_reads_across_1_13_and_1_16_both_ways() {
         back,
         Shell {
             memory_tip: None,
+            page_numbers: false,
             changed_files: 0,
             waits: None,
             vim: false,

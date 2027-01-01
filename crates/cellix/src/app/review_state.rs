@@ -177,6 +177,36 @@ impl App {
         Ok(())
     }
 
+    /// Answers all of the proposal, as the window showed it for `stood`: accepted less the
+    /// hunks rejected so far, each of which it must be able to show whole.
+    pub(crate) fn state_decide_all(
+        &mut self,
+        hunks: usize,
+        stood: std::time::Duration,
+        accept: bool,
+    ) -> Result<(), String> {
+        for hunk in 0..if accept { hunks } else { 0 } {
+            self.check_state_hunk(hunk, stood, true)?;
+        }
+        if stood < self.dialog_arm {
+            return Err(HUNK_JUST_MOVED.into());
+        }
+        let version = (self.review.version())
+            .filter(|_| self.asked_here())
+            .ok_or(HUNK_CHANGED)?;
+        if !accept && self.kept_words().is_some() {
+            return Err(
+                "Your rejection draft is still open. Finish it before rejecting this change".into(),
+            );
+        }
+        if accept {
+            self.accept_change(version.number);
+        } else {
+            self.reject_change(version.number);
+        }
+        Ok(())
+    }
+
     pub(crate) fn asks_discard_reason(&self) -> bool {
         !self.for_another
     }

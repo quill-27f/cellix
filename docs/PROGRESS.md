@@ -12233,3 +12233,16 @@ Reviewed 68 pictures in target/tour-askb-{frame,state}-{cells,pixels}. Both rout
   The test that wanted the count in a wide window's title now wants it at the foot.
 - The Compass test for Stop across another reading changed a number each poll reads again from Settings, so it could wait
   for a reading that never came. It changes the setting now.
+
+## 2027-01-01: Proposals and the side pane by name in a state window (#522)
+
+- Accept and Reject Proposed Change are in a state window's palette. The page they answer has to be what the window
+  shows; asked for anywhere else, it opens. Accepting needs every row to have been on the screen, which is more than
+  frames ask, as Keep does here already. Hunks rejected first are left out of what's accepted.
+- Close Side Pane and Show Agents work there too.
+- Zoom In, Zoom Out and Reset Zoom work on code and pages, by keys, Ctrl with the wheel and the bar's menu. A file's
+  zoom is its pane's in that window: it isn't kept when the window closes, as frames keep it, and a program in the
+  side pane doesn't zoom yet.
+- Interface size and page line numbers are in the palette too.
+- Open in Browser opens the link at the caret, or the file as a page, from a state window (1.107).
+- Document Notes opens the notes of the file in front.

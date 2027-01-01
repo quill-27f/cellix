@@ -66,6 +66,8 @@ pub enum LinkPick {
     ShowProgram(cellix_wire::state::ObjectId),
     /// A view whose tab the side pane's strip has no room for.
     ShowPanel(super::side::Panel),
+    /// Sets the file in front at this size, in percent.
+    Zoom(u16),
     /// Runs one of the window's own commands.
     Run(cellix_input::Command),
     NewWorktree,
@@ -104,6 +106,7 @@ impl Choice for LinkPick {
     fn keys(&self) -> Option<&'static str> {
         match self {
             Self::Page(target) => target.keys(),
+            Self::Zoom(crate::zoom::NORMAL) => Some("Ctrl+0"),
             _ => None,
         }
     }
@@ -303,6 +306,10 @@ impl Window {
                 launch,
             } => self.pick_starter(replica, serial, index, launch),
             LinkPick::NewWorktree => self.new_worktree(replica),
+            LinkPick::Zoom(size) => {
+                self.zoom_to(replica, size);
+                Vec::new()
+            }
             LinkPick::Offered { serial, path } => {
                 self.act_on(replica, SHELL, Action::PickMenu { serial, path })
             }

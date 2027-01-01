@@ -219,6 +219,7 @@ impl Window {
                 Some((from, doc.byte_at(m.to.0, m.to.1 as usize)?))
             })
             .collect();
+        let zoom = self.panes[i].zoom_asked(id);
         let open = self.page.open.get_mut(&(i, id)).expect("laid out");
         // By the text laid out: with lines on their way it's the one before.
         let changed: Vec<(u64, margin::Edited)> = (open.doc.edited_lines())
@@ -233,6 +234,8 @@ impl Window {
             })
             .collect();
         open.area = area;
+        open.page.set_zoom(zoom, area);
+        open.page.set_line_numbers(replica.shell.page_numbers);
         open.page.mark(&found);
         open.page.changed(&changed);
         let path = (replica.shell.tabs.iter().find(|t| t.id == id)).map(|t| t.path.as_str());

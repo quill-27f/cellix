@@ -137,6 +137,18 @@ impl App {
         let title = (cellix_components::commands::COMMANDS.iter())
             .find(|(_, c)| *c == command)
             .map_or(id, |(title, _)| title);
+        // A proposal is answered on its page (`Press::DecideAll`), by a window that has shown
+        // it: asked for without one, the page opens to be read.
+        if matches!(command, Command::AcceptProposal | Command::RejectProposal)
+            && target == cellix_wire::state::SHELL
+        {
+            self.drop_left_changes();
+            if self.review.waiting().is_none() {
+                return Err("No proposed change is waiting".into());
+            }
+            self.state_open_review();
+            return Ok(());
+        }
         self.window_may_run(command, target != cellix_wire::state::SHELL)?;
         // Close Tab closes what's in front in that window, so its page before any file.
         if command == Command::CloseTab && self.state_front().is_some() {
@@ -157,6 +169,7 @@ impl App {
             // and Settings opens in the window.
             if !cellix_components::commands::on_workspace(command)
                 && !cellix_components::commands::on_window(command)
+                && !cellix_components::commands::on_machine(command)
                 && command != Command::UndoTurn
             {
                 return Err(format!("{title} works on a file: send it to the file"));
@@ -221,6 +234,37 @@ impl App {
 
     /// The browser there is, or a new one, in the window that asked alone. It opens the page of
     /// that window's file, never what this process's own caret stands on.
+    /// Opens the link at byte `at` of `file`, or the file as a page, as Open in Browser does
+    /// with its caret there.
+    pub(crate) fn state_open_in_browser(
+        &mut self,
+        file: ObjectId,
+        revision: u64,
+        at: u64,
+    ) -> Result<(), String> {
+        let index = self.state_index(file).ok_or("That file was closed")?;
+        let editor = &self.editors[index];
+        if editor.buffer.revision() != revision {
+            return Err(format!("{} changed: try again", editor.title()));
+        }
+        let rope = editor.buffer.rope();
+        let head = rope.byte_to_char(rope.len_bytes().min(at as usize));
+        let page = match Self::link_in(rope, head) {
+            Some(link) => Some(link),
+            None => self.browser_page(index)?,
+        };
+        let page = page.ok_or(NOTHING_TO_OPEN)?;
+        if self.view.native_browser
+            && self.settings.browser.is_none()
+            && is_web_address(Path::new(&page))
+        {
+            self.view.page_request = Some((page, None));
+        } else {
+            self.open_page(page);
+        }
+        Ok(())
+    }
+
     fn state_show_browser(&mut self, file: ObjectId) -> Result<(), String> {
         let live = (self.dock.sessions.iter()).position(|s| s.browser && !s.exited);
         if let Some(index) = live {

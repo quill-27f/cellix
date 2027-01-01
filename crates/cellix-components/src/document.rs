@@ -70,6 +70,10 @@ pub trait Document: Debug {
     /// Lays it out by another measure, as when the font's size changes, from where it was
     /// scrolled to.
     fn set_measure(&mut self, measure: &Rc<dyn Measure>);
+    /// Sets its words at `size` percent of their own, keeping what stands at the top of `area`.
+    fn set_zoom(&mut self, _size: u16, _area: Rect) {}
+    /// Its lines' numbers beside it, or none.
+    fn set_line_numbers(&mut self, _on: bool) {}
     /// The text as the window has it, its own unanswered edits in it, and the selection.
     fn set(&mut self, text: &str, anchor: u64, head: u64);
     /// What stands under a notebook's cells. None for any other file, and one the server can't

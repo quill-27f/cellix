@@ -1601,6 +1601,92 @@ fn state_proposal_answers_once_with_only_the_hunks_the_person_accepted() {
     }
 }
 
+/// Accept and Reject Proposed Change, from the palette: the page opens where it isn't what the
+/// window shows, all of it is read before it's accepted, and the answer is less what was
+/// rejected already, as on frames.
+#[test]
+fn a_state_window_answers_a_whole_proposal_from_the_palette() {
+    let by_name = |core: &mut Core, client: &mut StateClient, title: &str| {
+        client.input(Input::Key {
+            key: Key::Char('p'),
+            mods: Mods {
+                ctrl: true,
+                shift: true,
+                ..Default::default()
+            },
+            repeat: false,
+        });
+        client.typed(title);
+        client.draw();
+        client.key(Key::Enter, false);
+        settle(core, &mut [client]);
+    };
+    for accept in [true, false] {
+        let (dir, mut core, tree) = repo(60, 30);
+        let mut client = StateClient::attach(&mut core, (124, 24));
+        core.app_mut().arm_dialogs();
+        settle(&mut core, &mut [&mut client]);
+        let title = if accept {
+            "Agent: Accept Proposed Change"
+        } else {
+            "Agent: Reject Proposed Change"
+        };
+        by_name(&mut core, &mut client, title);
+        let none = "No proposed change is waiting";
+        assert!(
+            text_of(&client.grid).contains(none),
+            "{}",
+            client.grid.text()
+        );
+        let all = (1..=60).fold(tree.clone(), |text, n| {
+            let row = format!("row {n:03}");
+            text.replace(&row, &format!("{row} proposed"))
+        });
+        let (_caller, reply) = core.app_mut().propose_to(Path::new("long.txt"), &all);
+        settle(&mut core, &mut [&mut client]);
+        by_name(&mut core, &mut client, title);
+        settle_until(&mut core, &mut [&mut client], |c| {
+            text_of(&c[0].grid).contains("row 001 proposed")
+        });
+        assert!(reply.try_recv().is_err(), "it opens to be read first");
+        std::thread::sleep(Duration::from_millis(700));
+        if accept {
+            by_name(&mut core, &mut client, title);
+            let why = "Scroll through all of the change first";
+            assert!(
+                text_of(&client.grid).contains(why),
+                "{}",
+                client.grid.text()
+            );
+            assert!(reply.try_recv().is_err());
+            let area = client.state.window.review.area;
+            for _ in 0..60 {
+                client.input(Input::Mouse {
+                    kind: MouseKind::ScrollDown,
+                    x: f32::from(area.right()) - 20.5,
+                    y: f32::from(area.y) + 5.5,
+                    steps: 1,
+                    mods: Mods::default(),
+                });
+                settle(&mut core, &mut [&mut client]);
+            }
+        }
+        by_name(&mut core, &mut client, title);
+        let answer = reply.try_recv().unwrap_or_else(|_| {
+            panic!("{accept}: {}", client.grid.text());
+        });
+        if accept {
+            assert_eq!(answer, vec!["FILE_SAVED".to_string(), all]);
+        } else {
+            assert_eq!(answer[0], "DIFF_REJECTED");
+        }
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("long.txt")).unwrap(),
+            tree
+        );
+    }
+}
+
 /// The revision changes even when every displayed byte is identical. Try a press
 /// before and after the replacement has been sent to the window.
 #[test]
