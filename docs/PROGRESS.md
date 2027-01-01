@@ -12649,6 +12649,12 @@ The `71-state-track-*` scenes wait for the page rather than the source's marks, 
   - 21 App tests that passed on the state route had stopped: the suite's stand-in for the server never said which program a
     press started (`Launched`). It goes by the server's own rule now (`state::launches`), and a program a test starts itself
     opens its pane.
+- Settings' Reading width off now lets a state window's pages run across their pane, as on frames (`wide_pages` in the
+  shell, 1.107). Every other display setting was checked against what the window is told, and reaches it.
+  - The stand-in didn't follow the App as the server does either, so no proposed change ever opened Review there: both call
+    `Link::follow` now. That showed two faults. A proposed change put aside, or behind Settings, was said nowhere in a state
+    window while its agent waited: the bar says so in today's words, and a press shows it. And Ctrl+G over Settings, Compass
+    or Project setup opened Review behind the page: it takes the page's place.
 - Tests changed for what the new window shows by design: a change accepted only once read to its end, a server's window that
   takes state and not frames, each window's own file in front, and Review plan before Approve.
 - Left: files copied on the person's computer and pasted over kitty's SSH aren't fetched there as on frames.

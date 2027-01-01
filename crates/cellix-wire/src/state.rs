@@ -779,12 +779,18 @@ pub struct Shell {
     /// Pages show their lines' numbers, a setting of the machine's (1.107).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub page_numbers: bool,
+    /// Pages run across their whole pane, its Reading width off (1.107).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub wide_pages: bool,
     /// The caret stays shown, a setting of the machine's (1.107).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub steady_caret: bool,
     /// The side pane stands at the window's left, from Settings (1.107).
     #[serde(default, skip_serializing_if = "is_false")]
     pub pane_left: bool,
+    /// An agent waits for an answer to a change it proposed (1.107).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub change_waits: bool,
     /// What Cellix itself waits on, for the foot: a language server, a build, a task (1.107).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub waits: Option<Box<Waits>>,

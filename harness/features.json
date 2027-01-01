@@ -30711,10 +30711,24 @@
     "passes": true
   },
   {
+    "id": "state-change-waits",
+    "milestone": 17,
+    "title": "A state window says that a proposed change put aside waits, and a press shows it (#134)",
+    "test": "a_change_put_aside_is_said_to_wait_in_a_state_window",
+    "passes": true
+  },
+  {
     "id": "state-pane-left",
     "milestone": 17,
     "title": "Settings' Side pane on Left puts a state window's side pane first, hidden from the window's corner (#134)",
     "test": "a_state_windows_side_pane_stands_at_the_left",
+    "passes": true
+  },
+  {
+    "id": "state-reading-width",
+    "milestone": 17,
+    "title": "Settings' Reading width off lets a state window's pages run across their pane (#134)",
+    "test": "a_state_page_runs_across_its_pane_with_the_reading_width_off",
     "passes": true
   },
   {

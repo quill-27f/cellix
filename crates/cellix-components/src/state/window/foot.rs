@@ -42,6 +42,8 @@ pub struct Foot {
 /// An item of the foot.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FootItem {
+    /// The words that a proposed change waits: a press shows it.
+    Change,
     Branch,
     Problems,
     Machine,
@@ -650,7 +652,9 @@ impl Window {
             FootItem::Branch => self.open_branches(replica),
             FootItem::Problems => self.toggle_problems(replica),
             // Compass's is its own (`compass_input`); Workspaces and Quit are the client's.
-            FootItem::Compass | FootItem::Workspaces | FootItem::Quit => Vec::new(),
+            FootItem::Compass | FootItem::Workspaces | FootItem::Quit | FootItem::Change => {
+                Vec::new()
+            }
         }
     }
 }

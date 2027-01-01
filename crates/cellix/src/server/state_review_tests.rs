@@ -2317,3 +2317,59 @@ fn reject_on_a_proposals_title_asks_why_in_a_state_window() {
         tree
     );
 }
+
+/// A proposed change put aside, or behind Settings, is said to wait, shorter where the bar has
+/// little room, and a press on the words or Ctrl+G shows it: the agent waits for the answer.
+#[test]
+fn a_change_put_aside_is_said_to_wait_in_a_state_window() {
+    use cellix_components::foot::{CHANGE_WAITS, CHANGE_WAITS_SHORT, PROPOSING};
+    for (width, words) in [
+        (150, "A proposed change waits · Ctrl+G shows it"),
+        (74, CHANGE_WAITS),
+        (38, CHANGE_WAITS_SHORT),
+    ] {
+        let (dir, mut core) = core_with(&[("a.rs", "one\ntwo\n")]);
+        let mut a = StateClient::attach(&mut core, (width, 36));
+        settle(&mut core, &mut [&mut a]);
+        let _answer = (core.app_mut()).propose_to(&dir.path().join("a.rs"), "one\nthree\n");
+        core.stale_all();
+        settle(&mut core, &mut [&mut a]);
+        let shown = |a: &StateClient| a.grid.text().contains("End of proposed changes");
+        let foot = |a: &StateClient| a.grid.row_text(35);
+        assert!(shown(&a), "{}", a.grid.text());
+        assert!(!foot(&a).contains(CHANGE_WAITS_SHORT), "{}", foot(&a));
+        a.key(Key::Esc, false);
+        settle(&mut core, &mut [&mut a]);
+        assert!(!shown(&a), "{}", a.grid.text());
+        assert!(foot(&a).contains(words), "{width}: {}", foot(&a));
+        assert!(!foot(&a).contains(PROPOSING), "{width}: {}", foot(&a));
+        let window = &mut a.state.window;
+        let out = window.command(&mut a.state.replica, Command::OpenSettings, &*a.measure);
+        a.out(out.unwrap());
+        settle(&mut core, &mut [&mut a]);
+        // With no caret's place beside it a longer wording may fit.
+        let waits = "hange waits";
+        assert!(foot(&a).contains(waits), "over Settings: {}", foot(&a));
+        press_word(&mut a, waits);
+        settle(&mut core, &mut [&mut a]);
+        assert!(shown(&a), "{width}: a press shows it: {}", a.grid.text());
+        // Once more over Settings, by its key.
+        let window = &mut a.state.window;
+        let out = window.command(&mut a.state.replica, Command::OpenSettings, &*a.measure);
+        a.out(out.unwrap());
+        settle(&mut core, &mut [&mut a]);
+        assert!(!shown(&a) && foot(&a).contains(waits), "{}", foot(&a));
+        a.key(Key::Char('g'), true);
+        settle(&mut core, &mut [&mut a]);
+        assert!(
+            shown(&a),
+            "{width}: its key over Settings: {}",
+            a.grid.text()
+        );
+        a.key(Key::Esc, false);
+        settle(&mut core, &mut [&mut a]);
+        a.key(Key::Char('g'), true);
+        settle(&mut core, &mut [&mut a]);
+        assert!(shown(&a), "{width}: its key shows it");
+    }
+}

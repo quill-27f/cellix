@@ -764,6 +764,22 @@ pub(crate) fn selected_text(app: &App) -> Option<Option<String>> {
     Some(route.client.window.selected_text(&route.client.replica))
 }
 
+/// After the App took a request that a test handed it: the server's next turn tells the
+/// window, as it does after one that came over its socket (#134).
+pub(crate) fn served(app: &mut App) {
+    if !app.route.on || app.route.busy.get() || app.route.polling.get() {
+        return;
+    }
+    if app.route.route.get_mut().is_none() {
+        // Told as the window comes, not before there's one.
+        app.route.busy.set(true);
+        let route = Box::new(Route::new(app));
+        *app.route.route.get_mut() = Some(route);
+        app.route.busy.set(false);
+    }
+    polled(app);
+}
+
 /// After the App polled, on the state route: what it did reaches the window, and what the
 /// window copied reaches `outgoing_clipboard`, where a test reads a copy, as a terminal
 /// client takes the window's clipboard to the terminal (#134).

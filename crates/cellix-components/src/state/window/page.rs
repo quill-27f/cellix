@@ -242,6 +242,7 @@ impl Window {
         open.area = area;
         open.page.set_zoom(zoom, area);
         open.page.set_line_numbers(replica.shell.page_numbers);
+        open.page.set_reading_width(!replica.shell.wide_pages);
         open.page.mark(&found);
         open.page.changed(&changed);
         let path = (replica.shell.tabs.iter().find(|t| t.id == id)).map(|t| t.path.as_str());

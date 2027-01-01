@@ -627,13 +627,7 @@ struct Suggest {
     from: Option<usize>,
 }
 
-/// What the status bar says while a proposed change waits out of view.
-const CHANGE_WAITS: &str = "A proposed change waits";
-/// The same, where the bar has no room for it.
-const CHANGE_WAITS_SHORT: &str = "Change waits";
-
-/// What's said as a change comes, and not once it's out of view.
-const PROPOSING: &str = "Claude Code is proposing a change";
+use cellix_components::foot::{CHANGE_WAITS, CHANGE_WAITS_SHORT, PROPOSING};
 
 /// What's said to an answer for a change that has gone, or that a new version replaced.
 const WITHDRAWN: &str = "That change was withdrawn";
@@ -5990,6 +5984,12 @@ impl App {
     }
 
     fn ide_call(&mut self, call: IdeCall) {
+        self.ide_called(call);
+        #[cfg(test)]
+        crate::server::state_harness::served(self);
+    }
+
+    fn ide_called(&mut self, call: IdeCall) {
         let args = &call.args;
         let text_arg = |name: &str| args[name].as_str().unwrap_or_default().to_string();
         let answer = match call.tool.as_str() {
@@ -23570,6 +23570,12 @@ impl App {
 
     /// Runs requests from the socket thread.
     pub fn serve(&mut self, request: Request) {
+        self.served(request);
+        #[cfg(test)]
+        crate::server::state_harness::served(self);
+    }
+
+    fn served(&mut self, request: Request) {
         match request {
             Request::Browser {
                 json,

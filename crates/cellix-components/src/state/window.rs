@@ -2041,12 +2041,19 @@ impl Window {
             said = words.to_owned();
             details.clear();
         }
-        let attention = said.is_empty() && self.foot.waiting > 0 && !inspecting;
+        // Before that an agent needs you: nothing else on the screen shows that a change waits.
+        let change = replica.shell.change_waits && over != Some(Over::Review) && !inspecting;
+        if change && said == crate::foot::PROPOSING {
+            said.clear();
+        }
+        let change = change && said.is_empty();
+        let attention = said.is_empty() && !change && self.foot.waiting > 0 && !inspecting;
         if attention {
             said = format!("An agent needs you ({})", self.foot.waiting);
         }
         if said.is_empty()
             && !inspecting
+            && !change
             && over.is_none()
             && let Some(doc) = self.file().and_then(|id| replica.doc(id))
             && let Some(words) = doc.problem_words(self.panes[self.focus].view().caret.0)
@@ -2058,7 +2065,7 @@ impl Window {
         }
         // Hints only help a window with nothing in it yet.
         let empty = replica.shell.start.is_some() && !agents && !self.covered();
-        if said.is_empty() && !inspecting && empty {
+        if said.is_empty() && !inspecting && empty && !change {
             said = self.start_hints();
         }
         // As the frame route's foot: the branch and the count of problems at its start, and
@@ -2082,7 +2089,23 @@ impl Window {
                 one_row: !self.foot.bar_row,
             }
         });
-        let attention = attention && browsing.is_none();
+        let change = change && browsing.is_none();
+        if change {
+            let whole = (self.bindings)
+                .hint(cellix_input::Command::OpenDiff, "Ctrl+G", false)
+                .map_or(crate::foot::CHANGE_WAITS.to_string(), |key| {
+                    format!("{} · {key} shows it", crate::foot::CHANGE_WAITS)
+                });
+            // The longest wording that fits beside the caret's place, as on frames.
+            let span = |words: &str| measure.width(words, crate::foot::STATUS_FONT).ceil() as u16;
+            let taken = from + 5 + details.last().map_or(0, |last| span(last) + 4);
+            said = [whole.as_str(), crate::foot::CHANGE_WAITS]
+                .into_iter()
+                .find(|words| taken + span(words) <= to.0)
+                .unwrap_or(crate::foot::CHANGE_WAITS_SHORT)
+                .to_string();
+        }
+        let attention = (attention || change) && browsing.is_none();
         // Quietly, when nothing else is said: which other windows have the workspace open. The
         // details give way to it, but for the caret's.
         if said.is_empty() && !inspecting {
@@ -2108,6 +2131,11 @@ impl Window {
             self.hits.push((area, Hit::Browsing));
         }
         self.draw_zoom_words(grid, look, (&details, fits), (to, y));
+        if change {
+            let wide = measure.width(&said, crate::foot::STATUS_FONT).ceil() as u16 + 2;
+            let width = wide.min(to.0.saturating_sub(from)).max(1);
+            (self.hits).push((Rect::new(from, y, width, 1), Hit::Foot(FootItem::Change)));
+        }
         if let Some((words, _)) = cramped.filter(|(_, helps)| *helps) {
             let width = (words.len() as u16 + 2).min(to.0.saturating_sub(from));
             self.hits
@@ -2988,6 +3016,20 @@ impl Window {
             } else {
                 self.toggle_side(replica)
             };
+            self.lay_out();
+            out.extend(self.watch(replica));
+            return out;
+        }
+        if let Input::Mouse {
+            kind: MouseKind::Left,
+            x,
+            y,
+            ..
+        } = input
+            && self.hit(*x as u16, *y as u16) == Some(Hit::Foot(FootItem::Change))
+        {
+            let mut out = (self.command(replica, cellix_input::Command::OpenDiff, measure))
+                .unwrap_or_default();
             self.lay_out();
             out.extend(self.watch(replica));
             return out;

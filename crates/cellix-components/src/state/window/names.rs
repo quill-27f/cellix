@@ -64,7 +64,7 @@ impl Window {
             }
             FootItem::Quit => (tip::QUIT, spots.quit.map(|(_, spot)| spot)),
             // These say what they are in words, or have a tip of their own.
-            FootItem::Branch | FootItem::Problems | FootItem::Machine => return,
+            FootItem::Branch | FootItem::Problems | FootItem::Machine | FootItem::Change => return,
         };
         if let Some((at, end)) = spot {
             let middle = (f32::from(at) + f32::from(end)) / 2.0;

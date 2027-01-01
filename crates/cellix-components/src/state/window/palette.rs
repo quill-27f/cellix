@@ -1398,8 +1398,18 @@ impl Window {
         }
         let mut beside = Vec::new();
         if command == Command::OpenDiff {
+            // Review takes the place of a page in front of it, as on frames.
+            if matches!(
+                self.over(),
+                Some(super::Over::Settings | super::Over::Compass | super::Over::Setup)
+            ) {
+                beside = self.leave_page(replica);
+                if self.over() == Some(super::Over::Review) {
+                    return Some(beside);
+                }
+            }
             self.source.beside = false;
-            beside = self.source_beside_review(replica);
+            beside.extend(self.source_beside_review(replica));
         }
         if command == Command::Commit && replica.minor >= cellix_wire::source::SINCE {
             if self.review.id.is_some() {

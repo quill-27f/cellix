@@ -611,6 +611,13 @@ pub fn draw_branch(
 /// gap after the words.
 pub const WAIT_ROOM: u16 = 4;
 
+/// What the status bar says while a proposed change waits out of view.
+pub const CHANGE_WAITS: &str = "A proposed change waits";
+/// The same, where the bar has no room for it.
+pub const CHANGE_WAITS_SHORT: &str = "Change waits";
+/// What's said as a change comes, and not once it's out of view.
+pub const PROPOSING: &str = "Claude Code is proposing a change";
+
 /// What Cellix itself is waiting on, with a spinner, from column `x`: a band of the bar to
 /// itself, so a step of the spinner sends that and not the bar. Says where what's after it starts.
 pub fn draw_waits(
