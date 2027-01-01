@@ -80,6 +80,9 @@ pub const PORTS_SINCE: u16 = 57;
 /// Offer destinations for a plan to this window only.
 pub const PLAN_MACHINE_SINCE: u16 = 58;
 
+/// The first minor whose commands on a document carry the window's selection (`CommandAt`).
+pub const COMMAND_AT_SINCE: u16 = 107;
+
 /// Answer F8 in the document this window is watching.
 pub const STEP_PROBLEM_SINCE: u16 = 59;
 /// Tagged language-server definitions from this window's caret.
@@ -1419,6 +1422,13 @@ pub enum Action {
     AddComment(crate::comments::NewComment),
     /// The same on a page of a PDF (1.107).
     CommentPage(crate::preview::Note),
+    /// As `Command` on a document, with the window's own selection in it, in bytes, as `Edit`
+    /// counts them: the command works there (1.107).
+    CommandAt {
+        command: String,
+        anchor: u64,
+        head: u64,
+    },
     /// Read or sync a remote document (1.80).
     Remote(crate::remote::Press),
     /// Add or close this window's Ports tab.

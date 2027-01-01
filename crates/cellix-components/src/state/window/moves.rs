@@ -25,18 +25,26 @@ impl Window {
         }
         let pane = self.focus;
         let from = self.panes[pane].view().caret;
-        let last = doc.head.lines.saturating_sub(1);
-        let to = match direction {
-            Direction::Top => (0, 0),
-            // A last line not held yet ends where it ends once it comes, as Select All's:
-            // the pane keeps the caret inside the line then (`Pane::clamp`).
-            Direction::Bottom => (last, doc.line(last).map_or(usize::MAX, |t| chars(t).len())),
-            Direction::WordLeft => word_left(&doc, from),
-            Direction::WordRight => word_right(&doc, from, last),
-            _ => return,
-        };
+        let to = far(&doc, from, direction);
         self.panes[pane].place(to, extend);
         self.panes[pane].show_caret();
+    }
+}
+
+/// Where `direction` goes from `from`; nowhere for a step of one.
+pub(super) fn far(doc: &Doc, from: Place, direction: Direction) -> Place {
+    let last = doc.head.lines.saturating_sub(1);
+    let end = |line| doc.line(line).map_or(usize::MAX, |t| chars(t).len());
+    match direction {
+        Direction::Top => (0, 0),
+        // A last line not held yet ends where it ends once it comes, as Select All's: the pane
+        // keeps the caret inside the line then (`Pane::clamp`).
+        Direction::Bottom => (last, end(last)),
+        Direction::WordLeft => word_left(doc, from),
+        Direction::WordRight => word_right(doc, from, last),
+        Direction::LineStart => (from.0, 0),
+        Direction::LineEnd => (from.0, end(from.0)),
+        _ => from,
     }
 }
 

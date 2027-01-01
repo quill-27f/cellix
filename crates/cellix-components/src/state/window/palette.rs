@@ -25,7 +25,9 @@ use cellix_wire::state::{
 };
 use cellix_wire::{Input, MouseKind};
 
-use crate::commands::{COMMANDS, id_of, on_machine, on_review, on_window, on_workspace};
+use crate::commands::{
+    COMMANDS, Runs, id_of, on_machine, on_review, on_window, on_workspace, runs, says,
+};
 use crate::field::TextBox;
 use crate::palette::{self, Row, Shown, command_parts, command_rank};
 use crate::theme::Theme;
@@ -93,6 +95,7 @@ fn offered(command: Command, settings: bool, review: bool, setup: bool) -> bool 
         || on_machine(command)
         || (settings && on_window(command))
         || on_panes(command)
+        || says(command)
         || on_notebook(command)
         || (review && on_review(command))
         || matches!(
@@ -111,6 +114,7 @@ fn offered(command: Command, settings: bool, review: bool, setup: bool) -> bool 
                 | OpenInBrowser
                 | DocumentNotes
                 | CommentPage
+                | AskPage
                 | NextComment
                 | PreviousComment
                 | AnchorNext
@@ -307,6 +311,9 @@ impl Palette {
             }
             if command == Command::Layout(2) && !self.agents_page {
                 return false;
+            }
+            if says(command) && command != Command::DocumentNotes {
+                return self.wrap;
             }
             // An older server keeps no layouts.
             if command == Command::SaveLayout && !self.wrap {
@@ -1376,6 +1383,7 @@ impl Window {
         if matches!(
             command,
             Command::CommentPage
+                | Command::AskPage
                 | Command::NextComment
                 | Command::PreviousComment
                 | Command::AnchorNext
@@ -1386,6 +1394,7 @@ impl Window {
             }
             return Some(match command {
                 Command::CommentPage => self.comment_on_page(replica),
+                Command::AskPage => self.open_ask_page(replica, true),
                 Command::NextComment | Command::PreviousComment => {
                     self.step_comment(replica, command == Command::NextComment)
                 }
@@ -1488,6 +1497,7 @@ impl Window {
                 Some(id) => {
                     let target = if on_workspace(command)
                         || on_machine(command)
+                        || (says(command) && runs(command) == Runs::Workspace)
                         || on_window(command)
                         || on_review(command)
                     {
@@ -1512,7 +1522,6 @@ impl Window {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::commands::{Runs, runs};
 
     /// What the palette lists, the window does itself or the server's table lets through: one
     /// listed that the server refuses would be a row that never works.
@@ -1535,6 +1544,7 @@ mod tests {
                     | CloseDock
                     | OpenInBrowser
                     | CommentPage
+                    | AskPage
                     | NextComment
                     | PreviousComment
                     | AnchorNext

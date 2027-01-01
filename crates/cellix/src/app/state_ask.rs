@@ -4,11 +4,15 @@ use super::{
     App,
     side::{About, Phase, Side},
 };
+use cellix_components::ask::page_quote;
 use cellix_wire::{
     ask::{Answer, Ask, Event, PIECE, QUESTION, SELECTION},
     state::{Act, Change, ObjectId},
 };
-use std::sync::{Arc, Weak};
+use std::{
+    path::Path,
+    sync::{Arc, Weak, mpsc},
+};
 
 #[derive(Default)]
 pub(super) struct Runs(Vec<(String, Weak<()>, bool)>);
@@ -45,6 +49,45 @@ struct Turn {
     sent: String,
     doing: String,
     done: bool,
+    /// A PDF's page being read, before its question goes.
+    reading: Option<Reading>,
+    /// The window was told Cellix answered this itself.
+    local: bool,
+}
+
+struct Reading {
+    question: String,
+    news: mpsc::Receiver<Result<PageRead, String>>,
+    /// What the region's picture is called, where one was asked for.
+    crop: Option<String>,
+}
+
+/// A page's words, and its region's picture as a PNG.
+struct PageRead {
+    words: String,
+    picture: Option<Vec<u8>>,
+}
+
+/// How wide a page is drawn for the picture of a region on it.
+const DRAWN: f32 = 1600.0;
+/// The most pixels it's drawn in, however tall the page.
+const MOST_PIXELS: f32 = 16_000_000.0;
+
+fn read_page(path: &Path, page: usize, region: Option<[f32; 4]>) -> Result<PageRead, String> {
+    let bytes = std::fs::read(path).map_err(|e| format!("The PDF can't be read: {e}"))?;
+    let paper = cellix_doc::pdf::Document::open(bytes)?;
+    let (w, h) = (paper.size(page - 1)).ok_or("That page is no longer in the PDF")?;
+    let words = paper.text_reader().map_or_else(String::new, |reader| {
+        let words = reader.page(page - 1);
+        let words: Vec<&str> = words.iter().map(|w| w.text.as_str()).collect();
+        words.join(" ")
+    });
+    let picture = region.and_then(|bounds| {
+        let wide = DRAWN.min((MOST_PIXELS * w.max(1.0) / h.max(1.0)).sqrt());
+        let drawn = paper.render(page - 1, wide.max(1.0) as u32)?;
+        crate::pdfview::crop_png(drawn.width, drawn.height, &drawn.rgba, bounds)
+    });
+    Ok(PageRead { words, picture })
 }
 
 #[derive(Default)]
@@ -127,21 +170,38 @@ impl StateAsk {
                     .ok_or("That answer is no longer open")?;
                 let buffer = &app.editors[index].buffer;
                 let changed = "The selection changed. Select the words again";
-                let About::Page {
-                    editor, file: path, ..
-                } = &mut t.side.about
-                else {
-                    return Err(changed.into());
-                };
-                if buffer.revision() != t.revision
-                    || buffer.path().is_none_or(|p| app.relative(p) != *path)
-                {
-                    return Err(changed.into());
+                match &mut t.side.about {
+                    About::Page {
+                        editor, file: path, ..
+                    } => {
+                        if buffer.revision() != t.revision
+                            || buffer.path().is_none_or(|p| app.relative(p) != *path)
+                        {
+                            return Err(changed.into());
+                        }
+                        *editor = index;
+                    }
+                    About::Pdf { .. } => {}
+                    About::Output { .. } => return Err(changed.into()),
                 }
-                *editor = index;
                 let id = app.record_answer(&t.side).ok_or(changed)?;
                 self.turn = None;
                 return answer(Event::Comment(id));
+            }
+            Ask::Keep { turn } => {
+                let t = self
+                    .turn
+                    .as_ref()
+                    .filter(|t| {
+                        t.serial == *turn
+                            && t.file == file
+                            && t.done
+                            && t.side.phase == Phase::Answered
+                    })
+                    .ok_or("That answer is no longer open")?;
+                let said = app.keep_answer(&t.side)?;
+                self.turn = None;
+                return answer(Event::Kept(bounded(&said)));
             }
             Ask::Agent => {
                 let cli = app.side_cli();
@@ -155,12 +215,14 @@ impl StateAsk {
                     copy: self.offered.is_some(),
                 });
             }
-            Ask::Start { question, .. } | Ask::Follow { question, .. } => question,
+            Ask::Start { question, .. }
+            | Ask::Page { question, .. }
+            | Ask::Follow { question, .. } => question,
         };
         if question.len() > QUESTION {
             return Err("Shorten the question to 8 KiB or less".into());
         }
-        if self.turn.as_ref().is_some_and(|t| t.side.running.is_some()) {
+        if (self.turn.as_ref()).is_some_and(|t| t.side.running.is_some() || t.reading.is_some()) {
             return Err("A question is already running".into());
         }
         if app.side_runs.full() {
@@ -214,6 +276,69 @@ impl StateAsk {
                 }
                 side
             }
+            Ask::Page {
+                page,
+                quote,
+                region,
+                ..
+            } => {
+                let path = app
+                    .state_preview_path(file)
+                    .filter(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("pdf")))
+                    .ok_or("There's no page in view to ask about")?
+                    .to_path_buf();
+                let bad = region.is_some_and(|r| !cellix_wire::preview::within_page(r));
+                if *page == 0 || bad || quote.len() as u64 > SELECTION {
+                    return Err("Select the place on the page again".into());
+                }
+                let page = *page as usize;
+                let name = app.relative(&path);
+                let (claim, _) = app.side_runs.claim(&name, true);
+                // What the question is on is said once the page's words are read.
+                let mut side = app.side_for(
+                    About::Pdf {
+                        file: name,
+                        page,
+                        text: String::new(),
+                        region: *region,
+                    },
+                    quote.clone(),
+                );
+                side.claim = Some(claim);
+                let Some(cli) = side.cli else {
+                    return answer(Event::Agent {
+                        cli: app.side_cli(),
+                        copy: false,
+                    });
+                };
+                // Away from the loop: a long PDF takes a while to open.
+                let (send, news) = mpsc::channel();
+                let pictured = region.filter(|_| cli.accepts_images());
+                let crop = pictured.map(|r| {
+                    let stem = path.file_stem().and_then(|s| s.to_str());
+                    let at = r.map(|f| format!("{:.0}", f * 1000.0)).join("-");
+                    format!("{}-p{page}-{at}.png", stem.unwrap_or("document"))
+                });
+                std::thread::spawn(move || {
+                    let _ = send.send(read_page(&path, page, pictured));
+                });
+                self.turn = Some(Turn {
+                    file,
+                    serial,
+                    revision,
+                    side,
+                    sent: String::new(),
+                    doing: String::new(),
+                    done: false,
+                    reading: Some(Reading {
+                        question: question.clone(),
+                        news,
+                        crop,
+                    }),
+                    local: false,
+                });
+                return answer(Event::Started(cli));
+            }
             Ask::Follow { turn, .. } => {
                 let prior = self
                     .turn
@@ -243,7 +368,11 @@ impl StateAsk {
                 }
                 side
             }
-            Ask::Agent | Ask::Integrations | Ask::Comment { .. } | Ask::Open { .. } => {
+            Ask::Agent
+            | Ask::Integrations
+            | Ask::Comment { .. }
+            | Ask::Keep { .. }
+            | Ask::Open { .. } => {
                 unreachable!()
             }
         };
@@ -262,6 +391,8 @@ impl StateAsk {
             sent: String::new(),
             doing: String::new(),
             done: false,
+            reading: None,
+            local: false,
         });
         answer(Event::Started(cli))
     }
@@ -272,6 +403,40 @@ impl StateAsk {
         };
         if app.state_buffer(t.file).is_none() {
             self.turn = None;
+            return true;
+        }
+        if let Some(reading) = &t.reading {
+            let read = match reading.news.try_recv() {
+                Err(mpsc::TryRecvError::Empty) => return false,
+                Err(_) => Err("The page can't be read. Ask again".to_string()),
+                Ok(read) => read,
+            };
+            let reading = t.reading.take().unwrap();
+            let read = match read {
+                Ok(read) => read,
+                Err(why) => {
+                    t.side.phase = Phase::Failed(why);
+                    return true;
+                }
+            };
+            let picture = read.picture.as_ref().zip(reading.crop.as_ref());
+            t.side.crop = picture.and_then(|(png, name)| app.keep_crop(name, png));
+            if let About::Pdf {
+                file,
+                page,
+                text,
+                region,
+            } = &mut t.side.about
+            {
+                let name = file.rsplit('/').next().unwrap_or(file);
+                let about = (&t.side.quote, region.is_some(), &read.words);
+                t.side.quote = page_quote(name, *page, about.0, about.1, about.2);
+                *text = read.words;
+            }
+            app.start_answer(&mut t.side, &reading.question, true);
+            if reading.crop.is_some() && t.side.crop.is_none() {
+                t.side.doing = "Without the region's picture, which couldn't be made".into();
+            }
             return true;
         }
         let changed = app.poll_answer(&mut t.side, true);
@@ -287,16 +452,22 @@ impl StateAsk {
     }
 
     pub fn owed(&self) -> bool {
-        self.turn
-            .as_ref()
-            .is_some_and(|t| !t.done && (t.sent != t.side.answer || t.side.running.is_none()))
+        self.turn.as_ref().is_some_and(|t| {
+            !t.done && t.reading.is_none() && (t.sent != t.side.answer || t.side.running.is_none())
+        })
     }
 
     /// Keep a single cursor into the latest answer. An unacknowledged
     /// batch consumes no extra queue of per-token events.
     pub fn change(&mut self) -> Option<Change> {
-        let t = self.turn.as_mut().filter(|t| !t.done)?;
-        let event = if t.sent != t.side.answer {
+        let t = self
+            .turn
+            .as_mut()
+            .filter(|t| !t.done && t.reading.is_none())?;
+        let event = if t.side.cli.is_none() && !t.local {
+            t.local = true;
+            Event::Local
+        } else if t.sent != t.side.answer {
             if !t.side.answer.starts_with(&t.sent) {
                 t.sent.clear()
             }

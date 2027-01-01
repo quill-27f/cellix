@@ -412,27 +412,7 @@ impl PdfView {
         if !matches!(bitmap.kind, Pixels::Rgba) {
             return None;
         }
-        let (width, height) = (bitmap.width, bitmap.height);
-        let clamp =
-            |fraction: f32, most: u32| (fraction.clamp(0.0, 1.0) * most as f32).round() as u32;
-        let left = clamp(bounds[0], width).min(width.saturating_sub(1));
-        let top = clamp(bounds[1], height).min(height.saturating_sub(1));
-        let right = clamp(bounds[2], width).max(left + 1).min(width);
-        let bottom = clamp(bounds[3], height).max(top + 1).min(height);
-        let (wide, high) = (right - left, bottom - top);
-        if wide < 2 || high < 2 {
-            return None;
-        }
-        let mut pixels = Vec::with_capacity((wide * high * 4) as usize);
-        for y in top..bottom {
-            let start = ((y * width + left) * 4) as usize;
-            let end = start + (wide * 4) as usize;
-            pixels.extend_from_slice(&bitmap.pixels[start..end]);
-        }
-        let image = image::RgbaImage::from_raw(wide, high, pixels)?;
-        let mut png = std::io::Cursor::new(Vec::new());
-        image.write_to(&mut png, image::ImageFormat::Png).ok()?;
-        Some(png.into_inner())
+        crop_png(bitmap.width, bitmap.height, &bitmap.pixels, bounds)
     }
 
     /// Asks for a page's words now, where they haven't been read yet and aren't on their way.
@@ -469,4 +449,32 @@ impl PdfView {
         self.show_point(page, y);
         true
     }
+}
+
+/// The part of a drawn page inside `bounds`, fractions of it, as a PNG.
+pub(crate) fn crop_png(
+    width: u32,
+    height: u32,
+    pixels: &[u8],
+    bounds: [f32; 4],
+) -> Option<Vec<u8>> {
+    let clamp = |fraction: f32, most: u32| (fraction.clamp(0.0, 1.0) * most as f32).round() as u32;
+    let left = clamp(bounds[0], width).min(width.saturating_sub(1));
+    let top = clamp(bounds[1], height).min(height.saturating_sub(1));
+    let right = clamp(bounds[2], width).max(left + 1).min(width);
+    let bottom = clamp(bounds[3], height).max(top + 1).min(height);
+    let (wide, high) = (right - left, bottom - top);
+    if wide < 2 || high < 2 {
+        return None;
+    }
+    let mut cut = Vec::with_capacity((wide * high * 4) as usize);
+    for y in top..bottom {
+        let start = ((y * width + left) * 4) as usize;
+        let end = start + (wide * 4) as usize;
+        cut.extend_from_slice(pixels.get(start..end)?);
+    }
+    let image = image::RgbaImage::from_raw(wide, high, cut)?;
+    let mut png = std::io::Cursor::new(Vec::new());
+    image.write_to(&mut png, image::ImageFormat::Png).ok()?;
+    Some(png.into_inner())
 }

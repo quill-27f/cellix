@@ -133,7 +133,7 @@ impl Window {
         });
         let labels = Labels {
             comment: comment.clone(),
-            ask: (replica.minor >= cellix_wire::ask::SINCE && target.place.is_none()).then(|| {
+            ask: (replica.minor >= cellix_wire::ask::SINCE).then(|| {
                 self.selection_bar
                     .ask_label
                     .get_or_insert_with(|| {

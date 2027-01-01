@@ -170,6 +170,7 @@ impl App {
             if !cellix_components::commands::on_workspace(command)
                 && !cellix_components::commands::on_window(command)
                 && !cellix_components::commands::on_machine(command)
+                && !cellix_components::commands::says(command)
                 && command != Command::UndoTurn
             {
                 return Err(format!("{title} works on a file: send it to the file"));

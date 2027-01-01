@@ -3734,9 +3734,10 @@ impl Editor {
             let size = self.indentation.size;
             line.chars().take(size).take_while(|c| *c == ' ').count()
         };
+        // The caret and what's selected stay by their own letters.
         if spaces > 0 {
-            self.buffer
-                .replace_range(&mut self.selections, start, start + spaces, "");
+            let gone = [(start, start + spaces, String::new())];
+            self.buffer.edit_ranges(&mut self.selections, &gone);
         }
     }
 

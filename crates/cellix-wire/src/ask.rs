@@ -97,6 +97,18 @@ pub enum Ask {
         to: u64,
         question: String,
     },
+    /// About a PDF's page, counting from one: the words picked there, a region with none, or
+    /// the page whole where there's neither. The host reads the page itself.
+    Page {
+        page: u32,
+        quote: String,
+        region: Option<[f32; 4]>,
+        question: String,
+    },
+    /// Keep a completed turn about a PDF in its Document Notes.
+    Keep {
+        turn: u64,
+    },
     Follow {
         turn: u64,
         question: String,
@@ -117,6 +129,10 @@ pub enum Event {
         copy: bool,
     },
     Comment(u32),
+    /// Kept in the document's Notes, and the words that say so.
+    Kept(String),
+    /// Cellix answered itself: the page is a picture, and no agent was asked.
+    Local,
     Started(Cli),
     Doing(String),
     /// Replace the suffix starting at this UTF-8 byte. Zero starts an answer over.

@@ -114,7 +114,7 @@ impl App {
             .ok_or("That PDF was closed")?
             .to_path_buf();
         if self.for_another && path.to_str().is_none() {
-            return Err(self.only_these_take_comments().into());
+            return Err(self.only_these_take_comments());
         }
         if note.text.trim().is_empty() || note.text.len() > 1 << 20 || note.quote.len() > 1 << 20 {
             return Err(

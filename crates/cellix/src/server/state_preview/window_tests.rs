@@ -1,6 +1,7 @@
 //! Open, press and read PDF tabs through the same watches as a window.
 use super::super::Core;
 use super::super::state_harness::{StateClient, core_with, settle, settle_until};
+use crate::app::ask_tests::{given, runs, stand_in};
 use cellix_render::{Bounds, Paint};
 use cellix_wire::{Input, Key, Mods, MouseKind, ServerMsg};
 
@@ -515,4 +516,153 @@ fn a_state_window_steps_through_the_comments_of_its_file() {
     assert_eq!(seen[0], seen[2], "round again");
     assert_eq!(seen[1], seen[3]);
     assert_ne!(seen[0], seen[1]);
+}
+
+const SAID: &[&str] = &[
+    r#"{"type":"system","subtype":"init","session_id":"side-1","cwd":"/p"}"#,
+    r#"{"type":"result","subtype":"success","is_error":false,"result":"It opens the manual (p. 1)."}"#,
+];
+
+fn ask_by_name(c: &mut StateClient) {
+    c.key(Key::Char('p'), true);
+    c.typed(">Document: Ask About the Page in View");
+    c.key(Key::Enter, false);
+    c.draw();
+}
+
+/// The agent is given the page's words, read on the host, and the answer is kept in the
+/// document's Notes. Picked words are what it's about; a region goes as its picture.
+#[test]
+fn a_state_window_asks_about_a_pdfs_words_region_and_page() {
+    let (dir, mut core) = paper();
+    let root = dir.path().canonicalize().unwrap();
+    std::fs::create_dir(root.join("bin")).unwrap();
+    stand_in(&root, "claude", SAID);
+    core.app_mut().check_programs_for_test(&root.join("bin"));
+    let mut a =
+        StateClient::attach_with_cell(&mut core, (140, 40), cellix_wire::MINOR, Some((8, 16)));
+    settle(&mut core, &mut [&mut a]);
+    if !a.grid.text().contains("Page 1 of 3") {
+        a.press_tab("manual.pdf");
+    }
+    settle_until(&mut core, &mut [&mut a], |c| picture(c[0]).is_some());
+    let shift = Mods {
+        shift: true,
+        ..Default::default()
+    };
+    // Words, from the button beside them.
+    a.key(Key::Enter, false);
+    a.input(Input::Key {
+        key: Key::End,
+        mods: shift,
+        repeat: false,
+    });
+    a.draw();
+    click(&mut a, "Ask (Alt");
+    settle(&mut core, &mut [&mut a]);
+    a.draw();
+    let text = a.grid.text();
+    assert!(text.contains("on manual.pdf, page 1"), "{text}");
+    click(&mut a, "Preview");
+    a.draw();
+    let text = a.grid.text();
+    assert!(text.contains("Quoted words: First sheet"), "{text}");
+    assert!(
+        text.contains("The whole page, as the agent gets it"),
+        "{text}"
+    );
+    assert_eq!(runs(&root, "claude"), 0, "previewing sends nothing");
+    click(&mut a, "Back");
+    a.typed("What is it?");
+    a.key(Key::Enter, false);
+    settle_until(&mut core, &mut [&mut a], |c| {
+        c[0].grid.text().contains("Keep in Notes")
+    });
+    let (_, prompt) = given(&root, "claude", 1);
+    assert!(prompt.contains("⟦First sheet⟧: What is it?"), "{prompt}");
+    assert!(prompt.contains("the reader is on page 1"), "{prompt}");
+    click(&mut a, "Keep in Notes");
+    settle_until(&mut core, &mut [&mut a], |c| {
+        (c[0].state.window.said.as_deref()) == Some("Kept in manual.pdf's Document Notes")
+    });
+    a.draw();
+    assert!(
+        !a.grid.text().contains("Keep in Notes"),
+        "{}",
+        a.grid.text()
+    );
+    let note = crate::notes::file(&root, &root.join("manual.pdf"));
+    let kept = std::fs::read_to_string(note).unwrap();
+    assert!(
+        kept.contains("## Page 1: What is it?\n\n> First sheet\n\nIt opens the manual (p. 1)."),
+        "{kept}"
+    );
+
+    // A region, marked by keys: its picture goes along.
+    a.input(Input::Key {
+        key: Key::Char('r'),
+        mods: Mods {
+            alt: true,
+            ..Default::default()
+        },
+        repeat: false,
+    });
+    a.key(Key::Enter, false);
+    a.draw();
+    click(&mut a, "Ask (Alt");
+    settle(&mut core, &mut [&mut a]);
+    a.typed("And this?");
+    a.key(Key::Enter, false);
+    settle_until(&mut core, &mut [&mut a], |c| {
+        c[0].grid.text().contains("Keep in Notes")
+    });
+    let (_, prompt) = given(&root, "claude", 2);
+    assert!(prompt.contains("⟦a region on page 1⟧"), "{prompt}");
+    let at = prompt.find(".cellix/ask/manual-p1-").expect(&prompt);
+    let name = prompt[at..].split_whitespace().next().unwrap();
+    let png = std::fs::read(root.join(name)).unwrap();
+    assert!(png.starts_with(b"\x89PNG"), "a real picture");
+
+    // The answer as a comment, on the page.
+    click(&mut a, "Make a Comment");
+    settle_until(&mut core, &mut [&mut a], |c| {
+        let shown = c[0].state.replica.comments.as_ref();
+        shown.is_some_and(|s| s.threads.len() == 1)
+    });
+    let shown = a.state.replica.comments.as_ref().unwrap();
+    let thread = &shown.threads[0].thread;
+    assert_eq!((thread.file.as_str(), thread.line), ("manual.pdf", 1));
+}
+
+/// A scan has no words: Cellix says so itself, and runs no agent.
+#[test]
+fn a_scans_page_is_answered_without_an_agent_in_a_state_window() {
+    let (dir, mut core) = core_with(&[("note.txt", "Here.")]);
+    let root = dir.path().canonicalize().unwrap();
+    std::fs::create_dir(root.join("bin")).unwrap();
+    stand_in(&root, "claude", SAID);
+    core.app_mut().check_programs_for_test(&root.join("bin"));
+    let path = root.join("scanned.pdf");
+    std::fs::write(&path, cellix_doc::pdf::scan_pages(1)).unwrap();
+    core.app_mut().open(&path).unwrap();
+    let mut a =
+        StateClient::attach_with_cell(&mut core, (140, 40), cellix_wire::MINOR, Some((8, 16)));
+    settle(&mut core, &mut [&mut a]);
+    if !a.grid.text().contains("Page 1 of 1") {
+        a.press_tab("scanned.pdf");
+    }
+    settle_until(&mut core, &mut [&mut a], |c| picture(c[0]).is_some());
+    ask_by_name(&mut a);
+    a.typed("What is it?");
+    a.key(Key::Enter, false);
+    settle_until(&mut core, &mut [&mut a], |c| {
+        c[0].grid.text().contains("no text layer")
+    });
+    a.draw();
+    let text = a.grid.text();
+    assert!(
+        text.contains("Cellix") && !text.contains("Follow Up"),
+        "{text}"
+    );
+    assert_eq!(runs(&root, "claude"), 0);
 }

@@ -30046,6 +30046,48 @@
     "passes": true
   },
   {
+    "id": "state-pdf-ask",
+    "milestone": 17,
+    "title": "Ask about a PDF's words, a region or its page in a state window, and keep the answer in its Notes (#134, #525)",
+    "test": "a_state_window_asks_about_a_pdfs_words_region_and_page",
+    "passes": true
+  },
+  {
+    "id": "outdent-keeps-place",
+    "milestone": 17,
+    "title": "Outdent keeps the caret and the selection by their own letters (#526)",
+    "test": "outdent_keeps_the_caret_and_the_selection_by_their_letters",
+    "passes": true
+  },
+  {
+    "id": "state-line-commands",
+    "milestone": 17,
+    "title": "Cut, line and word editing commands do in a state window what the editor does (#134, #526)",
+    "test": "a_state_window_edits_lines_and_words_as_the_editor_does",
+    "passes": true
+  },
+  {
+    "id": "state-line-keys",
+    "milestone": 17,
+    "title": "The keys for cutting, deleting words and moving lines work in a state window (#134, #526)",
+    "test": "a_state_windows_keys_cut_delete_words_and_move_lines",
+    "passes": true
+  },
+  {
+    "id": "state-command-caret",
+    "milestone": 17,
+    "title": "A command on a file works at the caret of the state window that asked, after what it just typed (#134, #526)",
+    "test": "a_state_windows_file_command_works_at_its_own_caret",
+    "passes": true
+  },
+  {
+    "id": "state-command-words",
+    "milestone": 17,
+    "title": "Blame Line and Abort Merge tell the state window that asked what came of them, at its own caret (#134, #527)",
+    "test": "a_state_window_is_told_what_its_workspace_commands_came_to",
+    "passes": true
+  },
+  {
     "id": "pdf-find-note",
     "milestone": 17,
     "title": "Explain that Find does not yet search PDF text on either route (#486)",

@@ -374,6 +374,7 @@ impl Window {
         let command = match key {
             Key::Char(c) => Command::Type(c),
             Key::Enter => Command::Newline,
+            Key::BackTab => Command::Outdent,
             Key::Tab if extend => Command::Outdent,
             Key::Tab => Command::Indent,
             Key::Backspace => Command::DeleteBackward,

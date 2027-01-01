@@ -429,6 +429,18 @@ impl Origins {
         }
     }
 
+    /// Whether all that changed document `id` since `revision` is the client's own, from before
+    /// this act of its.
+    fn only(&self, app: &App, id: ObjectId, revision: u64, (key, serial): (u64, u64)) -> bool {
+        let since = app.state_buffer(id).and_then(|b| b.splices_since(revision));
+        since.is_some_and(|mut since| {
+            since.all(|s| {
+                self.of(id, s.revision)
+                    .is_some_and(|(k, n)| k == key && n < serial)
+            })
+        })
+    }
+
     fn of(&self, id: ObjectId, revision: u64) -> Option<(u64, u64)> {
         self.by.get(&(id, revision)).copied()
     }
@@ -1865,7 +1877,13 @@ impl Link {
         let id = act.target;
         // The person's own act in this window: a question it puts stands in front of one up.
         let bidden = app.bid(true);
+        let (act, stood) = stand_at(app, origins, self.key, act);
+        let (stood, misplaced) = match stood {
+            Ok(stood) => (stood, None),
+            Err(why) => (None, Some(why)),
+        };
         let result = match act.action.clone() {
+            _ if misplaced.is_some() => Err((Outcome::Conflict, misplaced.unwrap_or_default())),
             Action::CountWords(spans) if self.facts => {
                 if self.watched.contains_key(&id) {
                     let selected = app.state_selected_words(id, act.revision, spans.as_deref());
@@ -2340,7 +2358,14 @@ impl Link {
                 }
             }
             Action::Ask(ask) if self.bitmap_minor >= cellix_wire::ask::SINCE => {
-                if !self.watched.contains_key(&id)
+                let previewed = self.preview.as_ref().and_then(|p| p.showing(id));
+                if matches!(ask, cellix_wire::ask::Ask::Page { .. })
+                    && previewed != Some(act.revision)
+                {
+                    let why = "The PDF changed. Select the words again";
+                    Err((Outcome::Conflict, why.into()))
+                } else if !self.watched.contains_key(&id)
+                    && previewed.is_none()
                     && !matches!(ask, cellix_wire::ask::Ask::Follow { .. })
                 {
                     Err((Outcome::Rejected, "That file isn't in view".into()))
@@ -2369,7 +2394,7 @@ impl Link {
             Action::Command(command)
                 if cellix_components::commands::by_id(&command).is_some_and(|command| {
                     cellix_components::commands::on_machine(command)
-                        || command == cellix_input::Command::DocumentNotes
+                        || cellix_components::commands::says(command)
                 }) =>
             {
                 let before = app.take_said();
@@ -3080,6 +3105,7 @@ impl Link {
             | Action::Remote(_)
             | Action::AddComment(_)
             | Action::CommentPage(_)
+            | Action::CommandAt { .. }
             | Action::Rewrite { .. }
             | Action::Carets { .. }
             | Action::Conflict { .. }
@@ -3136,6 +3162,9 @@ impl Link {
             }
         };
         app.bid(bidden);
+        if let Some(stood) = stood {
+            app.stand_back(stood);
+        }
         if let Err((outcome, why)) = result {
             let revision = app.state_buffer(id).map_or(0, Buffer::revision);
             if outcome == Outcome::Conflict
@@ -3240,6 +3269,42 @@ fn kind_of(source: cellix_lang::complete::Source) -> SuggestionKind {
         Source::Key => SuggestionKind::Key,
         Source::Word => SuggestionKind::Word,
     }
+}
+
+/// An act as the host takes it: a command that says where the window's selection is becomes the
+/// command, with that selection in the file until what's given back is put back. The window's
+/// own edits on their way before it are counted in; anyone else's since leave the command at
+/// the revision it was made on, which refuses it as it always has.
+#[allow(clippy::type_complexity)]
+fn stand_at(
+    app: &mut App,
+    origins: &Origins,
+    key: u64,
+    mut act: Act,
+) -> (Act, Result<Option<crate::app::Stand>, String>) {
+    let Action::CommandAt {
+        command,
+        anchor,
+        head,
+    } = &act.action
+    else {
+        return (act, Ok(None));
+    };
+    let (anchor, head) = (*anchor, *head);
+    let from = anchor.min(head);
+    let command = Action::Command(command.clone());
+    let placed = rebase(app, origins, key, &act, from, anchor.max(head) - from);
+    act.action = command;
+    let place = |p: u64, at: u64| at + (p - from);
+    let stood =
+        placed.and_then(|at| app.state_stand_at(act.target, place(anchor, at), place(head, at)));
+    let now = app.state_buffer(act.target).map(|b| b.revision());
+    if let Some(now) = now
+        && origins.only(app, act.target, act.revision, (key, act.serial))
+    {
+        act.revision = now;
+    }
+    (act, stood.map(Some))
 }
 
 fn rebase(

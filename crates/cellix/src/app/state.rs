@@ -25,6 +25,15 @@ pub(crate) struct Behalf {
     pub running: bool,
 }
 
+/// What was selected in a file before a window's command stood there (`App::state_stand_at`).
+pub(crate) struct Stand {
+    id: ObjectId,
+    selections: cellix_core::Selections,
+    /// Where the command's own selection ended, and how long the file was.
+    after: usize,
+    length: usize,
+}
+
 /// A page a state window stands over its files.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Over {
@@ -225,6 +234,64 @@ impl App {
             self.refuse("A page is opening over the file, so nothing was pasted");
         }
         up
+    }
+
+    /// Puts a window's selection in its file while its command runs, in bytes; `stand_back`
+    /// puts back what was there.
+    pub(crate) fn state_stand_at(
+        &mut self,
+        id: ObjectId,
+        anchor: u64,
+        head: u64,
+    ) -> Result<Stand, String> {
+        let index = self.state_index(id).ok_or("That file was closed")?;
+        let editor = &mut self.editors[index];
+        let rope = editor.buffer.rope();
+        let at = |byte: u64| rope.try_byte_to_char(byte as usize).ok();
+        let (Some(anchor), Some(head)) = (at(anchor), at(head)) else {
+            return Err("The file changed. Try again".into());
+        };
+        let selection = cellix_core::Selection {
+            anchor,
+            head,
+            goal: None,
+        };
+        let length = rope.len_chars();
+        let theirs = cellix_core::Selections::single(selection);
+        Ok(Stand {
+            id,
+            after: anchor.max(head),
+            length,
+            selections: std::mem::replace(&mut editor.selections, theirs),
+        })
+    }
+
+    /// The selection a window's command stood in front of, moved by what the command changed
+    /// before it.
+    pub(crate) fn stand_back(&mut self, stood: Stand) {
+        let Some(index) = self.state_index(stood.id) else {
+            return;
+        };
+        let editor = &mut self.editors[index];
+        let length = editor.buffer.rope().len_chars();
+        if length == stood.length {
+            editor.selections = stood.selections;
+            return;
+        }
+        let moved = |at: usize| {
+            let at = if at >= stood.after {
+                (at + length).saturating_sub(stood.length)
+            } else {
+                at
+            };
+            at.min(length)
+        };
+        let old = stood.selections.primary();
+        editor.selections.set_single(cellix_core::Selection {
+            anchor: moved(old.anchor),
+            head: moved(old.head),
+            goal: None,
+        });
     }
 
     /// What the status bar says, taken from it.

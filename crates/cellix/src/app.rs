@@ -130,7 +130,7 @@ pub(crate) mod start_page;
 mod state;
 mod state_ask;
 pub(crate) mod state_task;
-pub(crate) use state::{Behalf, Over};
+pub(crate) use state::{Behalf, Over, Stand};
 pub(crate) use state_ask::StateAsk;
 pub(crate) mod state_agents;
 pub(crate) mod state_surfaces;

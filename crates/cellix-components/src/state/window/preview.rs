@@ -39,6 +39,8 @@ struct Wanted {
 pub(super) enum Seek {
     /// A comment's, by its number and the page it says it's on.
     Thread(u32, usize),
+    /// A page, counting from one.
+    Page(usize),
     /// The one just made: the last, once the marks aren't these.
     New(Option<Rc<[Mark]>>),
 }
@@ -659,12 +661,16 @@ impl Window {
     /// Only the sheet actually presented takes the press. The server
     /// might already have replaced the paper while the client drew it.
     pub(super) fn preview_input(&mut self, replica: &Replica, input: &Input) -> bool {
+        // Whoever moves the page themselves isn't taken back to a comment still looked for.
+        if matches!(self.readers.seek, Some((_, Seek::Thread(..)))) {
+            self.readers.seek = None;
+        }
         match input {
             Input::Key { key, mods, .. } => {
                 let Some(place) = self.focused_preview() else {
                     return false;
                 };
-                if mods.alt && !mods.cmd && !mods.ctrl && !mods.shift && *key == Key::Char('r') {
+                if marks_region(*key, *mods) {
                     let r = self.readers.open.get_mut(&place).unwrap();
                     let page = r.sheet.page_shown(r.cells);
                     if r.sheet.start_region(page) {
@@ -798,9 +804,20 @@ impl Window {
     }
 }
 
+/// Alt+R, which marks a region on a page by keys.
+fn marks_region(key: Key, mods: Mods) -> bool {
+    mods.alt && !mods.cmd && !mods.ctrl && !mods.shift && key == Key::Char('r')
+}
+
 impl Reader {
     /// Goes to a comment's place, once it's known where that is.
     fn seek(&mut self, seek: &Seek) -> bool {
+        if let Seek::Page(page) = seek {
+            if self.sheet.has_sizes() {
+                self.sheet.show_page(*page);
+            }
+            return self.sheet.has_sizes();
+        }
         let Some(marks) = self.marks.clone().filter(|_| self.sheet.has_sizes()) else {
             // None are sent of a PDF that has none: its page is all there is to go to.
             if let Seek::Thread(_, page) = seek
@@ -819,6 +836,7 @@ impl Reader {
                 }
                 found
             }
+            Seek::Page(_) => return true,
             Seek::New(before) => {
                 if before.as_ref().is_some_and(|b| Rc::ptr_eq(b, &marks)) {
                     return false;
@@ -1042,6 +1060,7 @@ impl Window {
         if let Input::Key { key, mods, .. } = input
             && self.focused_preview().is_some()
             && (mods.ctrl || mods.cmd || mods.alt || matches!(key, Key::F(_)))
+            && !marks_region(*key, *mods)
         {
             let event = cellix_wire::key_event(*key, *mods);
             let command = self.bindings.command(event);

@@ -3260,6 +3260,16 @@ fn golden_ask() -> Vec<Either> {
         press(5, Action::Ask(Ask::Integrations)),
         press(7, Action::Ask(Ask::Comment { turn: 2 })),
         press(
+            8,
+            Action::Ask(Ask::Page {
+                page: 3,
+                quote: String::new(),
+                region: Some([0.1, 0.2, 0.5, 0.6]),
+                question: "Explain".into(),
+            }),
+        ),
+        press(9, Action::Ask(Ask::Keep { turn: 8 })),
+        press(
             6,
             Action::Ask(Ask::Open {
                 turn: 2,
@@ -3277,6 +3287,8 @@ fn golden_ask() -> Vec<Either> {
                     copy: true,
                 },
                 Event::Comment(7),
+                Event::Kept("Kept in a.pdf's Document Notes".into()),
+                Event::Local,
                 Event::Started(Cli::Claude),
                 Event::Doing("Reading".into()),
                 Event::Text {
@@ -4005,6 +4017,17 @@ fn golden_marks() -> Vec<Either> {
                 text: "This figure".into(),
                 kind: "question".into(),
             }),
+        })),
+        Either::Client(ClientMsg::Act(Act {
+            epoch: 3,
+            serial: 11,
+            target: 12,
+            revision: 5,
+            action: Action::CommandAt {
+                command: "toggle_comment".into(),
+                anchor: 40,
+                head: 12,
+            },
         })),
     ]
 }

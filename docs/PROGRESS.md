@@ -12256,3 +12256,26 @@ Reviewed 68 pictures in target/tour-askb-{frame,state}-{cells,pixels}. Both rout
 - Interface size and page line numbers are in the palette too.
 - Open in Browser opens the link at the caret, or the file as a page, from a state window (1.107).
 - Document Notes opens the notes of the file in front.
+
+## 2027-01-01: Asking about a PDF in a state window (#525)
+
+- Ask takes words picked on a PDF's page, a region, or the whole page, and Keep puts the answer in the PDF's Notes. The
+  page is read on a thread. A scan with no words is answered here, without an agent.
+- Alt+R never marked a region in a state window: the page's own keys took it first. It does now.
+- Preview of a region's question doesn't show the cut-out picture in the side pane, as frames do.
+
+## 2027-01-01: Editing keys, and commands at the window's own caret (#526, #527)
+
+- Cut, Duplicate Line, Delete Line, Move Line Up and Down, Insert Line Above and Below, Indent, Outdent and deleting a
+  word or to a line's end work in a state window. The window makes the edit itself, so none waits for the connection. A
+  test runs each against the editor on the same text and selections.
+- A command the host runs on a file, such as Toggle Comment, worked at the workspace's own caret, which another window
+  may have moved. It now carries the window's selection (`Action::CommandAt`, 1.107) and allows for what that window
+  typed just before. A change by someone else in between still refuses it where it refused before.
+- Blame Line, Copy Review, Abort Merge, Restart Server, Put Back Kept Edits and Open Agent Transcript are in the
+  palette, and what they say reaches the window that asked. Copy Review, Restart Server, Put Back Kept
+  Edits and Open Agent Transcript have no state-window test of their own yet.
+- Outdent in the editor took the spaces out and left the caret and the selection where they were by number, so they
+  stood up to four letters along. They stay by their letters now, on both routes.
+- `a_command_a_state_window_lacks_fails_an_app_test_on_the_state_route` ran Insert Line Above, which now works. It runs
+  Rename Symbol.
