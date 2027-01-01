@@ -814,6 +814,8 @@ pub(crate) struct Route {
     opened: Option<crate::app::WorkspaceRequest>,
     /// What the window copied last, for the App's `outgoing_clipboard`.
     copied: Option<String>,
+    /// How often the App had said something when the window was last told of it.
+    said: u64,
 }
 
 /// The most turns one settling takes: past it something keeps sending.
@@ -844,6 +846,7 @@ impl Route {
             acts: Vec::new(),
             opened: None,
             copied: None,
+            said: 0,
         }
     }
 
@@ -867,6 +870,19 @@ impl Route {
         }
         self.shared.folders.poll(app);
         self.link.poll_pictures();
+        // As `Core::step` and `Core::state_for` have it: what the workspace said by itself, and
+        // what the window follows.
+        let (count, words) = app.said_count();
+        if count != self.said && !words.is_empty() {
+            self.link.tell(words);
+        }
+        self.said = count;
+        self.link.turns.poll();
+        self.link.maps.poll();
+        self.link.follows.poll();
+        self.link.take_maps(app);
+        self.link.take_timeline(app);
+        self.link.take_offers(app);
         let (out, _owed) = self.link.due(app, &mut self.shared);
         for msg in &out {
             moved = true;
@@ -906,8 +922,18 @@ impl Route {
     /// Turns until nothing moves, carrying out the actions that come.
     fn settle_acting(&mut self, app: &mut App) {
         for _ in 0..TURNS {
+            let view = app.test_state_view();
+            let was = app.stand_for(view, Some(self.link.behalf()));
+            for (id, text) in app.take_program_copies(view) {
+                let copy = cellix_wire::state::Change::Copy { id, text };
+                self.link.programs.pending.push(copy);
+            }
             self.link.request_outline(app);
+            self.link.request_hints(app);
+            self.link.take_turns(app);
             self.link.ask.poll(app);
+            self.link.poll_comment_delivery(app);
+            app.stand_for(view, was);
             let moved = self.turn(app);
             // Expose the workspace request delivered to this window to App tests.
             if let Some(request) = self.opened.take() {
@@ -935,6 +961,10 @@ impl Route {
                     }
                     _ => unreachable!("only actions, Compass and Quit are queued"),
                 }
+            }
+            if acted {
+                // The window was told what its own actions said.
+                self.said = app.said_count().0;
             }
             if !moved && !acted {
                 break;

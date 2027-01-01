@@ -7,6 +7,11 @@ use cellix_wire::state::{Action, ObjectId};
 use cellix_wire::{Input, Key, MouseKind};
 
 fn right_click(core: &mut Core, a: &mut StateClient, hit: Hit, row: &str) {
+    press(a, hit, MouseKind::Right);
+    settle_until(core, &mut [a], |c| c[0].grid.text().contains(row));
+}
+
+fn press(a: &mut StateClient, hit: Hit, kind: MouseKind) {
     a.draw();
     let (w, h) = (a.grid.width(), a.grid.height());
     let at = (0..h)
@@ -14,14 +19,13 @@ fn right_click(core: &mut Core, a: &mut StateClient, hit: Hit, row: &str) {
         .find(|(x, y)| a.state.window.hit(*x, *y) == Some(hit))
         .unwrap_or_else(|| panic!("no {hit:?} in {}", a.grid.text()));
     a.input(Input::Mouse {
-        kind: MouseKind::Right,
+        kind,
         x: f32::from(at.0) + 0.5,
         y: f32::from(at.1) + 0.5,
         steps: 1,
         mods: Default::default(),
     });
     a.draw();
-    settle_until(core, &mut [a], |c| c[0].grid.text().contains(row));
 }
 
 fn tab(a: &StateClient, path: &str) -> ObjectId {
@@ -210,4 +214,23 @@ fn the_comments_tab_has_its_menu_in_a_state_window() {
     settle(&mut core, &mut [&mut a]);
     a.draw();
     assert!(a.grid.text().contains("review.md"), "{}", a.grid.text());
+}
+
+#[test]
+fn a_middle_click_closes_a_files_tab_in_a_state_window() {
+    let (dir, mut core) = core_with(&[("a.txt", "one\n"), ("b.txt", "two\n")]);
+    let root = dunce::canonicalize(dir.path()).unwrap();
+    for name in ["a.txt", "b.txt"] {
+        core.app_mut().open(&root.join(name)).unwrap();
+    }
+    let mut a = StateClient::attach(&mut core, (140, 40));
+    settle(&mut core, &mut [&mut a]);
+    // One behind another, which stays in front.
+    a.press_tab("b.txt");
+    let behind = tab(&a, "a.txt");
+    press(&mut a, Hit::Tab(behind), MouseKind::Middle);
+    settle(&mut core, &mut [&mut a]);
+    a.draw();
+    assert_eq!(paths(&a), ["b.txt"]);
+    assert_eq!(a.label_of_active().as_deref(), Some("b.txt"));
 }

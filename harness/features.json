@@ -30368,6 +30368,13 @@
     "passes": true
   },
   {
+    "id": "state-tab-middle-click",
+    "milestone": 17,
+    "title": "A middle click closes a file's tab in a state window (#543)",
+    "test": "a_middle_click_closes_a_files_tab_in_a_state_window",
+    "passes": true
+  },
+  {
     "id": "state-rename",
     "milestone": 17,
     "title": "Rename Symbol changes open and closed files from a state window (#529)",

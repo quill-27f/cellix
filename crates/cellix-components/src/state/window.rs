@@ -2835,9 +2835,16 @@ impl Window {
             y,
             ..
         } = input
-            && let Some(Hit::Program(id)) = self.hit(*x as u16, *y as u16)
+            && let Some(hit) = self.hit(*x as u16, *y as u16)
         {
-            return self.close_program(replica, id);
+            // A middle click on a tab closes it, wherever on it.
+            match hit {
+                Hit::Program(id) => return self.close_program(replica, id),
+                Hit::Tab(id) | Hit::Close(id) | Hit::Preview(id) | Hit::PreviewClose(id) => {
+                    return self.act_on(replica, id, Action::Close);
+                }
+                _ => {}
+            }
         }
         if let Input::Mouse {
             kind: MouseKind::Left,

@@ -12451,3 +12451,7 @@ Reviewed 68 pictures in target/tour-askb-{frame,state}-{cells,pixels}. Both rout
   the file it has in front, and for the browser (`Change::Offers`, `Action::Offer`, 1.107). An answer names the card's
   title, so a press on one that has changed does nothing but say so.
 - Not in a state window yet: the card that says agents stop at logout.
+
+## 2027-01-01: A middle click closes a file's tab in a state window (#543)
+
+- It closed a program's tab, the Comments tab and the Task page's, and did nothing on a file's or the Preview's.
