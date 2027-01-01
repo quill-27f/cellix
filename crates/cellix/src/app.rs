@@ -2407,6 +2407,8 @@ pub struct App {
     message: RefCell<String>,
     /// How many times it was told something to say (`said_count`).
     said: std::cell::Cell<u64>,
+    /// The last of them that was told to the one window it's for.
+    said_to_one: std::cell::Cell<u64>,
     /// What was said last refused a state window something, which is that window's alone to
     /// hear (`App::refuse`).
     refused: std::cell::Cell<bool>,
@@ -3030,6 +3032,7 @@ impl App {
             registry: Rc::default(),
             message: RefCell::new(String::new()),
             said: Default::default(),
+            said_to_one: Default::default(),
             refused: std::cell::Cell::new(false),
             clipboard: String::new(),
             file_clip: None,
@@ -3558,9 +3561,23 @@ impl App {
         self.said.set(self.said.get() + 1);
     }
 
-    /// How many times the status bar was told something, and what it says now.
+    /// Says what one state window was told itself, as what it started came to an end: the
+    /// others aren't told it too.
+    fn say_to_one(&self, text: String) {
+        self.say(text);
+        self.said_to_one.set(self.said.get());
+    }
+
+    /// How many times the status bar was told something, and what it says now, unless that was
+    /// for one window, which has it.
     pub(crate) fn said_count(&self) -> (u64, String) {
-        (self.said.get(), self.message.borrow().clone())
+        let count = self.said.get();
+        let words = if self.said_to_one.get() == count {
+            String::new()
+        } else {
+            self.message.borrow().clone()
+        };
+        (count, words)
     }
 
     fn active(&self) -> usize {

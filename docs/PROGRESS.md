@@ -12466,3 +12466,7 @@ Reviewed 68 pictures in target/tour-askb-{frame,state}-{cells,pixels}. Both rout
   the map, the Timeline, offers, what the workspace says by itself and comments on their way to an agent, so some of what
   it counted as missing wasn't.
 - Not yet: a program's tab to another place in its own strip, and the side pane moved under the file by dragging.
+
+The full check found two things, both fixed: a build's end, which the window that ran it is told, went to every state window
+too (#541 had told them all); and `a_state_windows_review_stands_as_it_does_on_frames` raced the reload of a file it had just
+written, whose message covered the words it looks for, so it now waits for the reload first.
