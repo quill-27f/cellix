@@ -26,6 +26,7 @@ impl App {
             remote: self.view.files_to_client && self.view.files_remote,
             transfers: crate::transfer::supported(),
             moving: self.transfer_waiting(),
+            heard: self.ide_hears(),
         }
     }
 

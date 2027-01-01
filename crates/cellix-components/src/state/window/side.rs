@@ -277,10 +277,20 @@ impl Side {
         }
     }
 
-    /// Takes the shell's programs: the pane opens the first time it lists any, and the
-    /// program in front stays, or the first takes its place when it's gone.
+    /// Takes the shell's programs: the pane opens where the window finds some running as it
+    /// comes, and not for one started later by an agent or elsewhere. The program in front
+    /// stays, or the first takes its place when it's gone.
     pub fn take_programs(&mut self, programs: &[ProgramTab], empty_start: bool) {
         self.talks = (programs.iter().filter(|p| p.acp).map(|p| p.id)).collect();
+        // One brought back stands where the stopped one did, in its half of a split pane.
+        for tab in programs {
+            if let Some(was) = tab.was
+                && !programs.iter().any(|p| p.id == was)
+            {
+                self.replaced(was, tab.id);
+            }
+        }
+        let arrived = !std::mem::replace(&mut self.listed, true);
         if self.panel.is_some() && self.active.is_none() {
             return;
         }
@@ -292,13 +302,12 @@ impl Side {
             self.active = None;
             return;
         }
-        if !self.listed {
+        if arrived {
             // A conversation can be the only thing open on arrival. Let it
             // take typing then, never when another window opens one later.
             if empty_start && matches!(programs,[tab] if tab.acp && !tab.exited) {
                 self.focused = true;
             }
-            self.listed = true;
             self.open = true;
         }
         if self

@@ -2774,8 +2774,11 @@ fn typing_on_the_empty_last_line_asks_for_the_line_before_it() {
     let mut f = held_in(&text, &[(0, 300)]);
     f.window.panes[0].place((300, 0), false);
     f.window.panes[0].show_caret();
+    // The wheel, which leaves the caret where it is.
     for _ in 0..20 {
-        f.key(Key::PageUp, false);
+        f.window.panes[0].scroll(301, -20);
+        let out = f.window.watch(&mut f.replica);
+        f.take(out);
     }
     let doc = f.replica.doc(A).unwrap();
     assert!(doc.line(299).is_none(), "the line before let go of");
@@ -2937,6 +2940,9 @@ fn with_program() -> Fixture {
     let mut f = fixture("hello\n");
     let out = f.window.resize(&mut f.replica, (120, 12));
     f.take(out);
+    // One started later opens no pane by itself: the person's own does.
+    f.window.side.bring();
+    f.window.side.focused = false;
     f.batch(
         0,
         vec![Change::Shell(Shell {

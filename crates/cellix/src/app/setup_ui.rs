@@ -2434,6 +2434,15 @@ impl App {
         result
     }
 
+    /// Opens the Team in the state window acted for, and gives the to-do out there.
+    #[cfg(unix)]
+    pub(super) fn give_on_state_page(&mut self, id: &str, role: Option<&str>) {
+        self.with_state_setup(|app| {
+            app.open_manage_here();
+            app.give_out(id, role);
+        });
+    }
+
     pub(super) fn poll_state_setup(&mut self) -> bool {
         let mut changed = false;
         for id in self.views_where(|view| view.state_setup.is_some()) {

@@ -549,6 +549,7 @@ fn golden_tree() -> Vec<Either> {
                     disabled_starters: Default::default(),
                     memory_tip: None,
                     page_numbers: false,
+                    steady_caret: false,
                     changed_files: 0,
                     waits: None,
                     vim: false,
@@ -836,6 +837,7 @@ fn golden_program() -> Vec<Either> {
                         acp: false,
                         helper: true,
                         session: Some("0b1c".into()),
+                        was: Some(12),
                     },
                     ProgramTab {
                         id: 51,
@@ -2716,6 +2718,7 @@ fn golden_review() -> Vec<Either> {
             asking: Some(cellix_wire::review::DiscardAsk {
                 number: 17,
                 with_reason: true,
+                reject: true,
             }),
             undo: Some(cellix_wire::review::Undo {
                 number: 16,
@@ -2839,6 +2842,15 @@ fn golden_review() -> Vec<Either> {
             revision: 2,
             action: cellix_wire::state::Action::Review(cellix_wire::review::Press::AskDiscard {
                 header: 1,
+                ms: 425,
+            }),
+        })),
+        Either::Client(ClientMsg::Act(cellix_wire::state::Act {
+            epoch: 9,
+            serial: 12,
+            target: PAGE,
+            revision: 2,
+            action: cellix_wire::state::Action::Review(cellix_wire::review::Press::AskReject {
                 ms: 425,
             }),
         })),
@@ -3227,6 +3239,15 @@ fn golden_layouts() -> Vec<Either> {
                         },
                     ],
                     opened: 3,
+                    standing: Some(Box::new(cellix_wire::layouts::Standing {
+                        layout: 3,
+                        cuts: vec![(0, false, 50)],
+                        zoom: false,
+                        agents: false,
+                        width: Some(74),
+                        groups: vec![(41, 0), (42, 1)],
+                        front: vec![(0, 41), (1, 42)],
+                    })),
                 }),
                 ..Default::default()
             })],
@@ -3503,6 +3524,20 @@ fn golden_notebook() -> Vec<Either> {
             target: 33,
             revision: 4,
             action: Action::Mention { from: 6, to: 55 },
+        })),
+        Either::Client(ClientMsg::Act(Act {
+            epoch: 3,
+            serial: 30,
+            target: 33,
+            revision: 4,
+            action: Action::Standing { from: 6, to: 55 },
+        })),
+        Either::Client(ClientMsg::Act(Act {
+            epoch: 3,
+            serial: 30,
+            target: 33,
+            revision: 4,
+            action: Action::Browsing { clear: false },
         })),
         Either::Client(ClientMsg::Act(Act {
             epoch: 3,
@@ -4334,7 +4369,22 @@ fn golden_quick() -> Vec<Either> {
                 remote: false,
                 transfers: true,
                 moving: true,
+                heard: true,
             }),
+        ),
+        say(
+            22,
+            8,
+            Change::Elsewhere(vec!["Also open in Terminal".into()]),
+        ),
+        say(
+            22,
+            8,
+            Change::Browsing(Some(cellix_wire::state::Browsing {
+                words: "Clicking Pay · Cancel".into(),
+                running: true,
+                emulating: 0,
+            })),
         ),
         say(
             21,
@@ -4744,6 +4794,8 @@ fn golden_settings() -> Vec<Either> {
         delta(16, 5, Change::Settings(Box::new(shown))),
         act(6, Action::Settings(Press::Minimap)),
         act(7, Action::Settings(Press::Theme("light".into()))),
+        act(7, Action::Settings(Press::UseFont("Menlo".into()))),
+        act(7, Action::Settings(Press::UseFontSize(18))),
         act(
             8,
             Action::Settings(Press::SaveAgent {
@@ -5125,6 +5177,7 @@ fn a_shell_reads_across_1_13_and_1_16_both_ways() {
     let new = Shell {
         memory_tip: Some("Memory short".into()),
         page_numbers: true,
+        steady_caret: true,
         changed_files: 7,
         waits: Some(Box::new(cellix_wire::state::Waits(
             "rust-analyzer: indexing".into(),
@@ -5175,6 +5228,7 @@ fn a_shell_reads_across_1_13_and_1_16_both_ways() {
             acp: false,
             helper: false,
             session: None,
+            was: None,
         }],
         keybindings: [(
             "Preferences: Open Settings".to_string(),
@@ -5196,6 +5250,7 @@ fn a_shell_reads_across_1_13_and_1_16_both_ways() {
                 ..Default::default()
             }],
             opened: 3,
+            standing: None,
         }),
     };
     let old: OldShell = rmp_serde::from_slice(&rmp_serde::to_vec_named(&new).unwrap()).unwrap();
@@ -5218,6 +5273,7 @@ fn a_shell_reads_across_1_13_and_1_16_both_ways() {
         Shell {
             memory_tip: None,
             page_numbers: false,
+            steady_caret: false,
             changed_files: 0,
             waits: None,
             vim: false,

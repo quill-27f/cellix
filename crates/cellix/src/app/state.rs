@@ -392,6 +392,7 @@ impl App {
             branch: self.branch.clone(),
             memory_tip: self.memory_tip().map(Into::into),
             page_numbers: self.settings.page_line_numbers == Some(true),
+            steady_caret: self.settings.cursor_blink == Some(false),
             start: (self.editors.is_empty()).then(|| Box::new(self.start_facts())),
             consent: self.consent().map(|ask| Box::new(ask.trimmed())),
             changed_files: self.changed_count() as u16,
@@ -425,6 +426,7 @@ impl App {
             layouts: Box::new(cellix_wire::layouts::List {
                 saved: self.state_layouts(),
                 opened: u16::try_from(self.dock.splits.layout).unwrap_or(0),
+                standing: self.state_pane(),
             }),
             // The view's, which Desktop's keyboard replaces (`use_keyboard`), in an order that
             // encodes the same each time.
@@ -561,6 +563,7 @@ impl App {
                 acp: session.acp.is_some(),
                 helper: !session.tabbed,
                 session: agents.remove(&at),
+                was: session.was,
             })
             .collect()
     }
@@ -570,6 +573,21 @@ impl App {
         for session in &mut self.dock.sessions {
             session.count_lines(watched.contains(&session.object));
         }
+    }
+
+    /// A program a state window shows has been looked at: a turn it finished there is seen, as
+    /// with a tab in front on frames (`see_front_tab`).
+    pub(crate) fn state_saw(&mut self, watched: &std::collections::HashSet<ObjectId>) -> bool {
+        let mut seen = false;
+        for session in &mut self.dock.sessions {
+            if watched.contains(&session.object) && std::mem::take(&mut session.done_unseen) {
+                if let Some(id) = &session.agent_session {
+                    self.agents.unseen.remove(id);
+                }
+                seen = true;
+            }
+        }
+        seen
     }
 
     /// Typing and sending a comment both give the acting window control of program sizes.
@@ -998,6 +1016,20 @@ impl App {
             }
             _ => Err("There's no link here".into()),
         }
+    }
+
+    /// What a state window has selected in document `id`, for Claude Code. One of a text that
+    /// has changed since says nothing: the window tells it again once it has the change.
+    pub(crate) fn state_standing(&mut self, id: ObjectId, revision: u64, (from, to): (u64, u64)) {
+        let Some(editor) = self.state_index(id).map(|i| &self.editors[i]) else {
+            return;
+        };
+        let rope = editor.buffer.rope();
+        if editor.buffer.revision() != revision || from > to || to > rope.len_bytes() as u64 {
+            return;
+        }
+        let char_at = |at: u64| rope.byte_to_char(at as usize);
+        self.stands = Self::ide_range(editor, char_at(from), char_at(to));
     }
 
     pub(crate) fn state_mention(

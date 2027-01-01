@@ -831,6 +831,7 @@ fn a_lists_lines_end_where_its_rows_end() {
     app.run(cellix_input::Command::ListAgents);
     let px = |units: i32| units as f32 / UNIT as f32 * 17.0;
     let border = app.theme().border;
+    screen(&app);
     let area = app.dock_area().expect("the pane");
     let (pane_left, pane_right) = (
         (f32::from(area.x) + app.pane_edge()) * 17.0,

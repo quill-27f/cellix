@@ -3,6 +3,7 @@
 //! what goes back. The transport and the presenting of the grid are the caller's.
 
 use std::rc::Rc;
+use std::time::Instant;
 
 use cellix_render::{Grid, Measure};
 use cellix_wire::state::Resync;
@@ -24,6 +25,11 @@ pub struct Client {
     carried: Option<Kept>,
     markdown: Option<&'static dyn crate::markdown::Markdown>,
     documents: Option<&'static dyn crate::document::Documents>,
+    /// When the input being dispatched was read, where the loop says.
+    read: Option<Instant>,
+    /// When the screen was last presented, till a look for input finds none waiting: input
+    /// read before then may have been typed before what it shows, so none of its time counts.
+    unsettled: Option<Instant>,
 }
 
 #[derive(Debug, Default)]
@@ -236,7 +242,32 @@ impl Client {
 
     /// Takes the person's input, placed with the client's `measure`.
     pub fn input(&mut self, input: &Input, measure: &dyn Measure) -> Vec<Out> {
-        self.window.input(&mut self.replica, input, measure)
+        let mut now = self.read.unwrap_or_else(Instant::now);
+        if let Some(shown) = self.unsettled {
+            now = now.min(shown);
+        }
+        self.window.input_at(&mut self.replica, input, measure, now)
+    }
+
+    /// The input about to be dispatched was read at `at`; none, just now.
+    pub fn reading(&mut self, at: Option<Instant>) {
+        self.read = at;
+    }
+
+    /// The screen was presented just now, and the loop says when a look finds no input
+    /// waiting (`quiet`).
+    pub fn settle_on_quiet(&mut self) {
+        self.unsettled = Some(Instant::now());
+    }
+
+    /// A look for input after the last presentation found none waiting.
+    pub fn quiet(&mut self) {
+        self.unsettled = None;
+    }
+
+    /// Whether anything on the screen is timed before it takes an answer.
+    pub fn timing(&self) -> bool {
+        self.started() && self.window.timing()
     }
 
     /// Text pasted (`Window::paste`).
@@ -262,7 +293,9 @@ impl Client {
     /// What the window asks once the pointer has rested on a word long enough, after it's
     /// drawn (`Window::rested`).
     pub fn rested(&mut self, now: std::time::Instant) -> Vec<Out> {
-        self.window.rested(&self.replica, now)
+        let mut out = self.window.rested(&self.replica, now);
+        out.extend(self.window.tell_standing(&self.replica, now));
+        out
     }
 
     /// When the window wants drawing again by itself (`Window::wake`).

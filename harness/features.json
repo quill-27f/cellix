@@ -30613,6 +30613,76 @@
     "passes": true
   },
   {
+    "id": "state-icon-names",
+    "milestone": 17,
+    "title": "An icon says what it is called under the pointer in a state window, and a file tab the key that shows it (#134)",
+    "test": "a_state_windows_icons_say_their_names_under_the_pointer",
+    "passes": true
+  },
+  {
+    "id": "state-selection-heard",
+    "milestone": 17,
+    "title": "Claude Code is told what is selected in a state window, and nothing is sent of it while no agent is connected (#558)",
+    "test": "claude_code_hears_what_is_selected_in_a_state_window",
+    "passes": true
+  },
+  {
+    "id": "state-proposal-opens",
+    "milestone": 17,
+    "title": "An agent's change opens over the file by itself in a state window, stays aside once put there and goes with its answer (#134)",
+    "test": "an_agents_change_opens_by_itself_in_a_state_window",
+    "passes": true
+  },
+  {
+    "id": "state-keys-ahead",
+    "milestone": 17,
+    "title": "Keys typed in a state window before a close is answered stay out of the file, Cmd+Left is the line's start, and a save says so (#134)",
+    "test": "keys_typed_before_an_answer_reach_what_they_are_for",
+    "passes": true
+  },
+  {
+    "id": "state-terminal-ahead",
+    "milestone": 17,
+    "title": "A command typed with the key that opens a terminal reaches it in a state window (#134)",
+    "test": "a_command_typed_with_the_key_that_opens_a_terminal_reaches_it",
+    "passes": true
+  },
+  {
+    "id": "state-elsewhere",
+    "milestone": 17,
+    "title": "A state window says another has the workspace open (#108, #134)",
+    "test": "a_state_window_says_another_has_the_workspace_open",
+    "passes": true
+  },
+  {
+    "id": "state-first-words",
+    "milestone": 17,
+    "title": "A new state window says what the workspace said before it came, such as that unsaved edits are back (#134)",
+    "test": "a_new_state_window_says_what_was_said_before_it_came",
+    "passes": true
+  },
+  {
+    "id": "state-font-lists",
+    "milestone": 17,
+    "title": "Settings in a state window lists the fonts and their sizes, and a pick is kept (#134)",
+    "test": "a_state_windows_settings_offer_the_font_sizes",
+    "passes": true
+  },
+  {
+    "id": "state-home-indent",
+    "milestone": 17,
+    "title": "Home stops at the indent in a state window, Cmd+Left is the line's start and Ctrl+E its end (#134)",
+    "test": "home_stops_at_the_indent_in_a_state_window",
+    "passes": true
+  },
+  {
+    "id": "state-reject-why",
+    "milestone": 17,
+    "title": "Reject on a proposed change's title asks why in a state window, and its agent is told (#134)",
+    "test": "reject_on_a_proposals_title_asks_why_in_a_state_window",
+    "passes": true
+  },
+  {
     "id": "state-rename",
     "milestone": 17,
     "title": "Rename Symbol changes open and closed files from a state window (#529)",

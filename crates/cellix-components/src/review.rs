@@ -1487,7 +1487,7 @@ impl<K: Copy> View<K> {
     /// What the row after a file's last change says. Only the working tree's changes can be
     /// committed: a commit, a stash or a comparison just ends.
     pub fn end_words(&self) -> String {
-        if self.is_proposal() {
+        if self.proposes() {
             return "End of proposed changes.".to_string();
         }
         if let Some(next) = self.changes.get(self.selected + 1) {
@@ -1652,7 +1652,7 @@ impl<K: Copy> View<K> {
 
     pub fn title_hit(&self, body: Rect, x: u16) -> Option<Hit> {
         let body = self.title_body(body);
-        if self.is_proposal() {
+        if self.proposes() {
             let (accept, reject) = self.button_spots(body);
             let inside = |start, label| {
                 (start..start + self.cells_of(label).chars().count() as u16).contains(&x)
@@ -1685,7 +1685,7 @@ impl<K: Copy> View<K> {
     ) -> Option<Hit> {
         if y == body.y {
             // With a list to pick files from, only the title's × answers.
-            return if list && !self.is_proposal() {
+            return if list && !self.proposes() {
                 self.on_close(x).then_some(Hit::Close)
             } else {
                 self.title_hit(body, x)
@@ -1795,7 +1795,7 @@ impl<K: Copy> View<K> {
             // Said under this row, where the cards would be (`draw_nothing`).
             return;
         };
-        if self.page.is_some() {
+        if self.page.is_some() && !self.proposes() {
             // Keep the page position and the comparison visible when the path is long.
             let mut start = body.x + 2;
             let mut room = body.right().saturating_sub(2);
@@ -1828,7 +1828,7 @@ impl<K: Copy> View<K> {
             self.title_line(grid, (start, y), &parts, room);
             return;
         }
-        if self.is_proposal() {
+        if self.proposes() {
             let (accept, reject) = self.button_spots(body);
             let primary = Style {
                 fg: theme.button_text,

@@ -231,6 +231,11 @@ const INSTALL_WIDTH: u16 = 9;
 const COPY_WIDTH: u16 = 14;
 /// Columns from an integration's name to its state.
 const STATUS_GAP: f32 = 1.1;
+
+/// The sizes the code font comes in, in points, and what each picker of a font asks.
+pub const FONT_SIZES: std::ops::RangeInclusive<u16> = 10..=32;
+pub const FONT_SIZE_HINT: &str = "Font size in points";
+pub const FONT_HINT: &str = "Choose a monospace font";
 /// Pixels a language server's program keeps clear before the tag after it.
 const NAME_AIR: f32 = 24.0;
 

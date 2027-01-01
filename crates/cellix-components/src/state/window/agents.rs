@@ -95,7 +95,7 @@ impl Window {
         }
     }
 
-    fn close_agents(&mut self, replica: &Replica) -> Vec<Out> {
+    pub(super) fn close_agents(&mut self, replica: &Replica) -> Vec<Out> {
         self.side.close(Panel::Agents, &replica.shell.programs);
         self.agents = Part::default();
         self.act_on(replica, SHELL, Action::WatchAgents(false))

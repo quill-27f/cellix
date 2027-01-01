@@ -38,6 +38,8 @@ struct Upload {
     number: u64,
     target: Target,
     literal: Option<String>,
+    /// A picture from the clipboard, which says where it was kept.
+    picture: bool,
 }
 
 impl Pastes {
@@ -353,6 +355,7 @@ impl Window {
             number,
             target,
             literal: None,
+            picture: false,
         });
         vec![Out::CommentPicture(number)]
     }
@@ -410,6 +413,7 @@ impl Window {
             number,
             target,
             literal,
+            picture: matches!(paste, Paste::Picture(_)),
         });
         let request = if comment {
             ClientMsg::AttachPictures { number, paste }
@@ -430,7 +434,10 @@ impl Window {
             return Vec::new();
         };
         let Upload {
-            target, literal, ..
+            target,
+            literal,
+            picture,
+            ..
         } = self.pastes.waiting.remove(index);
         if paths.is_empty() && (warning.is_some() || literal.is_none()) {
             self.said = warning;
@@ -462,7 +469,13 @@ impl Window {
             }
             self.watch_comment_pictures(replica)
         } else {
-            self.paste_at(replica, target, Paste::Paths(paths))
+            let kept = (paths.first().filter(|_| picture))
+                .and_then(|path| path.rfind(".cellix/").map(|at| path[at..].to_owned()));
+            let out = self.paste_at(replica, target, Paste::Paths(paths));
+            if let Some(kept) = kept.filter(|_| !out.is_empty()) {
+                self.said = Some(format!("Pasted a picture, kept as {kept}"));
+            }
+            out
         };
         // Desktop can split one large drop across messages. Advance only
         // the requests made at the same selection, never one in another tab.

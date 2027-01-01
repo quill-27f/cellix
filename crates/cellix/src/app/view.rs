@@ -1024,6 +1024,12 @@ impl App {
         self.views.sizing
     }
 
+    /// The person is at `view`, a window drawn from data: what opens by itself, as an agent's
+    /// file, opens there.
+    pub(crate) fn used_last(&mut self, view: ViewId) {
+        self.views.sizing = view;
+    }
+
     /// What programs copied for state window `view`, taken: (program, text).
     pub(crate) fn take_program_copies(
         &mut self,

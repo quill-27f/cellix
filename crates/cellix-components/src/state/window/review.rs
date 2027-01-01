@@ -51,6 +51,8 @@ pub struct ReviewPart {
     /// What of the page the person has had on the screen.
     pub(super) read: Read,
     pub(super) asking: Option<super::review_discard::Prompt>,
+    /// A reason typed for a rejection whose question closed as the change moved.
+    unsent: String,
 }
 
 impl std::fmt::Debug for ReviewPart {
@@ -81,6 +83,7 @@ impl Default for ReviewPart {
             listed: None,
             read: Read::default(),
             asking: None,
+            unsent: String::new(),
         }
     }
 }
@@ -418,7 +421,17 @@ impl Window {
         }
         let offered = diff.head.asking.as_ref();
         if self.review.asking.as_ref().map(|q| &q.ask) != offered {
-            self.review.asking = offered.cloned().map(super::review_discard::Prompt::new);
+            // The change it asked about moved: the words are in the question asked again.
+            if let Some(words) = self.review.asking.as_ref().and_then(|q| q.unsent()) {
+                self.review.unsent = words;
+            }
+            self.review.asking = offered.cloned().map(|ask| {
+                let words = match ask.reject {
+                    true => std::mem::take(&mut self.review.unsent),
+                    false => String::new(),
+                };
+                super::review_discard::Prompt::new(ask, &words)
+            });
         }
         self.review.place(replica);
         // The row it stands on by its place has come: from now on it's found by who it is.
@@ -662,6 +675,12 @@ impl Window {
                 let index = match pick {
                     Some(Pick::ReviewWith(_)) => return Some(self.ask_reviewers(replica)),
                     Some(Pick::UndoDiscard) => return Some(self.review_undo(replica)),
+                    Some(Pick::AcceptProposal) => {
+                        return Some(self.answer_whole(replica, true, false));
+                    }
+                    Some(Pick::RejectProposal) => {
+                        return Some(self.answer_whole(replica, false, true));
+                    }
                     Some(Pick::Commit) => {
                         let commit = cellix_input::Command::Commit;
                         return Some(self.run_command(replica, commit).unwrap_or_default());
@@ -820,6 +839,11 @@ impl Window {
     /// Accepts or rejects all of the change an agent proposes, where its page is what this
     /// window shows. Anywhere else the page opens, to be read first.
     pub(super) fn answer_proposal(&mut self, replica: &Replica, accept: bool) -> Vec<Out> {
+        self.answer_whole(replica, accept, false)
+    }
+
+    /// The same, for the title's buttons: `why` asks for a reason first.
+    fn answer_whole(&mut self, replica: &Replica, accept: bool, why: bool) -> Vec<Out> {
         if replica.minor < cellix_wire::review::AROUND_SINCE {
             self.said = Some("Update the server to answer a proposed change".into());
             return Vec::new();
@@ -849,7 +873,11 @@ impl Window {
             Ok(stood) => {
                 let ms = u32::try_from(stood.as_millis()).unwrap_or(u32::MAX);
                 self.serial += 1;
-                let press = Press::DecideAll { ms, accept };
+                let press = if why {
+                    Press::AskReject { ms }
+                } else {
+                    Press::DecideAll { ms, accept }
+                };
                 vec![self.send(id, revision, Action::Review(press))]
             }
             Err(why) => {

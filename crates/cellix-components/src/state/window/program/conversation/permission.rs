@@ -29,6 +29,8 @@ pub(in crate::state::window) struct Card {
     refused: bool,
     dragging: bool,
     drawn: Option<Frame>,
+    /// Where its buttons stood as the window last stopped showing it.
+    stood: Vec<Rect>,
     check: Option<(usize, Vec<cellix_render::Cell>)>,
     visible: Option<Seen>,
     // Until presentation, presses still name the buttons the person saw.
@@ -128,6 +130,11 @@ impl Card {
         }
     }
 
+    /// Whether it stands on the screen now.
+    pub(in crate::state::window) fn up(&self) -> bool {
+        self.visible.is_some()
+    }
+
     pub(in crate::state::window) fn begin(&mut self, now: Instant) {
         self.commit(now);
         self.drawn = None;
@@ -151,7 +158,9 @@ impl Card {
         self.dragging = false;
         self.replaced.clear();
         self.moved.clear();
-        self.drawn = None;
+        if let Some(frame) = self.drawn.take() {
+            self.stood = frame.buttons.iter().map(|(r, _)| *r).collect();
+        }
         self.check = None;
     }
 
@@ -234,6 +243,17 @@ impl Card {
                 frame.rows.start.saturating_sub(page)
             };
             return Some(Ok(None));
+        }
+        // Drawn while the window was behind another, and so not seen: the press that brings the
+        // window back answers nothing, and says so.
+        if self.visible.is_none()
+            && let Some((x, y)) = click
+            && match &self.drawn {
+                Some(frame) => frame.buttons.iter().any(|(r, _)| r.contains(x, y)),
+                None => self.stood.iter().any(|r| r.contains(x, y)),
+            }
+        {
+            return Some(Err(crate::acp::CARD_JUST_CAME.into()));
         }
         let seen = self.visible.as_ref()?;
         let f = &seen.frame;

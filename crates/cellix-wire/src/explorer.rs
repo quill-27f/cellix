@@ -72,4 +72,7 @@ pub struct Facts {
     /// One is on its way, which Esc stops.
     #[serde(default)]
     pub moving: bool,
+    /// An agent is connected as to an editor, and is told what's selected.
+    #[serde(default)]
+    pub heard: bool,
 }

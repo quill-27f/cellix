@@ -34,6 +34,8 @@ pub(super) struct Asked {
     names: Vec<String>,
     /// Whether the layout the workspace opened in was taken.
     opened: bool,
+    /// How the workspace last heard the pane stands.
+    stood: layouts::Standing,
 }
 
 impl Asked {
@@ -175,6 +177,17 @@ impl Side {
         (groups.into_iter())
             .filter_map(|(g, r)| Some((self.shown(g, programs)?, self.program_rect(area, r))))
             .collect()
+    }
+
+    /// The room program `id` has where it's in front of its group.
+    pub(super) fn body_of(&self, id: ObjectId, area: SideArea) -> Option<Rect> {
+        let groups = self.group_rects(area);
+        if groups.is_empty() {
+            return Some(area.body);
+        }
+        let g = self.splits.group(&key(id));
+        let (_, r) = groups.into_iter().find(|(at, _)| *at == g)?;
+        Some(self.program_rect(area, r))
     }
 
     /// Keeps the groups to the programs there are: one that ended leaves its own, one that
@@ -724,7 +737,7 @@ impl Window {
         let own = own.map(|(at, saved)| Listed {
             index: BUILTINS.len() + at,
             name: saved.name.clone(),
-            cuts: cuts(saved),
+            cuts: cuts(&saved.cuts),
             agents: saved.agents,
             detail: splits::sessions(saved.starts.len()),
         });
@@ -869,9 +882,79 @@ impl Window {
             self.side.splits.layout = saved + first;
             asked.saving = None;
         }
-        if !std::mem::replace(&mut asked.opened, true) && replica.shell.layouts.opened > 0 {
-            self.open_in(replica, usize::from(replica.shell.layouts.opened));
+        if std::mem::replace(&mut asked.opened, true) {
+            return;
         }
+        let list = &replica.shell.layouts;
+        // Divided before its programs had places, it's dealt as the layout is.
+        let standing = list.standing.as_ref().filter(|s| !s.groups.is_empty());
+        if let Some(standing) = standing {
+            self.stand_as(replica, standing);
+        } else if list.opened > 0 {
+            self.open_in(replica, usize::from(list.opened));
+        } else if let Some(standing) = &list.standing {
+            self.side.width = standing.width;
+        }
+        self.side.layouts.stood = self.standing(replica);
+    }
+
+    /// The pane as it last stood in a window, over a restart too.
+    fn stand_as(&mut self, replica: &Replica, was: &layouts::Standing) {
+        let here = |id: &ObjectId| replica.shell.programs.iter().any(|p| p.id == *id);
+        self.side.width = was.width;
+        self.side.splits = Splits {
+            layout: was.layout.into(),
+            cuts: cuts(&was.cuts),
+            agents_view: was.agents,
+            zoom: was.zoom,
+            tabs: (was.groups.iter())
+                .filter(|(id, _)| here(id))
+                .map(|(id, g)| (key(*id), usize::from(*g)))
+                .collect(),
+            front: (was.front.iter())
+                .filter(|(_, id)| here(id))
+                .map(|(g, id)| (usize::from(*g), key(*id)))
+                .collect(),
+            ..Default::default()
+        };
+        self.side.maximized = was.agents;
+    }
+
+    fn standing(&self, replica: &Replica) -> layouts::Standing {
+        let small = |n: usize| u16::try_from(n).unwrap_or(u16::MAX);
+        let splits = &self.side.splits;
+        let divided = !splits.cuts.is_empty();
+        let ids = || (replica.shell.programs.iter().map(|p| p.id)).filter(|_| divided);
+        layouts::Standing {
+            layout: small(splits.layout),
+            cuts: (splits.cuts.iter())
+                .map(|c| (small(c.parent), c.right, c.percent))
+                .collect(),
+            agents: splits.agents_view,
+            zoom: splits.zoom,
+            width: self.side.width,
+            groups: ids()
+                .map(|id| (id, small(splits.group(&key(id)))))
+                .collect(),
+            front: (splits.front.iter())
+                .filter_map(|(g, k)| Some((small(*g), ids().find(|id| key(*id) == *k)?)))
+                .collect(),
+        }
+    }
+
+    /// Tells the workspace how the pane stands once that has changed, and not while a line of
+    /// it is being dragged.
+    pub(super) fn say_standing(&mut self, replica: &Replica) -> Vec<Out> {
+        let held = self.side.dragging || self.side.cut.is_some();
+        if replica.minor < layouts::SINCE || !self.side.layouts.opened || held {
+            return Vec::new();
+        }
+        let now = self.standing(replica);
+        if now == self.side.layouts.stood {
+            return Vec::new();
+        }
+        self.side.layouts.stood = now.clone();
+        self.act_on(replica, SHELL, Action::Layouts(Press::Stand(Box::new(now))))
     }
 
     /// The layout the workspace opened in, as the window opens: the keyboard stays where it is,
@@ -897,8 +980,8 @@ impl Window {
     }
 }
 
-fn cuts(saved: &layouts::Saved) -> Vec<Cut> {
-    (saved.cuts.iter())
+fn cuts(saved: &[layouts::Cut]) -> Vec<Cut> {
+    (saved.iter())
         .map(|&(parent, right, percent)| Cut {
             parent: parent.into(),
             right,

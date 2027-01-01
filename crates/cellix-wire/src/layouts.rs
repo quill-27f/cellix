@@ -36,11 +36,30 @@ pub struct List {
     /// The layout the workspace opened in, by its number, which a window takes as it opens.
     #[serde(default)]
     pub opened: u16,
+    /// How the pane last stood in a window, which the next to open takes, over a restart too.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub standing: Option<Box<Standing>>,
+}
+
+/// How a window's pane is cut, and which program is where.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Standing {
+    /// The layout in use, by its number.
+    pub layout: u16,
+    pub cuts: Vec<Cut>,
+    pub agents: bool,
+    pub zoom: bool,
+    /// The side pane's columns, where the person chose them.
+    pub width: Option<u16>,
+    /// The programs and the group each is in.
+    pub groups: Vec<(ObjectId, u16)>,
+    /// The program in front of each group.
+    pub front: Vec<(u16, ObjectId)>,
 }
 
 impl List {
     pub fn is_empty(&self) -> bool {
-        self.saved.is_empty() && self.opened == 0
+        self.saved.is_empty() && self.opened == 0 && self.standing.is_none()
     }
 }
 
@@ -62,6 +81,8 @@ pub struct Save {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Press {
     Save(Box<Save>),
+    /// The window's pane stands so now.
+    Stand(Box<Standing>),
     /// Starts what the layout called `name` starts in these groups, which are empty in the
     /// window that chose it.
     Start {

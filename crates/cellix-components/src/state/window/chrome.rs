@@ -30,6 +30,16 @@ pub struct Chrome {
     pub room: (u16, u16),
 }
 
+/// How the foot draws what the browser an agent drives says, which has a press of its own.
+#[derive(Clone, Copy)]
+pub struct Browse {
+    /// What's after its last " · " is an action, on a chip: not where the emulated page's words
+    /// end it.
+    pub acts: bool,
+    pub hover: Option<(u16, u16)>,
+    pub one_row: bool,
+}
+
 impl Chrome {
     /// Takes in a new shell. Says which document to show where the one shown has gone, and
     /// the hint of the first shell.
@@ -61,6 +71,12 @@ impl Chrome {
             1..=8 => self.order.get(usize::from(n) - 1).copied(),
             _ => None,
         }
+    }
+
+    /// The key that shows `id`'s tab, where one does.
+    pub(super) fn key_of(&self, id: ObjectId) -> Option<String> {
+        let at = self.order.iter().position(|of| *of == id)?;
+        tabs::tab_key(at + 1, self.order.len())
     }
 
     /// How many files have a tab here.
@@ -273,11 +289,13 @@ impl Chrome {
         (from, (to, edge)): (u16, (u16, f32)),
         y: u16,
         grid: &mut Grid,
-    ) -> usize {
+        browsing: Option<Browse>,
+    ) -> (usize, Option<(u16, u16)>) {
         let status = look.theme.status;
         if from >= to {
-            return 0;
+            return (0, None);
         }
+        let mut pressed = None;
         let mut fits = 0;
         let span = |words: &str| look.measure.width(words, STATUS_FONT).ceil() as u16;
         let marked = attention && to - from > 2;
@@ -322,12 +340,35 @@ impl Chrome {
             let mut ink = status;
             if attention {
                 ink.fg = look.theme.attention;
+            } else if browsing.is_some() {
+                ink.fg = look.theme.accent;
             }
             let x = f32::from(from) - if marked { 0.4 } else { 0.0 };
-            let room = f32::from(end) - x;
+            let mut room = f32::from(end) - x;
+            let mut said = said;
+            if let Some(browse) = browsing {
+                let action = (!look.measure.in_cells() && browse.acts)
+                    .then(|| said.rsplit_once(" · "))
+                    .flatten();
+                let theme = (look.theme, look.measure, browse.one_row);
+                let chip = action.and_then(|pair| {
+                    let at = (x, x + room, y);
+                    let (_, sides) = crate::foot::draw_action(grid, at, pair, browse.hover, theme)?;
+                    Some((pair.0, sides))
+                });
+                if let Some((words, (left, right))) = chip {
+                    let (start, stop) = crate::foot::action_cells(left, right);
+                    pressed = Some((start, stop.min(end)));
+                    said = words;
+                    room = left - x;
+                } else {
+                    let wide = look.measure.width(said, STATUS_FONT).ceil() as u16;
+                    pressed = Some((from, (from + wide).min(end)));
+                }
+            }
             let said = crate::measures::elide_words(said, room, STATUS_FONT, look.measure);
             grid.label_at(x, from, y, &said, ink, end, size);
         }
-        fits
+        (fits, pressed)
     }
 }

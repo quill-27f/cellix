@@ -81,6 +81,17 @@ pub struct Strip {
     pub after: Option<(Rect, usize)>,
 }
 
+/// The key that shows tab `number` of `total`, which a tab's hover names: Ctrl+1 to Ctrl+8 for
+/// the first eight, and Ctrl+9 for the last of nine or more. None for a ninth that isn't the
+/// last, which no key reaches.
+pub fn tab_key(number: usize, total: usize) -> Option<String> {
+    match number {
+        9.. if number == total => Some("Ctrl+9".into()),
+        1..=8 => Some(format!("Ctrl+{number}")),
+        _ => None,
+    }
+}
+
 /// The key a file's tab's region has: its place in the strip and its name, which a window
 /// that draws itself derives as the workspace's own window does.
 pub fn key(index: usize, name: &str) -> u64 {

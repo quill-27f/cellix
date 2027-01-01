@@ -10,11 +10,10 @@
 //! row's picture crossing again. See "The caret blinks" in docs/DESIGN.md.
 
 use std::cell::Cell;
-use std::hash::{Hash, Hasher};
 use std::time::{Duration, Instant};
 
 use cellix_input::{Event, MouseEvent, MouseKind};
-use cellix_render::{Grid, TermCursor};
+use cellix_render::Grid;
 
 use super::App;
 
@@ -161,34 +160,8 @@ impl App {
     /// since, as a tip or a menu, is left as that drew it.
     pub(super) fn finish_caret(&self, grid: &mut Grid) {
         let on = self.caret_blinks();
-        let drawn = |c: &TermCursor, grid: &Grid| {
-            c.at.0 < grid.width() && c.at.1 < grid.height() && *grid.cell(c.at.0, c.at.1) == c.on
-        };
-        let cursors: Vec<TermCursor> = std::mem::take(&mut grid.term_cursors)
-            .into_iter()
-            .filter(|c| drawn(c, grid))
-            .collect();
-        let caret = grid.cursor.is_some() || grid.caret.is_some();
-        grid.cursor_blinks = on;
-        if self.view.measure.in_cells() {
-            if let Some(cursor) = cursors.last().filter(|_| !caret) {
-                let (x, y) = cursor.at;
-                grid.put_str(x, y, &cursor.off.symbol, cursor.off.style, x + 1);
-                grid.cursor = Some(cursor.at);
-                grid.cursor_shape = cursor.shape;
-                grid.cursor_blinks = on && cursor.blinks;
-            }
-        } else {
-            for cursor in cursors.iter().filter(|c| c.blinks) {
-                grid.blink_cell(cursor.at.0, cursor.at.1, cursor.off.clone());
-            }
-        }
-        let mut hasher = std::collections::hash_map::DefaultHasher::new();
-        (grid.cursor, grid.caret.map(|b| (b.x, b.y, b.h))).hash(&mut hasher);
-        for cursor in &cursors {
-            cursor.at.hash(&mut hasher);
-        }
-        let place = hasher.finish();
+        let in_cells = self.view.measure.in_cells();
+        let place = cellix_components::terminal::place_cursors(grid, on, in_cells);
         if place != self.view.blink.place.get() {
             self.view.blink.place.set(place);
             self.restart_blink();

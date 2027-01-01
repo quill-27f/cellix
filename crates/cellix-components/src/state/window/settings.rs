@@ -114,6 +114,7 @@ impl Window {
             return false;
         };
         let hover = self.hover;
+        let picking = self.choosing_font();
         let Some(part) = &mut self.settings else {
             return false;
         };
@@ -141,7 +142,8 @@ impl Window {
         let names: Vec<&str> = (shown.values.custom_agents.iter())
             .map(String::as_str)
             .collect();
-        let values = Values::sent(&shown.values, &names);
+        let mut values = Values::sent(&shown.values, &names);
+        values.picking = picking;
         (part.page).draw(grid, area, &values, (hover, look.measure), look.theme);
         part.disabled.clone_from(&shown.disabled);
         part.painted = LISTS.map(|list| Some(shown.revision(list)));
@@ -259,6 +261,21 @@ impl Window {
             return Vec::new();
         };
         if part.page.navigate(&control) {
+            return Vec::new();
+        }
+        if matches!(&control, Control::FontFamily | Control::FontSize)
+            && replica.minor >= cellix_wire::settings::FONTS_SINCE
+        {
+            let area = self.settings_area().unwrap_or_default();
+            let Some(part) = &self.settings else {
+                return Vec::new();
+            };
+            let spots = part.page.controls(area);
+            let spot = spots.iter().find(|(_, c)| *c == control).map(|(at, _)| *at);
+            if let (Some(spot), Some(shown)) = (spot, replica.settings.as_ref()) {
+                let font = shown.values.font.clone();
+                self.open_fonts(control, &font, (spot, area.bottom()));
+            }
             return Vec::new();
         }
         let painted = part.painted;

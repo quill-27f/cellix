@@ -25,6 +25,7 @@ fn tab() -> ProgramTab {
         acp: false,
         helper: false,
         session: None,
+        was: None,
     }
 }
 

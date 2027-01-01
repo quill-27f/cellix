@@ -42,7 +42,7 @@ pub(super) fn far(doc: &Doc, from: Place, direction: Direction) -> Place {
         Direction::Bottom => (last, end(last)),
         Direction::WordLeft => word_left(doc, from),
         Direction::WordRight => word_right(doc, from, last),
-        Direction::LineStart => (from.0, 0),
+        Direction::LineStart | Direction::LineColumnZero => (from.0, 0),
         Direction::LineEnd => (from.0, end(from.0)),
         _ => from,
     }

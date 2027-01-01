@@ -1030,25 +1030,10 @@ impl Palette {
         self.most = shared::DROPPED_ROWS;
         let chars = |text: &str| text.chars().count() as u16;
         let widest = self.items.iter().map(|item| chars(item.label())).max();
-        // Two columns either side of a row's words, and three of the field's to its hint.
-        let width = (widest.unwrap_or(0) + 4)
-            .max(chars(self.hint) + 6)
-            .max(control.w)
-            .min(shared::WIDTH)
-            .min(control.right());
-        let tall = self.view().rows() + shared::HEADER_ROWS;
-        let below = control.bottom();
-        let (y, above) = if below + tall <= bottom {
-            (below, false)
-        } else if control.y >= tall + 3 {
-            (control.y - tall, true)
-        } else if bottom.saturating_sub(below) >= control.y.saturating_sub(3) {
-            (bottom.saturating_sub(tall).max(3), false)
-        } else {
-            (3, true)
-        };
+        let sized = (widest.unwrap_or(0), self.hint);
+        let (at, above) = shared::dropped(sized, self.view().count, control, bottom);
         self.above = above;
-        self.at = Some(Rect::new(control.right() - width, y, width, tall));
+        self.at = Some(at);
     }
 
     /// The palette as the shared drawing sees it: its field, and where its list stands.

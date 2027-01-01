@@ -20,14 +20,20 @@ pub(super) struct Prompt {
 }
 
 impl Prompt {
-    pub fn new(ask: DiscardAsk) -> Self {
+    pub fn new(ask: DiscardAsk, words: &str) -> Self {
         Self {
             ask,
-            field: TextBox::default(),
+            field: TextBox::new(words),
             drawn: false,
             shown: false,
             answered: false,
         }
+    }
+
+    /// What was typed to reject a change, where the question went unanswered.
+    pub fn unsent(&self) -> Option<String> {
+        let text = self.field.text().trim();
+        (self.ask.reject && !self.answered && !text.is_empty()).then(|| text.to_owned())
     }
 }
 
@@ -61,7 +67,9 @@ impl Window {
         let theme = &self.theme;
 
         let parts = palette::prompt_bar(grid, area, theme);
-        let (full, short) = if q.ask.with_reason {
+        let (full, short) = if q.ask.reject {
+            (palette::REJECT_ASK, "Why reject it?")
+        } else if q.ask.with_reason {
             (
                 "Why discard it? Enter discards, Esc cancels",
                 "Why discard? Enter discards",

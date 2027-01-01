@@ -929,6 +929,31 @@ impl App {
         layouts
     }
 
+    /// How the pane last stood in a window, for one drawn from data to open with.
+    pub(super) fn state_pane(&self) -> Option<Box<cellix_wire::layouts::Standing>> {
+        let splits = &self.dock.splits;
+        if splits.cuts.is_empty() && self.dock.width.is_none() {
+            return None;
+        }
+        let small = |n: usize| u16::try_from(n).unwrap_or(u16::MAX);
+        let sessions = || self.dock.sessions.iter();
+        Some(Box::new(cellix_wire::layouts::Standing {
+            layout: small(splits.layout),
+            cuts: (splits.cuts.iter())
+                .map(|c| (small(c.parent), c.right, c.percent))
+                .collect(),
+            agents: splits.agents_view,
+            zoom: splits.zoom,
+            width: self.dock.width,
+            groups: sessions()
+                .filter_map(|s| Some((s.object, small(*splits.tabs.get(&key(s))?))))
+                .collect(),
+            front: (splits.front.iter())
+                .filter_map(|(g, k)| Some((small(*g), sessions().find(|s| key(s) == *k)?.object)))
+                .collect(),
+        }))
+    }
+
     /// A press on the layouts from a window drawn from data.
     pub(crate) fn state_layouts_press(
         &mut self,
@@ -960,6 +985,39 @@ impl App {
                 let size = (save.width, None, false);
                 self.add_layout(save.name.trim(), (save.start, save.default), &s, size)?;
                 self.refresh_layouts();
+                Ok(())
+            }
+            Press::Stand(now) => {
+                let cuts: Vec<_> = (now.cuts.iter())
+                    .map(|&(parent, right, percent)| Cut {
+                        parent: parent.into(),
+                        right,
+                        percent: percent.clamp(5, 95),
+                    })
+                    .collect();
+                if !splits::sound(&cuts) {
+                    return Err("The pane can't be divided so".into());
+                }
+                let most = cuts.len();
+                let named = |id| self.state_session(id).map(key);
+                let s = Splits {
+                    layout: now.layout.into(),
+                    agents_view: now.agents,
+                    zoom: now.zoom,
+                    tabs: (now.groups.iter())
+                        .filter_map(|&(id, g)| Some((named(id)?, usize::from(g).min(most))))
+                        .collect(),
+                    front: (now.front.iter())
+                        .filter(|(g, _)| usize::from(*g) <= most)
+                        .filter_map(|&(g, id)| Some((g.into(), named(id)?)))
+                        .collect(),
+                    cuts,
+                    ..Default::default()
+                };
+                self.dock.splits = s;
+                if now.width.is_some() {
+                    self.dock.width = now.width;
+                }
                 Ok(())
             }
             Press::Start { name, groups } => {

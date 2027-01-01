@@ -177,6 +177,11 @@ impl Asking {
         self.refused.and(self.since).map(|since| since + WAIT)
     }
 
+    /// Whether it stands on the screen now.
+    pub fn up(&self) -> bool {
+        self.presented.is_some()
+    }
+
     /// How long the question has stood on the screen, read now, in ms.
     pub fn stood(&self, now: Instant) -> u32 {
         (self.since).map_or(0, |since| {

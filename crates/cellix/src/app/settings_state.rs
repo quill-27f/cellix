@@ -51,6 +51,20 @@ impl App {
                 }
                 return Ok(());
             }
+            Press::UseFont(name) => {
+                if name.is_empty() || name.len() > 256 || name.chars().any(char::is_control) {
+                    return Err("That isn't a font's name".into());
+                }
+                self.pick(Some(Item::FontFamily(name.clone())));
+                return Ok(());
+            }
+            Press::UseFontSize(pt) => {
+                if !cellix_components::settings_page::FONT_SIZES.contains(pt) {
+                    return Err("That size isn't in the list".into());
+                }
+                self.pick(Some(Item::FontSize(format!("{pt} pt"), *pt)));
+                return Ok(());
+            }
             _ => {}
         }
         let control = Control::from_press(press).ok_or("Not something Settings does")?;

@@ -316,6 +316,8 @@ pub struct Session {
     pub restarts: usize,
     /// Its identity on the state route (1.30), from the count documents take theirs from.
     pub object: u64,
+    /// The stopped session it was brought back from, by the same identity.
+    pub was: Option<u64>,
     /// Bells it has rung, for a window to ring each new one (1.30).
     bells: u32,
     term: Term<Events>,
@@ -963,6 +965,7 @@ impl Session {
             rejoined: false,
             watching: false,
             object: crate::editor::next_object(),
+            was: None,
             bells: 0,
             acp: None,
             counting: Counting {
@@ -3317,16 +3320,7 @@ pub enum TabHit {
     Pick,
 }
 
-/// The key that shows tab `number` of `total`, which a tab's hover names: Ctrl+1 to Ctrl+8 for
-/// the first eight, and Ctrl+9 for the last of nine or more. None for a ninth that isn't the
-/// last, which no key reaches.
-pub fn tab_key(number: usize, total: usize) -> Option<String> {
-    match number {
-        9.. if number == total => Some("Ctrl+9".into()),
-        1..=8 => Some(format!("Ctrl+{number}")),
-        _ => None,
-    }
-}
+pub use cellix_components::tabs::tab_key;
 
 /// A tab of the side pane, as the list of every tab names it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

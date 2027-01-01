@@ -135,6 +135,13 @@ impl Window {
             return Some(Vec::new());
         }
         let label = drawn.offer.buttons[which].clone();
-        Some(self.act_on(replica, drawn.id, Action::Revive(label)))
+        // What's typed from here on is for what comes back: its last screen stands there until
+        // it does, and looks as if it were running.
+        let closes = label.starts_with("Close");
+        let out = self.act_on(replica, drawn.id, Action::Revive(label));
+        if !closes && replica.minor >= cellix_wire::state::LAUNCHED_SINCE {
+            self.launching = Some(super::launch::Launch::new(self.serial));
+        }
+        Some(out)
     }
 }

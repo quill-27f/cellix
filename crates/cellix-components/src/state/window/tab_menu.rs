@@ -127,7 +127,11 @@ impl Window {
         rows.insert(at, Item::new("Rename…", pick(Pick::Rename(id))));
         // Its panes' rows go above the group that moves it to another machine, or back.
         let machine = (rows.iter())
-            .position(|row| row.label == "Move to Machine" || row.label == "Move to This Machine")
+            .position(|row| {
+                row.label == "Move to Machine"
+                    || row.label == "Move to This Machine"
+                    || row.label.starts_with("Review Changes from ")
+            })
             .unwrap_or(rows.len());
         let machine = rows.split_off(machine);
         let splits = &self.side.splits;

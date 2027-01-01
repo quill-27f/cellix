@@ -122,6 +122,7 @@ pub(crate) mod review_state;
 mod reviewer;
 mod roles_ui;
 mod serving;
+pub(crate) use serving::copied_elsewhere;
 pub(crate) mod settings_state;
 mod setup_ui;
 mod side;
@@ -249,14 +250,14 @@ const PANE_CLOSE: u16 = 3;
 pub(crate) use cellix_components::foot::QUIT_LEAD;
 #[cfg(test)]
 pub(crate) use cellix_components::foot::{QUIT_EDGE, QUIT_FROM, QUIT_WORD};
-const QUIT_TIP: &str = "Quit Cellix (Ctrl+Q)";
+use cellix_components::tip::QUIT as QUIT_TIP;
 /// Settings on the bar at the foot: the sliders it has as a page, between the bell and the
 /// button that quits, since it's Cellix's over every workspace and not one view's. Its
 /// columns, as many as the bell's without a count, what it says where there are no
 /// pictures, and its name under the pointer.
 const SETTINGS_WIDTH: u16 = BELL_WIDTH;
 pub(crate) const SETTINGS_MARK: &str = "⚙";
-const SETTINGS_TIP: &str = "Settings";
+use cellix_components::tip::SETTINGS as SETTINGS_TIP;
 /// What Cite says where there's nothing to cite.
 pub(crate) const NO_BIBLIOGRAPHY: &str = "No .bib file in this project yet";
 /// Columns the bar's "%" stops short of its advance, by which the zoom's chip is moved back
@@ -376,15 +377,7 @@ pub(crate) const TIP_INSET: f32 = 0.01;
 const TOOLTIP_SIZE: u8 = 92;
 /// How round a tip's corners are, in hundredths of the terminal's line.
 const TIP_RADIUS: u8 = 24;
-const RAIL_NAMES: [&str; 7] = [
-    "Files",
-    "Search",
-    "Outline",
-    "Source Control",
-    "Agent Context",
-    "To-dos",
-    "Compass",
-];
+use cellix_components::tip::VIEWS as RAIL_NAMES;
 /// Below this width, opening the side pane puts the sidebar away, and a view opened there
 /// comes as a drawer over the file.
 const CROWDED_WIDTH: u16 = cellix_components::side_pane::CROWDED_WIDTH;
@@ -1072,8 +1065,7 @@ fn dropped_words(name: &str, codes: &[String]) -> String {
     format!("{words} {cells} {were} dropped, as {name} changed there: run {them} again")
 }
 
-/// Asked before a change is turned down: Enter turns it down, Esc keeps it.
-const REJECT_ASK: &str = "Why reject it? Enter rejects, Esc keeps it";
+use cellix_components::palette::REJECT_ASK;
 /// Asked before a hunk of the working tree is discarded, in Review's own word for it.
 const DISCARD_ASK: &str = "Why discard it? Enter discards, Esc keeps it";
 
@@ -2395,7 +2387,7 @@ pub struct App {
     panes: Vec<usize>,
     /// A recommendation being made a to-do, to give once it's there: its to-do's id, who to,
     /// and when Compass was asked.
-    pending_give: Option<(String, crate::give::GiveTo, std::time::Instant)>,
+    pending_give: Option<give::PendingGive>,
     registry: Rc<Registry>,
     message: RefCell<String>,
     /// How many times it was told something to say (`said_count`).
@@ -2489,6 +2481,11 @@ pub struct App {
     pub ide: Option<IdeServer>,
     /// The last selection told to Claude Code, to send only changes.
     told_selection: Option<Value>,
+    /// What a window that keeps its own caret last said it has selected, in the protocol's
+    /// shape. None once a window drawn here took a key or a press since.
+    stands: Option<Value>,
+    #[cfg(test)]
+    pub(crate) pretend_ide: bool,
     plan: Option<PendingPlan>,
     /// Plans from other agents that came while one was open, in the order they came.
     queued_plans: VecDeque<PendingPlan>,
@@ -3246,6 +3243,9 @@ impl App {
             queued_plans: VecDeque::new(),
             fanout: fan_out::Fanout::default(),
             told_selection: None,
+            stands: None,
+            #[cfg(test)]
+            pretend_ide: false,
             plan: None,
             dock: Dock::default(),
             stop_confirmed: false,
@@ -5908,20 +5908,37 @@ impl App {
     }
 
     /// The selection in the protocol's shape, or None with no file in view.
-    fn ide_selection(&self) -> Option<Value> {
+    pub(crate) fn ide_selection(&self) -> Option<Value> {
+        if self.stands.is_some() {
+            return self.stands.clone();
+        }
         let editor = self.editors.get(self.active())?;
-        let path = editor.buffer.path()?;
         let selection = editor.selections.primary();
+        Self::ide_range(editor, selection.start(), selection.end())
+    }
+
+    /// The characters from `start` to `end` of a file, as the protocol says a selection.
+    fn ide_range(editor: &Editor, start: usize, end: usize) -> Option<Value> {
+        let path = editor.buffer.path()?;
         Some(json!({
-            "text": editor.selected_text().unwrap_or_default(),
+            "text": editor.buffer.rope().slice(start..end).to_string(),
             "filePath": path,
             "fileUrl": Self::file_uri(path),
             "selection": {
-                "start": Self::line_column(editor, selection.start()),
-                "end": Self::line_column(editor, selection.end()),
-                "isEmpty": selection.is_empty(),
+                "start": Self::line_column(editor, start),
+                "end": Self::line_column(editor, end),
+                "isEmpty": start == end,
             },
         }))
+    }
+
+    /// Whether an agent is connected as to an editor.
+    fn ide_hears(&self) -> bool {
+        #[cfg(test)]
+        if self.pretend_ide {
+            return true;
+        }
+        self.ide.as_ref().is_some_and(IdeServer::connected)
     }
 
     fn tell_selection(&mut self) {
@@ -8114,6 +8131,12 @@ impl App {
         let Some(event) = crate::server::state_harness::handle(self, event) else {
             return;
         };
+        // The person is in a window drawn here: its own caret says what's selected again.
+        if matches!(&event, Event::Key(_) | Event::Paste(_))
+            || matches!(&event, Event::Mouse(mouse) if mouse.kind != MouseKind::Move)
+        {
+            self.stands = None;
+        }
         self.handle_input(event, None);
         self.return_change();
         self.close_stale_question();
@@ -8615,23 +8638,7 @@ impl App {
             self.say(why);
             return;
         }
-        let pictures = paths.iter().all(|path| {
-            let path = Path::new(path);
-            let ext = path.extension().and_then(|e| e.to_str());
-            let ext = ext.map(str::to_ascii_lowercase);
-            is_image(path) || matches!(ext.as_deref(), Some("tif" | "tiff" | "heic"))
-        });
-        // Short enough for the bar beside an open file's details, about 60 columns: what
-        // works, the likeliest first. A screenshot copied crosses too, as a picture does.
-        let (what, which) = match paths.len() {
-            1 => ("That's a path", "the picture"),
-            _ => ("Those are paths", "each picture"),
-        };
-        self.say(if pictures {
-            format!("{what} on your computer: open {which} and copy it")
-        } else {
-            format!("{what} on your computer: scp it here, or use kitty")
-        });
+        self.say(copied_elsewhere(&paths));
     }
 
     /// Asks the terminal for the next file of a paste, into the project's pasted folder.
@@ -15199,7 +15206,8 @@ impl App {
             // where the bar has little room, what's cut is the name and not the key. "…Click
             // the file or press Ctr…" ran out of room before its key (to-do 64). A click on
             // the file does it too.
-            self.say(format!("Ctrl+` back to the file · typing goes to {name}"));
+            // A state window says so itself, where the keyboard went there.
+            self.say_to_one(format!("Ctrl+` back to the file · typing goes to {name}"));
         }
     }
 
@@ -17851,6 +17859,7 @@ impl App {
         let stopped = self.dock.sessions[index].stopped.clone().unwrap_or(stopped);
         let previous = self.current_splits();
         let key = layouts::key(&self.dock.sessions[index]);
+        let was = Some(self.dock.sessions[index].object);
         let front = (self.dock.active).and_then(|i| Some(self.dock.sessions.get(i)?.object));
         stopped.forget();
         self.dock.close(index);
@@ -17865,7 +17874,8 @@ impl App {
             let count = self.dock.sessions.len();
             self.open_away_tab(&job.name, away);
             if self.dock.sessions.len() > count {
-                let started = self.dock.sessions.remove(count);
+                let mut started = self.dock.sessions.remove(count);
+                started.was = was;
                 let at = index.min(count);
                 self.dock.sessions.insert(at, started);
                 self.bring_revived(at, front);
@@ -17906,7 +17916,8 @@ impl App {
         }
         // In the stopped tab's place, rather than at the end.
         if self.dock.sessions.len() > count {
-            let started = self.dock.sessions.remove(count);
+            let mut started = self.dock.sessions.remove(count);
+            started.was = was;
             let at = index.min(count);
             self.dock.sessions.insert(at, started);
             self.bring_revived(at, front);
@@ -25521,7 +25532,7 @@ impl App {
     }
 
     /// Every comment that waits for its reader, whichever that is.
-    fn queued_comments(&self) -> Vec<Comment> {
+    pub(crate) fn queued_comments(&self) -> Vec<Comment> {
         let shared = self.comments.lock().map(|c| c.clone()).unwrap_or_default();
         let waited = self.waited.iter().flat_map(|w| w.comments.iter().cloned());
         waited.chain(shared).collect()
@@ -29701,16 +29712,18 @@ impl App {
                     .position(|name| name == font.resolved())
                     .unwrap_or_default();
                 let items = families.iter().cloned().map(Item::FontFamily).collect();
-                let mut picker = Palette::asking(items, "Choose a monospace font");
+                let mut picker =
+                    Palette::asking(items, cellix_components::settings_page::FONT_HINT);
                 self.drop_from_control(&mut picker, &Control::FontFamily);
                 picker.move_by(picked as isize);
                 self.view.overlay = Overlay::Palette(picker);
             }
             Control::FontSize => {
-                let items = (10..=32)
+                let items = cellix_components::settings_page::FONT_SIZES
                     .map(|pt| Item::FontSize(format!("{pt} pt"), pt))
                     .collect();
-                let mut picker = Palette::asking(items, "Font size in points");
+                let mut picker =
+                    Palette::asking(items, cellix_components::settings_page::FONT_SIZE_HINT);
                 self.drop_from_control(&mut picker, &Control::FontSize);
                 picker.move_by((self.settings.code_font().points - 10) as isize);
                 self.view.overlay = Overlay::Palette(picker);
@@ -34965,41 +34978,20 @@ impl App {
                 .and_then(|status| status.rsplit_once(" · "));
             #[cfg(not(unix))]
             let action: Option<(&str, &str)> = None;
-            let action = action.filter(|(words, action)| {
-                let chip = measure.width(action, status_font) + STATUS_PAD * 3.0;
-                measure.width(words, status_font) + chip <= edge - from
+            let first = grid.painted_so_far();
+            let chip = action.and_then(|pair| {
+                let look = (&self.view.theme, measure, self.one_row_foot());
+                let hover = self.view.hover.filter(|_| !self.view.desktop);
+                let at = (from, edge, y);
+                let drawn = cellix_components::foot::draw_action(grid, at, pair, hover, look)?;
+                Some((pair, drawn))
             });
-            let left = if let Some((words, action)) = action {
-                let wide = measure.width(action, status_font);
-                let right =
-                    edge.min(from + measure.width(words, status_font) + STATUS_PAD * 3.0 + wide);
-                let left = right - wide - STATUS_PAD * 2.0;
-                // The foot's own chip height, one row or two, as the chips beside it have:
-                // the two rows' stood 3 px over them on a foot of one (ui-expert, #190).
-                let (top, bottom) = self.foot_chip();
-                let chip = Bounds::cells(left, y as f32 + top, right - left, bottom - top);
-                let cells = (
-                    left.floor().max(0.0) as u16,
-                    (right.ceil() as u16).min(limit),
-                );
-                self.view.status_browser.set(Some(cells));
-                let hovered =
-                    (self.view.hover).is_some_and(|h| h.1 == y && h.0 >= cells.0 && h.0 < cells.1);
-                let first = grid.painted_so_far();
-                let fill = self
-                    .view
-                    .theme
-                    .secondary(bar.bg, hovered && !self.view.desktop);
-                grid.panel(chip, 22, Some(fill), None);
-                grid.text_run(
-                    (left + STATUS_PAD, f32::from(y)),
-                    right,
-                    action,
-                    (self.view.theme.text.fg, false),
-                    status_font,
-                );
+            let action = chip.map(|(pair, _)| pair);
+            let left = if let Some(((words, action), (chip, (start, end)))) = chip {
+                let cells = cellix_components::foot::action_cells(start, end);
+                (self.view.status_browser).set(Some((cells.0, cells.1.min(limit))));
                 item(grid, first, chip, action);
-                edge = left - STATUS_PAD;
+                edge = start - STATUS_PAD;
                 words
             } else {
                 left
@@ -35264,9 +35256,9 @@ impl App {
             return None;
         }
         [
-            (self.status_workspaces(), "Workspaces"),
-            (self.status_compass(), "Compass: where every project stands"),
-            (self.status_bell(), "Notifications"),
+            (self.status_workspaces(), cellix_components::tip::WORKSPACES),
+            (self.status_compass(), cellix_components::tip::COMPASS),
+            (self.status_bell(), cellix_components::tip::BELL),
         ]
         .into_iter()
         .find_map(|(span, name)| {

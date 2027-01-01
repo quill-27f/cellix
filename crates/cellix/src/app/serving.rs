@@ -8,6 +8,27 @@ use super::*;
 /// A file pasted or dropped from another machine is kept up to this size.
 pub const PASTED_FILE_MOST: usize = 20 << 20;
 
+/// What's said once files copied on another computer were pasted as their paths there.
+pub(crate) fn copied_elsewhere(paths: &[String]) -> String {
+    let pictures = paths.iter().all(|path| {
+        let path = Path::new(path);
+        let ext = path.extension().and_then(|e| e.to_str());
+        let ext = ext.map(str::to_ascii_lowercase);
+        is_image(path) || matches!(ext.as_deref(), Some("tif" | "tiff" | "heic"))
+    });
+    // Short enough for the bar beside an open file's details, about 60 columns: what
+    // works, the likeliest first. A screenshot copied crosses too, as a picture does.
+    let (what, which) = match paths.len() {
+        1 => ("That's a path", "the picture"),
+        _ => ("Those are paths", "each picture"),
+    };
+    if pictures {
+        format!("{what} on your computer: open {which} and copy it")
+    } else {
+        format!("{what} on your computer: scp it here, or use kitty")
+    }
+}
+
 impl App {
     /// The bar and the surrounding window need the layout of the view just drawn.
     pub(crate) fn view_facts(&self) -> cellix_wire::ViewFacts {

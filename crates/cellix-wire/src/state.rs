@@ -653,6 +653,9 @@ pub struct ProgramTab {
     /// Its agent, as the list of agents names it (1.107).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session: Option<String>,
+    /// The stopped program it was brought back from, whose place in the pane it takes (1.107).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub was: Option<ObjectId>,
 }
 
 /// The plan an agent is waiting on. The file travels as an ordinary document.
@@ -776,6 +779,9 @@ pub struct Shell {
     /// Pages show their lines' numbers, a setting of the machine's (1.107).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub page_numbers: bool,
+    /// The caret stays shown, a setting of the machine's (1.107).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub steady_caret: bool,
     /// What Cellix itself waits on, for the foot: a language server, a build, a task (1.107).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub waits: Option<Box<Waits>>,
@@ -1194,6 +1200,12 @@ pub enum Change {
     Context(Box<crate::context::Page>),
     /// What the Explorer's menu offers this window, as it changes (1.107).
     Explorer(crate::explorer::Facts),
+    /// Which other windows have the workspace open, in the foot's words, the longest first:
+    /// it shows the first with room. None while this is the only one (1.107).
+    Elsewhere(Vec<String>),
+    /// What the browser an agent drives says in the foot, with its own action after the last
+    /// " · " (1.107). None once it says nothing.
+    Browsing(Option<Browsing>),
     /// What to offer as the review's name, for the act with this serial (1.107).
     ReviewName {
         serial: u64,
@@ -1698,6 +1710,17 @@ pub enum Action {
         at: u64,
         copy: bool,
     },
+    /// A press on the foot's line on the browser: its action, or the emulated page's words,
+    /// which clears that (1.107).
+    Browsing {
+        clear: bool,
+    },
+    /// Where the window's selection is in the target document at this revision, or its caret,
+    /// for an agent that listens (`explorer::Facts::heard`, 1.107).
+    Standing {
+        from: u64,
+        to: u64,
+    },
     /// Mention exactly these bytes of the target document at this revision (1.107).
     Mention {
         from: u64,
@@ -1720,6 +1743,18 @@ pub enum Action {
     },
     #[serde(untagged)]
     Unknown(rmpv::Value),
+}
+
+/// The foot's line on the browser in the side pane (1.107).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Browsing {
+    pub words: String,
+    /// An agent's action runs or waits for an answer: said whatever is in front, and else
+    /// only with the browser's tab in front.
+    pub running: bool,
+    /// How many letters at its end are the emulated page's, where a press clears that.
+    #[serde(default)]
+    pub emulating: u16,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

@@ -96,6 +96,9 @@ pub struct Pane {
     /// How far it looks ahead, in the document it last paced (#111).
     pace: Pace,
     wrapped: Option<Wrapped>,
+    /// Where Up, Down or a page's key last put the caret, and the column it keeps to past
+    /// shorter lines. Anywhere else, the caret's own column is the one to keep.
+    goal: Option<(Place, usize)>,
     /// Columns in a level of its document's indentation, and a tab's stop, as its server
     /// says; 0 where it doesn't.
     pub(super) indent: usize,
@@ -1467,7 +1470,6 @@ impl Pane {
             return doc.line(next.line).is_some();
         }
         let measured = match key {
-            Key::Home => return true,
             Key::Left if column == 0 => line.checked_sub(1),
             Key::Up => Some(self.beside(doc, line).0),
             Key::Down => Some(self.beside(doc, line).1),
@@ -1498,12 +1500,15 @@ impl Pane {
             }
         }
         let (above, below) = self.beside(doc, from.0);
+        let kept = self.goal.take().filter(|(at, _)| *at == from);
         let Some(view) = self.view_mut() else {
             return;
         };
         let (mut line, mut column) = view.caret;
         let len = |line| doc.line(line).map_or(0, |t| t.chars().count());
         let last = doc.head.lines.saturating_sub(1);
+        let goal = matches!(key, Key::Up | Key::Down).then(|| kept.map_or(column, |(_, c)| c));
+        column = goal.unwrap_or(column);
         match key {
             Key::Left if column > 0 => column -= 1,
             Key::Left if line > 0 => {
@@ -1517,7 +1522,13 @@ impl Pane {
             }
             Key::Up => line = above,
             Key::Down => line = below,
-            Key::Home => column = 0,
+            // The indent first, and the line's start from there, as on frames.
+            Key::Home => {
+                let indent = doc.line(line).map_or(0, |t| {
+                    t.chars().take_while(|c| matches!(c, ' ' | '\t')).count()
+                });
+                column = if column == indent { 0 } else { indent };
+            }
             Key::End => column = len(line),
             _ => {}
         }
@@ -1526,9 +1537,42 @@ impl Pane {
         view.anchor = extend.then_some(anchor);
         view.caret = (line, column);
         view.whole = None;
+        self.goal = goal.map(|goal| ((line, column), goal));
         // Into a fold, as Left from the line after one: it opens first.
         self.follow_folds(doc);
         self.bring(line);
+    }
+
+    /// Moves the caret a screen of rows less one, as the page keys do on frames, keeping its
+    /// column. Onto a line not held yet it stands at the start, its column kept for the next.
+    pub fn leap(&mut self, doc: &Doc, down: bool, extend: bool) {
+        let from = self.view().caret;
+        let page = self.rows().max(2) - 1;
+        let by = |row: u32, rows: u32| match down {
+            true => row.saturating_add(page).min(rows.saturating_sub(1)),
+            false => row.saturating_sub(page),
+        };
+        let to = if let Some(w) = &mut self.wrapped {
+            w.reveal = true;
+            w.leap(doc, from, by)
+        } else {
+            let hidden = self.hidden();
+            let line = hidden.line(by(hidden.row(from.0), hidden.rows(doc.head.lines)));
+            let kept = self.goal.take().filter(|(at, _)| *at == from);
+            let goal = kept.map_or(from.1, |(_, column)| column);
+            let column = goal.min(doc.line(line).map_or(0, |t| t.chars().count()));
+            self.goal = Some(((line, column), goal));
+            (line, column)
+        };
+        if let Some(view) = self.view_mut() {
+            view.anchor = extend.then_some(view.anchor.unwrap_or(from));
+            view.caret = to;
+            view.whole = None;
+        }
+        if self.wrapped.is_none() {
+            self.follow_folds(doc);
+            self.bring(to.0);
+        }
     }
 
     pub fn select_all(&mut self, doc: &Doc) {

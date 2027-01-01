@@ -6,6 +6,23 @@ use cellix_render::{Bounds, Font, Grid, RegionKind, Style, UNIT, region, units};
 use crate::look::Look;
 use crate::measures;
 
+/// What the views are called, in the order their icons stand.
+pub const VIEWS: [&str; 7] = [
+    "Files",
+    "Search",
+    "Outline",
+    "Source Control",
+    "Agent Context",
+    "To-dos",
+    "Compass",
+];
+/// What the icons of the bar at the foot are called.
+pub const WORKSPACES: &str = "Workspaces";
+pub const COMPASS: &str = "Compass: where every project stands";
+pub const BELL: &str = "Notifications";
+pub const SETTINGS: &str = "Settings";
+pub const QUIT: &str = "Quit Cellix (Ctrl+Q)";
+
 /// The words' size, in percent of the interface's.
 const SIZE: u8 = 92;
 /// How round its corners are, in percent of a line.

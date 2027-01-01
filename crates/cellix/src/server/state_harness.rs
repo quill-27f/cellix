@@ -597,7 +597,7 @@ impl RouteCell {
         self.route.borrow().as_ref().map(|r| read(&r.client.window))
     }
 
-    /// Where the window's side pane stands, its tab row included: None while the App is at the
+    /// Where the window's side pane stands, its divider and tab row included: None while the App is at the
     /// server's own work, on the frame route, or before the window has drawn.
     pub(crate) fn pane_area(&self) -> Option<Option<cellix_render::Rect>> {
         if !self.on || self.busy.get() || self.polling.get() {
@@ -605,9 +605,18 @@ impl RouteCell {
         }
         let route = self.route.try_borrow().ok()?;
         let side = route.as_ref()?.client.window.layout().side;
-        Some(side.map(|side| cellix_render::Rect {
-            h: side.body.bottom() - side.tabs.y,
-            ..side.tabs
+        // Beside the file its first column is the divider's, as the frame route counts it.
+        Some(side.map(|side| {
+            let x = match side.under {
+                true => side.tabs.x,
+                false => side.tabs.x.min(side.divider.x),
+            };
+            cellix_render::Rect {
+                x,
+                w: side.tabs.right() - x,
+                h: side.body.bottom() - side.tabs.y,
+                ..side.tabs
+            }
         }))
     }
 

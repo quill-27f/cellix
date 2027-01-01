@@ -1873,6 +1873,9 @@ impl Core {
                 self.app.welcome_back();
             }
         }
+        if client.state.is_some() {
+            self.app.used_last(view);
+        }
         // Desktop has no workspace bar and never sends Chrome.
         if client.kind == ClientKind::Desktop {
             self.app.with_view(view, |app| {
@@ -2126,9 +2129,15 @@ impl Core {
                 | ClientMsg::Drop { .. }
                 | ClientMsg::ClipboardAnswer { .. }
                 | ClientMsg::Transfer(_)
+                | ClientMsg::Act(cellix_wire::state::Act {
+                    action: cellix_wire::state::Action::Answer(_)
+                        | cellix_wire::state::Action::AnswerSeen { .. },
+                    ..
+                })
                 | ClientMsg::Command(
                     WireCommand::Run(_)
                         | WireCommand::Shortcut(_)
+                        | WireCommand::Say(_)
                         | WireCommand::OpenWorkspace
                         | WireCommand::SetupProjectHarness
                         | WireCommand::AdoptProjectHarness
@@ -2137,12 +2146,15 @@ impl Core {
                 )
         );
         let before = told.then(|| self.app.take_said());
+        let undo = self.app.state_undo_token();
         self.app.take_refused();
         let launch = match &msg {
             ClientMsg::Act(act)
                 if matches!(
                     act.action,
                     cellix_wire::state::Action::Command(_)
+                        | cellix_wire::state::Action::CommandAt { .. }
+                        | cellix_wire::state::Action::Revive(_)
                         | cellix_wire::state::Action::StartProgram(
                             cellix_wire::state::StartPress::Pick { .. }
                         )
@@ -2191,7 +2203,10 @@ impl Core {
         // A refusal is that window's alone: the bar the frame windows share says what it did.
         let shared = !said.is_empty() && !self.app.take_refused();
         self.app.say(if shared { &said } else { &before });
+        // The window says itself what can be undone, with the key it has for it.
+        let undoable = self.app.state_undo_token() > undo;
         if !said.is_empty()
+            && !undoable
             && let Some(link) = &mut self.clients[index].state
         {
             link.tell(said);
@@ -2275,6 +2290,20 @@ impl Core {
         }
         let view = self.clients[index].view;
         let comment = matches!(&msg, ClientMsg::AttachPictures { .. });
+        // A test's crash: the server ends at the first thing typed, its sessions running on.
+        let typed = match &msg {
+            ClientMsg::Input(_) => true,
+            ClientMsg::Act(act) => matches!(
+                act.action,
+                cellix_wire::state::Action::Edit { .. }
+                    | cellix_wire::state::Action::Typed { .. }
+                    | cellix_wire::state::Action::Marked { .. }
+            ),
+            _ => false,
+        };
+        if typed && std::env::var_os("CELLIX_SERVER_PANIC_FOR_TEST").is_some() {
+            panic!("CELLIX_SERVER_PANIC_FOR_TEST");
+        }
         match msg {
             ClientMsg::Hello(_) | ClientMsg::Unknown => return,
             ClientMsg::Covered(covered) => self.set_covered(index, covered),
@@ -2351,6 +2380,12 @@ impl Core {
                 return;
             }
             ClientMsg::Act(act) => {
+                // What it is and no more: a typed or pasted text stays out of the trace.
+                crate::input_trace::note(|| {
+                    let action = format!("{:?}", act.action);
+                    let name = action.split(|c: char| !c.is_alphanumeric()).next();
+                    format!("server takes act {}", name.unwrap_or_default())
+                });
                 let Core {
                     app,
                     clients,
@@ -2360,9 +2395,13 @@ impl Core {
                 let Some(link) = clients[index].state.as_mut() else {
                     return;
                 };
+                let person = !state::by_itself(&act.action);
                 app.with_view(view, |app| link.act(app, shared, act));
-                self.input_order += 1;
-                self.clients[index].last_input = self.input_order;
+                if person {
+                    app.used_last(view);
+                    self.input_order += 1;
+                    self.clients[index].last_input = self.input_order;
+                }
                 self.clients[index].echo = true;
             }
             ClientMsg::Redraw => {
@@ -2441,10 +2480,6 @@ impl Core {
                 crate::input_trace::note(|| {
                     format!("server takes {}", crate::input_trace::input(&input))
                 });
-                // A test's crash: the server ends at the first input, its sessions running on.
-                if std::env::var_os("CELLIX_SERVER_PANIC_FOR_TEST").is_some() {
-                    panic!("CELLIX_SERVER_PANIC_FOR_TEST");
-                }
                 let size = self.app.with_view(view, |app| app.size());
                 let immediate = !matches!(
                     input,
@@ -3445,8 +3480,6 @@ impl Core {
         self.app.dialog_shown(view, number);
     }
 
-    /// Starts listing again the folders state clients watch, and looks at the workspace's
-    /// question. Says whether the question changed.
     /// Numbers the lines of the programs state clients watch, and only those (1.30).
     fn count_watched(&mut self) {
         let watched: std::collections::HashSet<_> = (self.clients.iter())
@@ -3461,14 +3494,21 @@ impl Core {
         self.app.state_proofread(pages);
     }
 
+    /// Starts listing again the folders state clients watch, and looks at the workspace's
+    /// question. Says whether that changed, or an agent's finished turn was seen.
     fn look_for_state(&mut self, now: Instant) -> bool {
         self.count_watched();
+        let shown = (self.clients.iter())
+            .filter_map(|c| c.state.as_ref())
+            .flat_map(|link| link.programs.watching())
+            .collect();
+        let seen = self.app.state_saw(&shown);
         let watched: std::collections::HashSet<_> = (self.clients.iter())
             .filter_map(|c| c.state.as_ref())
             .flat_map(|link| link.tree.watching())
             .collect();
         self.shared.folders.look(&self.app, &watched, now);
-        self.shared.asking.moved(&self.app)
+        self.shared.asking.moved(&self.app) | seen
     }
 
     /// Sends a state client what changed in what it watches, as soon as it has room.
@@ -3501,6 +3541,8 @@ impl Core {
             link.take_maps(app);
             link.take_timeline(app);
             link.take_offers(app);
+            link.take_change(app);
+            link.take_first_words(app);
             link.due(app, shared)
         });
         app.stand_for(view, was);

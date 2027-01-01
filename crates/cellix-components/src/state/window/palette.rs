@@ -33,6 +33,7 @@ use crate::commands::{
 };
 use crate::field::TextBox;
 use crate::palette::{self, Row, Shown, command_parts, command_rank};
+use crate::settings_page::{Control, FONT_SIZES};
 use crate::theme::Theme;
 
 use super::super::replica::Replica;
@@ -178,6 +179,7 @@ enum Entry {
     NewBranch,
     /// A row of Git's, by its place in the list.
     Git(usize),
+    Font(usize),
 }
 
 impl Entry {
@@ -193,6 +195,7 @@ impl Entry {
 /// the first in view.
 #[derive(Debug, Default)]
 struct Open {
+    fonts: Option<Fonts>,
     folders: Option<Box<folders::Folders>>,
     branches: Option<cellix_wire::branches::List>,
     git: Option<cellix_wire::git::List>,
@@ -217,6 +220,15 @@ struct Open {
     top: usize,
     /// Each command's keys, shown at its far end.
     keys: HashMap<Command, String>,
+}
+
+/// Settings' list of fonts, or of their sizes, dropped from the control that opens it.
+#[derive(Debug)]
+struct Fonts {
+    rows: Vec<String>,
+    of: crate::settings_page::Control,
+    at: Rect,
+    above: bool,
 }
 
 /// What a press on the palette did.
@@ -440,6 +452,7 @@ impl Palette {
         let keys = crate::keys::shortcuts(&self.keybindings).into_iter();
         let keys = keys.filter_map(|s| Some((s.command, s.keys.first()?.clone())));
         let mut open = Open {
+            fonts: None,
             folders: None,
             branches: None,
             git: None,
@@ -473,6 +486,7 @@ impl Palette {
 
     pub(super) fn browse_pictures(&mut self, serial: u64) {
         self.open = Some(Open {
+            fonts: None,
             folders: None,
             branches: None,
             git: None,
@@ -582,6 +596,10 @@ impl Palette {
                         }),
                     }
                 }
+                Entry::Font(index) => {
+                    let name = &open.fonts.as_ref().unwrap().rows[index];
+                    Row::Pick(command_parts(name, typed, None))
+                }
                 Entry::Agent(index) => Row::Pick(command_parts(
                     &open.agents.as_ref().unwrap()[index].1,
                     typed,
@@ -619,7 +637,9 @@ impl Open {
         let files = self.files.as_deref();
         Shown {
             query: &self.query,
-            hint: if files.is_some() {
+            hint: if let Some(fonts) = &self.fonts {
+                fonts.hint()
+            } else if files.is_some() {
                 palette::QUICK_HINT
             } else if self.folders.is_some() {
                 palette::FOLDERS_HINT
@@ -687,8 +707,11 @@ impl Open {
             count: self.matches.len(),
             top: self.top,
             selected: self.selected,
-            most: palette::ROWS,
-            above: false,
+            most: match &self.fonts {
+                Some(_) => palette::DROPPED_ROWS,
+                None => palette::ROWS,
+            },
+            above: self.fonts.as_ref().is_some_and(|f| f.above),
         }
     }
 
@@ -763,6 +786,10 @@ impl Open {
                         };
                         Some((palette::fuzzy_score(&typed, label)?, i))
                     }
+                    Entry::Font(index) => Some((
+                        palette::fuzzy_score(&typed, &self.fonts.as_ref()?.rows[*index])?,
+                        i,
+                    )),
                     Entry::Agent(index) => Some((
                         palette::fuzzy_score(&typed, &self.agents.as_ref()?[*index].1)?,
                         i,
@@ -836,7 +863,57 @@ impl Open {
     }
 }
 
+impl Fonts {
+    fn hint(&self) -> &'static str {
+        match self.of {
+            Control::FontSize => crate::settings_page::FONT_SIZE_HINT,
+            _ => crate::settings_page::FONT_HINT,
+        }
+    }
+}
+
 impl Window {
+    /// Settings' fonts, or their sizes, dropped from `control` on a page that ends at `bottom`,
+    /// the one in use picked.
+    pub(super) fn open_fonts(
+        &mut self,
+        of: Control,
+        font: &cellix_render::CodeFont,
+        (control, bottom): (Rect, u16),
+    ) {
+        let (rows, picked) = if of == Control::FontSize {
+            let rows = FONT_SIZES.map(|pt| format!("{pt} pt")).collect();
+            (rows, font.points.saturating_sub(*FONT_SIZES.start()).into())
+        } else {
+            let rows = cellix_render::typeface::families().to_vec();
+            let picked = rows.iter().position(|name| name == font.resolved());
+            (rows, picked.unwrap_or_default())
+        };
+        let widest = rows.iter().map(|r| r.chars().count() as u16).max();
+        let mut fonts = Fonts {
+            rows,
+            of,
+            at: control,
+            above: false,
+        };
+        let sized = (widest.unwrap_or(0), fonts.hint());
+        (fonts.at, fonts.above) = palette::dropped(sized, fonts.rows.len(), control, bottom);
+        let mut open = Open {
+            items: (0..fonts.rows.len()).map(Entry::Font).collect(),
+            fonts: Some(fonts),
+            ..Open::default()
+        };
+        open.filter();
+        open.move_by(picked as isize);
+        self.palette.open = Some(open);
+    }
+
+    /// The control whose list of fonts is open, which is lit meanwhile.
+    pub(super) fn choosing_font(&self) -> Option<Control> {
+        let open = self.palette.open.as_ref()?;
+        open.fonts.as_ref().map(|fonts| fonts.of.clone())
+    }
+
     fn task_size(&self) -> (u16, u16) {
         let area = self.side.open_area(self.size, self.side_left(), false);
         let body = self.side.grouped(area).body;
@@ -993,6 +1070,9 @@ impl Window {
     /// The screen the palette is centred on: the window's, moved off the panes' outer lines
     /// where it would stand on one, as a frame window moves it off its sheets'.
     pub(super) fn palette_screen(&self, measure: &dyn Measure) -> Rect {
+        if let Some(fonts) = self.palette.open.as_ref().and_then(|o| o.fonts.as_ref()) {
+            return fonts.at;
+        }
         let screen = Rect::new(0, 0, self.size.0, self.size.1);
         if measure.in_cells() {
             return screen;
@@ -1139,6 +1219,21 @@ impl Window {
                 let target = choices[index].target.clone();
                 self.palette.close();
                 return self.begin_todo(replica, target);
+            }
+            if let Some(fonts) = &open.fonts {
+                let Some(Entry::Font(index)) = open.current() else {
+                    return Vec::new();
+                };
+                let press = match fonts.of {
+                    Control::FontSize => {
+                        let size = FONT_SIZES.start() + index as u16;
+                        cellix_wire::settings::Press::UseFontSize(size)
+                    }
+                    _ => cellix_wire::settings::Press::UseFont(fonts.rows[index].clone()),
+                };
+                self.palette.close();
+                let to = cellix_wire::state::SETTINGS;
+                return self.act_on(replica, to, Action::Settings(press));
             }
             if let Some(list) = &open.recent {
                 let Some(Entry::Recent(index)) = open.current() else {

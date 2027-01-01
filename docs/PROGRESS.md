@@ -12605,3 +12605,30 @@ The `71-state-track-*` scenes wait for the page rather than the source's marks, 
 - `the_journal_replays_every_change_in_bytes` said a reload can't be replayed; it can now.
 - Checked, and no gaps: Tab through a formula's empty places, a numbered list after a deleted item, and the Explorer's Git
   colours, which already come with Git's answer (#491).
+
+## 2027-01-01: Names under the pointer in a state window (#134)
+
+- The views, a page's tools, the Find bar's buttons and the foot's icons said nothing under the pointer there; they say
+  what frames say, from one list (`cellix_components::tip`). A file's tab says its key. Still missing: what a program's tab
+  says past its name (its key, how full its context is, who started it), and Stop on Ports.
+- The state suite's `dock_area` left out the divider's column, which failed four tests of the pane's place. The pane was right.
+- **Claude Code hears what's selected in a state window (#558).** It went by the app's own caret, which doesn't move there, so
+  it was told of the wrong line. A window says where its selection stands when that changes, 150 ms apart at least, and only
+  while an agent is connected. What was told is kept as it read then.
+- **From running the terminal tests on the new window** (`CELLIX_STATE=on`), what it lacked beside frames:
+  - Typing: what's typed ahead after Ctrl+J, or before a close is answered, reaches what it's for. Home stops at the indent
+    first, Cmd+Left is the line's start and Ctrl+E its end.
+  - Dialogs: their time counts from what was on the screen, and a resize voids it, so an Enter sent with a resize no longer
+    answers "Don't Save".
+  - Changes: an agent's change opens by itself. Its title has Reject and Accept for the whole of it, and Reject asks why and
+    tells the agent (`Press::AskReject`, 1.107). Words typed as the change moves are in the question asked again.
+  - Agents: a turn that finishes with its program on the screen is seen, not "done" till it's looked at. The side pane stays
+    closed for a helper an agent starts. A press on a card that came while the window was behind says nothing was done.
+  - Settings: Font and Font size have their lists.
+  - The foot: "Saved", "Also open in …", who drives the browser, the first words, a paste of files that aren't on this machine,
+    "Restarted the workspace server", and answers given to agents.
+  - The caret blinks by placing it, as on frames.
+  - Schedule work in a Brief opens the Team in the window that asked.
+- Tests changed for what the new window shows by design: a change accepted only once read to its end, a server's window that
+  takes state and not frames, each window's own file in front, and Review plan before Approve.
+- Left: files copied on the person's computer and pasted over kitty's SSH aren't fetched there as on frames.

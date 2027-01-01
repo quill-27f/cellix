@@ -148,6 +148,8 @@ fn word_wrap_scrolls_past_a_line_taller_than_the_pane_and_find_brings_it_back() 
     settle(&mut core, &mut [&mut a]);
     assert!(a.grid.text().contains("earlyword"));
     assert!(!a.grid.text().contains("fn after"));
+    // The caret goes to the last row in view, and the next page brings more.
+    a.key(Key::PageDown, false);
     a.key(Key::PageDown, false);
     assert!(a.state.window.panes[0].view().top_column > 0);
     for _ in 0..5 {

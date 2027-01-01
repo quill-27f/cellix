@@ -26,6 +26,11 @@ pub(in crate::state::window) struct Review {
 }
 
 impl Review {
+    /// Whether it stands on the screen now.
+    pub(in crate::state::window) fn up(&self) -> bool {
+        !self.visible.is_empty()
+    }
+
     pub(in crate::state::window) fn begin(&mut self) {
         self.pending.clear();
         self.drawn.clear();

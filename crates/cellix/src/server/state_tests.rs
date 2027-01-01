@@ -3242,3 +3242,158 @@ fn an_agents_write_to_an_open_file_sends_a_window_only_its_changes() {
     assert_eq!(line(&a), 14);
     assert!(a.down[0] - held < 2048, "{} bytes", a.down[0] - held);
 }
+
+/// Claude Code is told what's selected in a state window, and nothing is sent of it while no
+/// agent is connected.
+#[test]
+fn claude_code_hears_what_is_selected_in_a_state_window() {
+    let (_dir, mut core) = core_with(&[("a.txt", "one two\nthree\n")]);
+    let mut a = StateClient::attach(&mut core, (120, 30));
+    settle(&mut core, &mut [&mut a]);
+    a.draw();
+    let sent = |a: &StateClient| a.up[0];
+    a.key(Key::Down, false);
+    a.draw();
+    let held = sent(&a);
+    a.draw();
+    settle(&mut core, &mut [&mut a]);
+    assert_eq!(sent(&a), held, "nobody listens");
+    core.app_mut().pretend_ide = true;
+    core.stale_all();
+    settle(&mut core, &mut [&mut a]);
+    a.draw();
+    tracked_command(&mut a, cellix_input::Command::SelectAll);
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    let selected = loop {
+        a.draw();
+        settle(&mut core, &mut [&mut a]);
+        let said = core.app().ide_selection().unwrap();
+        if said["selection"]["isEmpty"] == false {
+            break said;
+        }
+        assert!(std::time::Instant::now() < until, "{said}");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    };
+    assert_eq!(selected["text"], "one two\nthree\n");
+    assert_eq!(selected["selection"]["start"]["line"], 0);
+    let held = sent(&a);
+    a.draw();
+    settle(&mut core, &mut [&mut a]);
+    assert_eq!(sent(&a), held, "told once");
+}
+
+/// What a window types on its way to something else goes nowhere it isn't meant to, as on
+/// frames: after closing a file with unsaved edits nothing typed reaches the file, a letter
+/// with Alt types nothing, and Cmd+Left is the start of the line. A save says so in the foot.
+#[test]
+fn keys_typed_before_an_answer_reach_what_they_are_for() {
+    let (_dir, mut core) = core_with(&[("a.txt", "one two\n")]);
+    let mut a = StateClient::attach(&mut core, (120, 30));
+    settle(&mut core, &mut [&mut a]);
+    a.typed("x");
+    a.input(Input::Key {
+        key: Key::Left,
+        mods: Mods {
+            cmd: true,
+            ..Mods::default()
+        },
+        repeat: false,
+    });
+    a.typed("y");
+    a.input(Input::Key {
+        key: Key::Char(']'),
+        mods: Mods {
+            alt: true,
+            ..Mods::default()
+        },
+        repeat: false,
+    });
+    settle(&mut core, &mut [&mut a]);
+    assert_eq!(buffer_text(&core, "a.txt"), "yxone two\n");
+    a.key(Key::Char('w'), true);
+    a.typed("n");
+    settle(&mut core, &mut [&mut a]);
+    assert_eq!(
+        buffer_text(&core, "a.txt"),
+        "yxone two\n",
+        "typed at a question"
+    );
+    a.draw();
+    assert!(a.grid.text().contains("Don't Save"), "{}", a.grid.text());
+    a.key(Key::Esc, false);
+    settle(&mut core, &mut [&mut a]);
+    a.typed("z");
+    settle(&mut core, &mut [&mut a]);
+    assert!(
+        buffer_text(&core, "a.txt").contains('z'),
+        "the file is typed in again"
+    );
+    a.key(Key::Char('s'), true);
+    settle(&mut core, &mut [&mut a]);
+    a.draw();
+    assert!(a.grid.text().contains("Saved a.txt"), "{}", a.grid.text());
+}
+
+/// What's typed right after the key that opens a terminal waits for it, with a file in front
+/// too, whose commands go with its selection.
+#[test]
+fn a_command_typed_with_the_key_that_opens_a_terminal_reaches_it() {
+    let (_dir, mut core) = core_with(&[("a.txt", "one\n")]);
+    let mut a = StateClient::attach(&mut core, (120, 30));
+    settle(&mut core, &mut [&mut a]);
+    a.key(Key::Char('j'), true);
+    a.typed("echo ma''rker-7");
+    a.key(Key::Enter, false);
+    settle_until(&mut core, &mut [&mut a], |c| {
+        c[0].grid.text().contains("marker-7")
+    });
+    assert_eq!(buffer_text(&core, "a.txt"), "one\n");
+}
+
+/// A window says quietly that another has the workspace open, and stops once it goes.
+#[test]
+fn a_state_window_says_another_has_the_workspace_open() {
+    let (_dir, mut core) = core_with(&[("a.txt", "one\n")]);
+    let mut a = StateClient::attach(&mut core, (140, 30));
+    settle(&mut core, &mut [&mut a]);
+    a.draw();
+    assert!(!a.grid.text().contains("Also open"));
+    let mut b = StateClient::attach(&mut core, (140, 30));
+    settle(&mut core, &mut [&mut a, &mut b]);
+    for window in [&mut a, &mut b] {
+        window.draw();
+        let text = window.grid.text();
+        assert!(text.contains("Also open"), "{text}");
+    }
+    drop(b);
+    settle_until(&mut core, &mut [&mut a], |c| {
+        !c[0].grid.text().contains("Also open")
+    });
+}
+
+/// What the workspace said before a window came, such as that unsaved edits are back, is in
+/// that window's foot too, and what the window's own client has it say.
+#[test]
+fn a_new_state_window_says_what_was_said_before_it_came() {
+    let (_dir, mut core) = core_with(&[("a.txt", "one\n")]);
+    core.app_mut()
+        .say("Unsaved edits to 1 file are back as you left them");
+    let mut a = StateClient::attach(&mut core, (140, 30));
+    settle(&mut core, &mut [&mut a]);
+    a.draw();
+    assert!(
+        a.grid.text().contains("are back as you left them"),
+        "{}",
+        a.grid.text()
+    );
+    a.send(&ClientMsg::Command(cellix_wire::WireCommand::Say(
+        "Restarted the workspace server".into(),
+    )));
+    settle(&mut core, &mut [&mut a]);
+    a.draw();
+    assert!(
+        a.grid.text().contains("Restarted the workspace server"),
+        "{}",
+        a.grid.text()
+    );
+}

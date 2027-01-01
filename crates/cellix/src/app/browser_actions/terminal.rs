@@ -351,6 +351,29 @@ impl App {
     }
 
     pub(crate) fn browser_status(&self) -> Option<String> {
+        let front =
+            self.dock.showing(Front::Session) && self.dock.session().is_some_and(|s| s.browser);
+        self.browser_line(front)
+    }
+
+    /// The same for a state window, which knows itself what its side pane has in front.
+    pub(crate) fn state_browsing(&self) -> Option<cellix_wire::state::Browsing> {
+        Some(cellix_wire::state::Browsing {
+            words: self.browser_line(true)?,
+            running: self.terminal_driver.running.is_some()
+                || !self.terminal_driver.emulating.is_empty(),
+            emulating: self.terminal_emulation_cells() as u16,
+        })
+    }
+
+    /// Its press: the emulation cleared, or the browser taken over.
+    pub(crate) fn state_press_browsing(&mut self, clear: bool) {
+        if !clear || !self.clear_terminal_emulation() {
+            self.take_terminal_browser();
+        }
+    }
+
+    fn browser_line(&self, front: bool) -> Option<String> {
         let state = &self.terminal_driver;
         if state
             .running
@@ -359,11 +382,8 @@ impl App {
         {
             return Some("Waiting for site approval".into());
         }
-        let status = (!state.status.is_empty()
-            && (state.running.is_some()
-                || (self.dock.showing(Front::Session)
-                    && self.dock.session().is_some_and(|s| s.browser))))
-        .then_some(state.status.as_str());
+        let status = (!state.status.is_empty() && (state.running.is_some() || front))
+            .then_some(state.status.as_str());
         // The emulation has its own words after the status, and its own press.
         match (status, state.emulating.is_empty()) {
             (Some(status), false) => Some(format!("{status} · {}", state.emulating)),
