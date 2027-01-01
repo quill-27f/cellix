@@ -40,6 +40,16 @@ pub enum Press {
         open: crate::files::Open,
         path: String,
     },
+    /// Sends a file to the window's terminal, which saves it on the person's computer: kitty's
+    /// file transfer.
+    SaveToLocal(String),
+    /// Brings `local`, a file on that computer, into a folder here the same way.
+    Receive {
+        dir: String,
+        local: String,
+    },
+    /// Stops the transfer under way.
+    StopTransfer,
     #[serde(other)]
     Unknown,
 }
@@ -56,4 +66,10 @@ pub struct Facts {
     /// That computer is another one than the workspace's.
     #[serde(default)]
     pub remote: bool,
+    /// The window's terminal takes and sends files.
+    #[serde(default)]
+    pub transfers: bool,
+    /// One is on its way, which Esc stops.
+    #[serde(default)]
+    pub moving: bool,
 }

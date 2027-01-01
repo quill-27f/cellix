@@ -24,6 +24,8 @@ impl App {
             held: self.file_clip.is_some(),
             opens: self.view.files_to_client,
             remote: self.view.files_to_client && self.view.files_remote,
+            transfers: crate::transfer::supported(),
+            moving: self.transfer_waiting(),
         }
     }
 
@@ -118,6 +120,26 @@ impl App {
                     return Err("That file has gone".into());
                 }
                 self.view.file_offer = Some((open, path));
+                Ok(None)
+            }
+            Press::SaveToLocal(path) => {
+                let path = self.state_entry(&path)?;
+                self.save_path_to_local(path);
+                Ok(None)
+            }
+            Press::Receive { dir, local } => {
+                let dir = self.state_entry(&dir)?;
+                if !crate::transfer::supported() {
+                    return Err(crate::transfer::missing());
+                }
+                if !dir.is_dir() {
+                    return Err("That folder has gone".into());
+                }
+                self.receive_files_from(&local, dir);
+                Ok(None)
+            }
+            Press::StopTransfer => {
+                self.stop_transfer();
                 Ok(None)
             }
             Press::Unknown => Err("Update the server to do that in the Explorer".into()),

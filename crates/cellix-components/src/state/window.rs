@@ -110,6 +110,7 @@ struct FileDrag {
 }
 
 use super::replica::{Applied, Doc, Replica};
+use crate::document::Insert;
 use crate::look::Look;
 use crate::theme::Theme;
 
@@ -1955,6 +1956,8 @@ impl Window {
             && !self.side.focused
             && !page
             && self.said.is_none()
+            // A page shows its suggestions, with their buttons, as on frames.
+            && !self.page_marks(replica)
         {
             tracking = match n {
                 _ if w < 78 => "Tracking".to_string(),
@@ -2698,6 +2701,13 @@ impl Window {
             self.opens_links = mods.ctrl || mods.cmd;
         }
         self.follow_rest(replica, input, now);
+        // Esc stops a file on its way to or from the terminal, before it means anything else.
+        if replica.explorer.moving
+            && matches!(input, Input::Key { key: Key::Esc, mods, .. } if !mods.ctrl && !mods.alt)
+        {
+            let stop = Action::Explorer(cellix_wire::explorer::Press::StopTransfer);
+            return self.act_on(replica, cellix_wire::state::TREE, stop);
+        }
         if question::asked(replica).is_some() || self.page.confirm.is_some() {
             return self.question_input(replica, input, measure);
         }
@@ -3535,7 +3545,7 @@ impl Window {
         let mut out = match input {
             // A line end in a file name is part of the name even
             // when the document uses another line ending.
-            Input::Text(text) if names => {
+            Input::Text(text) if names && !self.page_marks(replica) => {
                 self.edit(replica, false, |_, from, to| Some((from, to, text.clone())))
             }
             Input::Text(text) => self.type_text(replica, text, false),
@@ -4175,6 +4185,16 @@ impl Window {
     /// way it came.
     fn type_text(&mut self, replica: &Replica, text: &str, typed: bool) -> Vec<Out> {
         let text = cellix_core::line_end::plain(text);
+        // A page types it: its caret may stand before a mark it hides, and it may be tracking.
+        if self.page_in_use(replica).is_some() {
+            let what = match text.as_ref() {
+                "" => Insert::Nothing,
+                text => Insert::Words(text.to_string()),
+            };
+            return self
+                .page_edit(replica, typed, |page, area| page.insert(what, area))
+                .unwrap_or_default();
+        }
         self.edit(replica, typed, |doc, from, to| {
             let text = cellix_core::line_end::ending(&text, doc.line_end());
             Some((from, to, text))
@@ -4275,7 +4295,10 @@ impl Window {
             }
         }
         let remove = end - at;
-        let action = if typed
+        let action = if self.page_marks(replica) {
+            self.last_typed = None;
+            Action::Marked { at, remove, insert }
+        } else if typed
             && replica.minor >= cellix_wire::state::TYPING_SINCE
             && insert.chars().count() == 1
             && !insert.contains([' ', '\n', '\r'])

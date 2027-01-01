@@ -286,6 +286,10 @@ impl Document for HeldPage {
         self.editor.indentation = crate::editorconfig::Indentation { tabs, size };
     }
 
+    fn set_tracking(&mut self, on: bool) {
+        self.editor.tracking = on;
+    }
+
     fn set_line_numbers(&mut self, on: bool) {
         self.editor.page_line_numbers = on;
     }
@@ -514,6 +518,11 @@ impl Document for HeldPage {
     fn run(&mut self, command: Command, area: Rect) -> Option<Edit> {
         self.made(|editor| match command {
             Command::Format(format) => _ = editor.format(format, area),
+            // A letter goes in where the caret shows, past a mark the page hides.
+            Command::Type(c) => {
+                editor.prepare_edit(area);
+                editor.type_char(c);
+            }
             command => editor.run(command, area),
         })
     }
@@ -536,6 +545,8 @@ impl Document for HeldPage {
                 }
                 Insert::ImageWidth(width) => editor.set_image_width(width),
                 Insert::RemoveImage => editor.remove_image(),
+                Insert::Words(text) => editor.paste(&text),
+                Insert::Nothing => editor.cut_selection(),
                 Insert::Cite(key) => editor.insert_text(&format!("\\cite{{{key}}}")),
                 Insert::Fix(index) => {
                     let found = editor.issue_at_caret().and_then(|issue| {

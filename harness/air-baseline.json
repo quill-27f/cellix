@@ -829,6 +829,20 @@
     "'A stcanbem spled' left of a line": 0,
     "'mspe misspelled' left of a line": 0
   },
+  "178-file-menu": {
+    "'/// Refuses work once it's full, so a fast producer can't outrun its' left of a line": 2,
+    "'▪ C New File' below a line": 6
+  },
+  "178-folder-menu": {
+    "'/// Refuses work once it's full, so a fast producer can't outrun its' left of a line": 1
+  },
+  "178-state-file-menu": {
+    "'/// Refuses work once it's full, so a fast producer can't outrun its' left of a line": 2,
+    "'▪ C New File' below a line": 6
+  },
+  "178-state-folder-menu": {
+    "'/// Refuses work once it's full, so a fast producer can't outrun its' left of a line": 1
+  },
   "19-dialog": {
     "'/// Refuses work once it's full, so a fast producer can't outrun its' left of a line": 2,
     "'ull> {' right of a line": 2
@@ -2225,6 +2239,14 @@
     "ink at 2752x1536 below a line": 1,
     "ink at 2784x1536 above a line": 2
   },
+  "71-frames-track-replaced": {
+    "'he rdgesaton rosesthecanlnea hepark.' above a line": 0,
+    "'he rdgesaton rosesthecanlnea hepark.' below a line": 0
+  },
+  "71-frames-track-written": {
+    "'71-FRAMES-TRACK-WRITTEN' below a line": 0,
+    "'evsedFildnoes' above a line": 1
+  },
   "71-sample-changes": {
     "'TheO tin conontheef hows hes hedins.Clckoneo gohere.' right of a line": 3,
     "'Thedownlad bton nth ba maesa PDFw h dagams nd oonots.' right of a line": 3,
@@ -2313,8 +2335,19 @@
     "'he modeclaryimpovesonthebaelnebya wdem rgn,' below a line": 0,
     "'nd esseperment shw thodsatscae' above a line": 0
   },
+  "71-state-track-narrow": {
+    "'evsedFildnoes' above a line": 1
+  },
+  "71-state-track-next": {
+    "'evsedFildnoes' above a line": 1
+  },
+  "71-state-track-replaced": {
+    "'he rdgesaton rosesthecanlnea hepark.' above a line": 0,
+    "'he rdgesaton rosesthecanlnea hepark.' below a line": 0
+  },
   "71-state-track-written": {
-    "'71-STATE-TRACK-WRITTEN' below a line": 0
+    "'71-STATE-TRACK-WRITTEN' below a line": 0,
+    "'evsedFildnoes' above a line": 1
   },
   "72-sample-dark": {
     "'▪ Cargo.toml' left of a line": 1,
@@ -3376,6 +3409,12 @@
     "'This sentence has a mis' above a line": 7,
     "'This sentence has a mis' left of a line": 4,
     "'• A list can be mispell' above a line": 7
+  },
+  "cells-178-file-menu": {
+    "'▪ R' left of a line": 3
+  },
+  "cells-178-state-file-menu": {
+    "'▪ R' left of a line": 3
   },
   "cells-201-compass-side-tracked": {
     "'[Yes, record it]' left of a line": 7,
@@ -4902,6 +4941,10 @@
     "'Claude suggests a rewrite' right of a line": 2,
     "'improves on the baseline by 3.6 points' right of a line": 2,
     "'sentance has a mispelled word, and this are' above a line": 6
+  },
+  "cells-71-state-track-next": {
+    "'Revised Field notes' right of a line": 3,
+    "'Suggestion 1 of 1' above a line": 5
   },
   "cells-73-selection-bar": {
     "'E = mc^2^. A link to Example opens in the side pane with Ctrl+click.' above a line": 7

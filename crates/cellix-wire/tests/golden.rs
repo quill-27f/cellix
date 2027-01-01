@@ -4332,6 +4332,8 @@ fn golden_quick() -> Vec<Either> {
                 held: true,
                 opens: true,
                 remote: false,
+                transfers: true,
+                moving: true,
             }),
         ),
         say(
@@ -4546,6 +4548,27 @@ fn golden_marks() -> Vec<Either> {
             target: 12,
             revision: 5,
             action: Action::Citations,
+        })),
+        Either::Client(ClientMsg::Act(Act {
+            epoch: 3,
+            serial: 19,
+            target: 12,
+            revision: 5,
+            action: Action::Marked {
+                at: 4,
+                remove: 0,
+                insert: "{++a++}".into(),
+            },
+        })),
+        Either::Client(ClientMsg::Act(Act {
+            epoch: 3,
+            serial: 18,
+            target: 12,
+            revision: 5,
+            action: Action::Carets {
+                from: cellix_wire::state::CaretsFrom::After(17),
+                step: cellix_wire::state::CaretStep::Newline,
+            },
         })),
         Either::Client(ClientMsg::Act(Act {
             epoch: 3,

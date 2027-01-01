@@ -12563,3 +12563,36 @@ written, whose message covered the words it looks for, so it now waits for the r
   facts the window is already sent of each file. On 0.41.9 this is only with the state route on.
 - Tab on a page is four spaces, or two in a list, in both renderers: that's the page's own and stays.
 - Cite's pictures (`55-state-paper-cite`) are the editor's, in light and on plain cells.
+- Enter at several carets put in the line's end alone in a state window. It keeps each line's indent and opens a pair of
+  brackets, by the editor's own code (`CaretStep::Newline`).
+
+## 2027-01-01: Track Changes on a page in a state window (#555)
+
+- Turning Track Changes on took a state window from the page to its source. The page stays, and what's typed, pasted, cut or
+  deleted there is written in as suggestions by the editor's own code, which the window already held. The server takes such
+  an edit while tracking is on (`Action::Marked`, 1.107) and still refuses a plain one. An older server shows the source.
+- Not done: several carets on a tracked page go by the source's letters, not the page's.
+- Typing at the top of a page just opened went in before its hidden `#` in a state window, so the heading became text. The
+  page itself types and pastes now, as on frames, and a list it numbers again is numbered as you type.
+- `a_state_pages_menu_never_edits_a_replacement` expected a letter typed before the hidden `#`, which was that fault: it
+  expects it after now.
+
+## 2027-01-01: Undo again before the server answers in a state window (#556)
+
+- Ctrl+Z held down, or pressed right behind a letter, was refused for every press the server hadn't answered yet ("changed
+  before Undo came"), so over SSH most presses did nothing. The server knows what each window's own acts came to
+  (`Origins::came`), and refuses one only for someone else's change in between. Other commands on a file gain it too.
+
+Also in #555: with a page in front the bottom bar says "Track changes is on" once and then leaves the count to the page, as
+on frames; `vim_deletes_in_a_tracked_document_are_suggestions` takes that line before it checks that a delete says nothing.
+The `71-state-track-*` scenes wait for the page rather than the source's marks, each written one beside the editor's own.
+
+## 2027-01-01: Files to and from your computer in a state window (#548)
+
+- Save to Local and Receive Files were missing from the Explorer's menu and the palette of a state window. They go by kitty's
+  file transfer as on frames: the terminal asks, Esc stops one on its way, and a name already there is asked about. Copy, Cut
+  and Paste of files are in the palette too, for what the Explorer has chosen.
+- `tests/transfer.rs` runs each of its six transfers in both renderers. The test of a command state windows lack asks for
+  Vim's own paste, as they have Receive Files now.
+- `state_outline_rejects_a_replaced_heading_at_both_ends` typed a heading before the page's hidden `#`, which was the fault
+  fixed under #555: it adds its heading below the first.

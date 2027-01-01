@@ -7042,7 +7042,9 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   actions to type, cut, step between changes and accept or reject them.
   A change of tracking mode invalidates queued selections. Plain edits
   cannot bypass tracking, including edits from older windows. Source panes
-  show the saved markup. At the boundary between two changes, the caret
+  show the saved markup. A page stays a page: its window writes the
+  suggestions with the editor's own code and sends them as `Marked` (1.107),
+  the one edit taken while tracking is on. At the boundary between two changes, the caret
   points to the one beginning there.
 - Comments (1.64) start with a snapshot of the project's threads. Each
   connection numbers each changed thread body. When only a passage moves,

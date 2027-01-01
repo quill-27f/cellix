@@ -44,6 +44,10 @@ pub enum Insert {
     Cells(cellix_core::cells::CellEdit),
     ImageWidth(u32),
     RemoveImage,
+    /// What's typed or pasted at the caret or over what's selected, by lines that end in `\n`.
+    Words(String),
+    /// Takes out what's selected.
+    Nothing,
     /// A paper's citation, by its key.
     Cite(String),
     /// What the spell check would put at the caret, by its place among those.
@@ -82,6 +86,8 @@ pub trait Document: Debug {
     fn set_zoom(&mut self, _size: u16, _area: Rect) {}
     /// What a level of indentation is in its file: tabs or spaces, and how many columns.
     fn set_indentation(&mut self, _tabs: bool, _size: usize) {}
+    /// Whether what's changed here is written in as suggestions.
+    fn set_tracking(&mut self, _on: bool) {}
     /// Its lines' numbers beside it, or none.
     fn set_line_numbers(&mut self, _on: bool) {}
     /// The text as the window has it, its own unanswered edits in it, and the selection.

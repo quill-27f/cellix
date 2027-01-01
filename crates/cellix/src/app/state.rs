@@ -852,6 +852,15 @@ impl App {
         self.state_pages = watched;
     }
 
+    /// What Enter puts in at each of `selections` in document `id`, as the editor types it.
+    pub(crate) fn state_line_breaks(
+        &self,
+        id: ObjectId,
+        selections: &cellix_core::Selections,
+    ) -> Option<Vec<(String, usize)>> {
+        Some(self.editors[self.state_index(id)?].line_breaks(selections))
+    }
+
     /// What the spell check found in `id` as it is now: none until this revision has been
     /// checked.
     pub(crate) fn state_spelling(&self, id: ObjectId) -> Option<cellix_wire::state::Spelling> {
@@ -1164,7 +1173,7 @@ impl App {
                     return Err("File changed on disk. Reload before changing tracking".into());
                 }
                 let message = self.toggle_tracking_at(index);
-                Ok((!*on).then(|| message.into()))
+                Ok(Some(message.into()))
             }
             CaretStep::StepChange { forward } => {
                 let found =

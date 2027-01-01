@@ -367,7 +367,16 @@ pub enum CaretStep {
         ctrl: bool,
         extend: bool,
     },
+    /// Enter at each caret, which keeps its line's indent and opens a pair of brackets
+    /// (1.107): `Insert` puts in the line's end alone.
+    Newline,
 }
+
+/// First server that takes `Action::Marked`.
+pub const MARKED_SINCE: u16 = 107;
+
+/// First server that takes `CaretStep::Newline`.
+pub const NEWLINE_SINCE: u16 = 107;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Carets {
@@ -1615,6 +1624,13 @@ pub enum Action {
     /// Lists what the paper's bibliography has, to cite: `Change::Git` answers, each row's label
     /// a key (1.107).
     Citations,
+    /// As `Edit`, from a page whose window wrote the change in as a suggestion: the one kind of
+    /// edit taken while Track Changes is on (1.107).
+    Marked {
+        at: u64,
+        remove: u64,
+        insert: String,
+    },
     /// Adds a word to the dictionary of the machine the workspace is on (1.107).
     Learn(String),
     /// As `Command` on a document, with the window's own selection in it, in bytes, as `Edit`

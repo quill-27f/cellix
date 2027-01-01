@@ -31,6 +31,8 @@ pub(super) enum Prompt {
     NewFile,
     NewFolder,
     RenameFile,
+    /// The path of a file on the person's own computer, to bring here.
+    Receive,
     /// The name of a program's tab.
     Tab(cellix_wire::state::ObjectId),
     /// A comment on this line of Review's.
@@ -129,7 +131,10 @@ impl Window {
                         Prompt::Link => return self.page_link(replica, &typed),
                         Prompt::Document => return self.new_document(replica, typed),
                         Prompt::Task => return self.rename_task(replica, typed),
-                        Prompt::NewFile | Prompt::NewFolder | Prompt::RenameFile => {
+                        Prompt::NewFile
+                        | Prompt::NewFolder
+                        | Prompt::RenameFile
+                        | Prompt::Receive => {
                             return self.name_entry(replica, action, typed);
                         }
                         Prompt::Tab(id) => {
@@ -292,6 +297,7 @@ impl Window {
             Prompt::NewFile => "New file",
             Prompt::NewFolder => "New folder",
             Prompt::RenameFile => "Rename",
+            Prompt::Receive => "Local file to receive",
             Prompt::Tab(_) => "Rename tab",
             Prompt::Review => "Save review as",
             Prompt::Turns(_) => "Find in every turn",

@@ -506,6 +506,12 @@ fn vim_deletes_in_a_tracked_document_are_suggestions() {
         .unwrap();
     a.out(out);
     settle(&mut core, &mut [&mut a]);
+    // Turning it on says so, as on frames. The delete says nothing.
+    let said: Vec<_> = a.replies.drain(..).filter_map(|r| r.correction).collect();
+    assert!(
+        matches!(&said[..], [one] if one.starts_with("Track changes is on")),
+        "{said:?}"
+    );
     a.typed("wdiw");
     settle(&mut core, &mut [&mut a]);
     assert_eq!(a.copied.last().unwrap(), "two");

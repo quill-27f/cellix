@@ -1538,23 +1538,31 @@ pub struct Full;
         shoot(name, [*keys, ["wait", 0.4]], CODE_FILE, cwd=place, env={"CELLIX_STATE": "on"}, **extra)
     # Each workspace remembers its tracked files. Keep these choices separate.
     track = [*command("Toggle Track Changes", F1), ["until", "Track changes is on"]]
-    written = [*track, ["keys", "Revised "], ["until", "{++Revised ++}"]]
-    replaced = [*track, ["double", *ON("bridge")], ["keys", "station"], ["until", "{++station++}"]]
+    # The page's words are painted, so the steps wait for no marks (#555).
+    written = [*track, ["keys", "Revised "], ["wait", 1.0]]
+    # "bridge", picked by its keys: down to its line, past a word, and across the next.
+    replaced = [*track, ["keys", "\\e[B\\e[B\\e[1;5C\\e[1;6C"], ["wait", 0.5], ["keys", "station "], ["wait", 1.0]]
     for name, keys, extra in [
         ("71-state-track", track, {}),
         ("71-state-track-written", written, {}),
         ("71-state-track-replaced", replaced, {"background": "eff1f5"}),
-        ("71-state-track-narrow", [*command("Toggle Track Changes", F1), ["until", "Tracking"],
-                                   ["keys", "Revised "], ["until", "{++Revised ++}"]], {"size": "64x28"}),
+        ("71-state-track-narrow", [*command("Toggle Track Changes", F1), ["until", "Track changes"],
+                                   ["keys", "Revised "], ["wait", 1.0]], {"size": "64x28"}),
         ("71-state-track-next", [*written, *command("Next Change", F1), ["until", "Suggestion 1 of 1"]], {}),
-        ("71-state-track-accept", [*written, *command("Accept Change", F1), ["until", "Accepted 1 change"]], {}),
-        ("71-state-track-reject", [*written, *command("Reject Change", F1), ["until", "Rejected 1 change"]], {}),
+        ("71-state-track-accept", [*written, *command("Accept Change", F1), ["until", "No suggestions left"]], {}),
+        ("71-state-track-reject", [*written, *command("Reject Change", F1), ["until", "No suggestions left"]], {}),
     ]:
         place = f"{scratch}/{name}"
         os.makedirs(place, exist_ok=True)
         with open(f"{place}/report.md", "w") as f:
             f.write("Field notes\n\nThe bridge crosses the canal near the park.\n")
         shoot(name, keys, "report.md", cwd=place, env={"CELLIX_STATE": "on"}, **extra)
+        # The editor's own, to compare with.
+        if name in ("71-state-track-written", "71-state-track-replaced"):
+            twin = name.replace("-state", "-frames")
+            os.makedirs(f"{scratch}/{twin}", exist_ok=True)
+            shutil.copy(f"{place}/report.md", f"{scratch}/{twin}/report.md")
+            shoot(twin, keys, "report.md", cwd=f"{scratch}/{twin}", env={"CELLIX_STATE": "off"}, **extra)
     # Each project has its own threads, including when a scene resolves one.
     cards = [*command("Show Comments", F1), ["until", "What time"], ["wait", 0.4]]
     # In a proportional card the bold word has its own painted run.
@@ -7208,6 +7216,13 @@ with scene_home.tour_root(binary) as made:
         shoot(f"177-{route}spelling", marks, SPELLED, **on)
         shoot(f"177-{route}spelling-menu", fixes, SPELLED, **on)
     shoot("177-state-spelling-menu-light", fixes, SPELLED, background="eff1f5", **on)
+    # Save to Local on a file and Receive Files on a folder, in both renderers (#548).
+    for route in ("", "state-"):
+        on = {"env": {"CELLIX_STATE": "on" if route else "off"}}
+        shoot(f"178-{route}file-menu", [["right", *ON("Cargo.toml")], ["until", "Save to Local"], ["wait", 0.4]],
+              CODE_FILE, **on)
+        shoot(f"178-{route}folder-menu", [["right", *ON("docs")], ["until", "Receive Files"], ["wait", 0.4]],
+              CODE_FILE, background="eff1f5", **on)
     shoot("161-reading-width-across", [["wait", 1.0], ["tip", 100, 22 if CELLS else 19, 6], ["tip", 100, 29, 4],
                                        ["wait", 0.5]], WIDE_FILE, **wide)
     shoot("162-reading-width-note", spelled, NOTE_FILE, background="eff1f5", **wide)
