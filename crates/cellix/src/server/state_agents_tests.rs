@@ -230,6 +230,33 @@ fn a_state_windows_agents_tab_has_the_rows_menus() {
     }
 }
 
+/// The window asks the name itself, the one the agent has standing in the field.
+#[test]
+fn a_state_windows_agents_row_renames_its_agent() {
+    let (_dir, mut core) = busy();
+    let mut a = StateClient::attach(&mut core, (200, 60));
+    settle(&mut core, &mut [&mut a]);
+    open(&mut core, &mut a);
+    press(&mut core, &mut a, "codex-1", MouseKind::Right);
+    settle_until(&mut core, &mut [&mut a], |c| {
+        c[0].grid.text().contains("Stop…")
+    });
+    let text = a.grid.text();
+    assert!(text.find("Rename…").unwrap() < text.find("Stop…").unwrap());
+    press(&mut core, &mut a, "Rename…", MouseKind::Left);
+    a.draw();
+    assert!(a.grid.text().contains("Rename tab"), "{}", a.grid.text());
+    a.key(Key::Char('a'), true);
+    a.typed("Reviewer");
+    a.key(Key::Enter, false);
+    settle_until(&mut core, &mut [&mut a], |c| {
+        let programs = &c[0].state.replica.shell.programs;
+        programs.iter().any(|p| p.label == "Reviewer")
+    });
+    a.draw();
+    assert!(a.grid.text().contains("Reviewer"), "{}", a.grid.text());
+}
+
 /// A worktree's row shows its changes in Review in the window that pressed it, and no other.
 #[test]
 fn a_state_windows_agents_tab_reviews_a_worktree() {

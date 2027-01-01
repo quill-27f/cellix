@@ -12470,3 +12470,8 @@ Reviewed 68 pictures in target/tour-askb-{frame,state}-{cells,pixels}. Both rout
 The full check found two things, both fixed: a build's end, which the window that ran it is told, went to every state window
 too (#541 had told them all); and `a_state_windows_review_stands_as_it_does_on_frames` raced the reload of a file it had just
 written, whose message covered the words it looks for, so it now waits for the reload first.
+
+## 2027-01-01: Renaming an agent from its row in a state window (#511)
+
+- The menu of an agent's row has Rename…, in the editor's place over Stop…. The window asks the name itself, as it does for
+  a tab's.

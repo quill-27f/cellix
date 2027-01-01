@@ -44,6 +44,7 @@ impl Window {
             lit: false,
             drop: false,
             tab,
+            agent: None,
         };
         match self.hit(x, y)? {
             Hit::Program(id) | Hit::CloseProgram(id) => {

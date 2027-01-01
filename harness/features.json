@@ -30389,6 +30389,13 @@
     "passes": true
   },
   {
+    "id": "state-agent-rename",
+    "milestone": 17,
+    "title": "An agent is renamed from its row's menu in the Agents tab of a state window (#511)",
+    "test": "a_state_windows_agents_row_renames_its_agent",
+    "passes": true
+  },
+  {
     "id": "state-rename",
     "milestone": 17,
     "title": "Rename Symbol changes open and closed files from a state window (#529)",
