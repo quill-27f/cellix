@@ -127,7 +127,12 @@ impl Space {
     /// A look for input after the last presenting found none waiting (`Shown::quiet`).
     pub fn quiet(&mut self, now: Instant) {
         match self {
-            Self::Remote(remote) => remote.shown.quiet(now),
+            Self::Remote(remote) => {
+                remote.shown.quiet(now);
+                if let Some(state) = remote.state.get_mut() {
+                    state.quiet();
+                }
+            }
             Self::Local(app) => app.view.window_shown.quiet(now),
         }
     }
@@ -135,7 +140,10 @@ impl Space {
     /// Whether the window times a dialog of it now (`Shown::timing`).
     pub fn timing(&self) -> bool {
         match self {
-            Self::Remote(remote) => remote.shown.timing(),
+            Self::Remote(remote) => {
+                remote.shown.timing()
+                    || (remote.state.borrow().as_ref()).is_some_and(|state| state.timing())
+            }
             Self::Local(app) => app.view.window_shown.timing(),
         }
     }
@@ -143,7 +151,12 @@ impl Space {
     /// The input about to be dispatched was read at `at` (`Shown::reading`).
     pub fn reading(&mut self, at: Option<Instant>) {
         match self {
-            Self::Remote(remote) => remote.shown.reading(at),
+            Self::Remote(remote) => {
+                remote.shown.reading(at);
+                if let Some(state) = remote.state.get_mut() {
+                    state.reading(at);
+                }
+            }
             Self::Local(app) => app.view.window_shown.reading(at),
         }
     }
@@ -1452,6 +1465,8 @@ impl Notice {
     }
 }
 
+const RESTARTED: &str = "Restarted the workspace server";
+
 /// The widest a notice is, as a dialog.
 const NOTICE_WIDTH: u16 = 64;
 
@@ -1511,6 +1526,8 @@ struct Blink {
     live: bool,
     focused: bool,
     since: Cell<Instant>,
+    /// Where the caret and any program's cursor were drawn, so a move starts it over.
+    place: Cell<u64>,
 }
 
 /// The blink's half, as `App`'s.
@@ -1651,6 +1668,8 @@ pub struct Remote {
     notice_quit_hover: bool,
     /// The server was started again once on its own after it stopped; a second stop asks.
     restarted: bool,
+    /// That it was is still to be said, in a window drawn from data.
+    say_restarted: bool,
     /// The version the window said it differs from, said once.
     told_version: bool,
     /// Quit was asked here, and the summary's quit says how it went.
@@ -1763,6 +1782,7 @@ impl Remote {
                 live: std::env::var("CELLIX_CURSOR_BLINK").as_deref() != Ok("0"),
                 focused: true,
                 since: Cell::new(Instant::now()),
+                place: Cell::new(0),
             },
             settings,
             state: RefCell::new(None),
@@ -1796,6 +1816,7 @@ impl Remote {
             notice_log: None,
             notice_quit_hover: false,
             restarted: false,
+            say_restarted: false,
             told_version: false,
             root,
             display,
@@ -1975,6 +1996,7 @@ impl Remote {
         self.shown.presented(self.frame_dialog);
         if let Some(state) = self.state.get_mut() {
             state.presented();
+            state.settle_on_quiet();
             if let Some(msg) = state.window.watch_figures() {
                 let _ = self.conn.send(&msg);
             }
@@ -2056,6 +2078,10 @@ impl Remote {
             );
         }
         let out = state.take(msg);
+        // Said before this window was there to be told.
+        if snapshot && std::mem::take(&mut self.say_restarted) {
+            state.window.said = Some(RESTARTED.into());
+        }
         let unreadable = state.unreadable();
         // The workspace is back once a snapshot of it is applied, as a frame says it is.
         if snapshot
@@ -2088,9 +2114,18 @@ impl Remote {
                 (self.state.get_mut().as_mut()).map(|state| state.input(&input, measure.as_ref()))
             }
             ClientMsg::Paste(paste) => (self.state.get_mut().as_mut()).map(|state| {
-                state
-                    .window
-                    .paste_data(&mut state.replica, paste, measure.as_ref())
+                // Copied on the person's computer, and this terminal client isn't there.
+                let elsewhere = match &paste {
+                    wire::Paste::Paths(paths) if !self.desktop => (paths.iter())
+                        .any(|path| !Path::new(path).exists())
+                        .then(|| crate::app::copied_elsewhere(paths)),
+                    _ => None,
+                };
+                let out = (state.window).paste_data(&mut state.replica, paste, measure.as_ref());
+                if !out.is_empty() && state.window.said.is_none() {
+                    state.window.said = elsewhere;
+                }
+                out
             }),
             other => return Some(other),
         }
@@ -2217,7 +2252,7 @@ impl Remote {
                     let display = self.display.clone();
                     self.send(ClientMsg::Resize(display));
                     // Its buttons move, or might: their time starts again once shown.
-                    self.shown.unseen();
+                    self.nothing_shown();
                     // What it took at the old size won't be presented: after the resize, which
                     // leaves those frames nothing to answer, their credit goes back, so the
                     // server sends one at this size, in front or behind (Codex's final
@@ -2294,6 +2329,15 @@ impl Remote {
                 // The window draws at its own size, which leaves the workspace bar its row.
                 let mut drawn = Grid::new(1, 1, self.theme.activity);
                 state.draw(&mut drawn, &self.measure);
+                let blinks = !state.replica.shell.steady_caret;
+                let place = cellix_components::terminal::place_cursors(
+                    &mut drawn,
+                    blinks,
+                    self.measure.in_cells(),
+                );
+                if self.blink.place.replace(place) != place {
+                    self.blink.restart();
+                }
                 // Where its status row's paint is once the pictures not held yet are gone.
                 let (from, to) = state.window.foot_paint();
                 let kept = |end: usize| {
@@ -2839,7 +2883,8 @@ impl Remote {
                         self.command(WireCommand::KeepKeysInFile);
                     }
                     if self.restarted {
-                        self.command(WireCommand::Say("Restarted the workspace server".into()));
+                        self.say_restarted = true;
+                        self.command(WireCommand::Say(RESTARTED.into()));
                     }
                 }
             }
@@ -2974,6 +3019,10 @@ impl Remote {
     /// The server lets go of this view's drags at any `Resize` from a terminal's window: its
     /// display again, though it's the same, is the word for it.
     fn let_go_of_drags(&mut self) {
+        // A state window's drags are its own, and no resize sent tells it.
+        if let Some(state) = self.state.get_mut() {
+            state.window.let_go_of_drags();
+        }
         if std::mem::take(&mut self.holds_button) {
             self.resend_display();
         }
@@ -2997,10 +3046,18 @@ impl Remote {
         self.resend_display();
     }
 
+    /// Nothing on the screen stands where it was seen, in either kind of window.
+    fn nothing_shown(&mut self) {
+        self.shown.unseen();
+        if let Some(state) = self.state.get_mut() {
+            state.unseen();
+        }
+    }
+
     fn resend_display(&mut self) {
         self.send(ClientMsg::Resize(self.display.clone()));
         // Its buttons move, or might: their time starts again once shown.
-        self.shown.unseen();
+        self.nothing_shown();
         // What it took in at the old size won't be presented now: acknowledged, after the
         // resize, so the server forgets what those frames showed and sends one at the new
         // size rather than wait for them.

@@ -308,7 +308,8 @@ fn a_diff_says_what_its_compared_with_and_offers_only_what_that_allows() {
             "codex's work on fix",
             &[],
         ),
-        (Basis::Proposal, "", "a proposed change", &PROPOSED),
+        // Its title answers the whole of it, and says so beside the pair.
+        (Basis::Proposal, "", "ile", &PROPOSED),
         // From a later server, which gave no words: it says it can't tell.
         (unknown, "", "compared with", &[]),
     ];
@@ -320,6 +321,10 @@ fn a_diff_says_what_its_compared_with_and_offers_only_what_that_allows() {
                 let what = format!("{basis:?} at {width}, {path}: {shown}");
                 assert!(shown.contains(says), "{what}");
                 assert!(shown.contains(".txt"), "{what}");
+                let whole = (shown.lines()).any(|l| {
+                    l.contains("[Accept]") && (l.contains("Whole file") || l.contains("File"))
+                });
+                assert_eq!(whole, basis == Basis::Proposal, "{what}");
                 for button in TREE.iter().chain(&PROPOSED) {
                     let offered = shown.contains(&format!("[{button}]"));
                     assert_eq!(offered, offers.contains(button), "{button}: {what}");

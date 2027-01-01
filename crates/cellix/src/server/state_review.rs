@@ -216,6 +216,8 @@ struct Asking {
     revision: u64,
     header: RowId,
     ms: u32,
+    /// The whole proposal, and not the hunk under `header`.
+    reject: bool,
 }
 
 /// What a state window was sent of Review.
@@ -339,7 +341,11 @@ impl ReviewLink {
         // the file. Always recheck the actual rows before acting.
         self.reading = None;
         let unsupported = || (Outcome::Rejected, "Not something this server does".into());
-        let proposal = matches!(press, Press::DecideHunk { .. } | Press::DecideAll { .. });
+        let rejecting = self.asking.as_ref().is_some_and(|ask| ask.reject);
+        let proposal = matches!(
+            press,
+            Press::DecideHunk { .. } | Press::DecideAll { .. } | Press::AskReject { .. }
+        ) || rejecting && matches!(press, Press::AnswerDiscard { .. });
         if proposal && !self.decisions || !matches!(press, Press::Keep { .. }) && !self.discards {
             return Err(unsupported());
         }
@@ -391,7 +397,7 @@ impl ReviewLink {
             | Press::AskDiscard { header, ms }
             | Press::Keep { header, ms } => (*header, *ms),
             // No one header: its rows are checked together, below.
-            Press::DecideAll { ms, .. } => (0, *ms),
+            Press::DecideAll { ms, .. } | Press::AskReject { ms } => (0, *ms),
             _ => return Err(unsupported()),
         };
         // What was read of the files since, and hasn't gone to the window yet.
@@ -415,6 +421,35 @@ impl ReviewLink {
             let hunks = sent.head.hunks.len();
             let stood = std::time::Duration::from_millis(u64::from(ms));
             return (app.state_decide_all(hunks, stood, accept)).map_err(rejected);
+        }
+        match press {
+            Press::AskReject { .. } | Press::AnswerDiscard { .. } if proposal && !still => {
+                return Err(changed());
+            }
+            // No agent hears a reason from here.
+            Press::AskReject { .. } if !app.asks_discard_reason() => {
+                let stood = std::time::Duration::from_millis(u64::from(ms));
+                return (app.state_decide_all(0, stood, false)).map_err(rejected);
+            }
+            Press::AskReject { .. } => {
+                self.asking = Some(Asking {
+                    number: crate::editor::next_object(),
+                    page: id,
+                    revision,
+                    header,
+                    ms,
+                    reject: true,
+                });
+                return Ok(());
+            }
+            Press::AnswerDiscard {
+                reason: Some(reason),
+                ..
+            } if proposal => {
+                let stood = std::time::Duration::from_millis(u64::from(ms));
+                return (app.state_reject_proposal(stood, &reason)).map_err(rejected);
+            }
+            _ => {}
         }
         let at = (sent.rows.iter()).position(|(row, _)| *row == header);
         let (Some(at), true) = (at, still) else {
@@ -448,6 +483,7 @@ impl ReviewLink {
                     revision,
                     header,
                     ms,
+                    reject: false,
                 });
                 Ok(())
             }
@@ -621,6 +657,7 @@ impl ReviewLink {
                 head.asking = Some(cellix_wire::review::DiscardAsk {
                     number: ask.number,
                     with_reason: app.asks_discard_reason(),
+                    reject: ask.reject,
                 });
             } else {
                 self.asking = None;

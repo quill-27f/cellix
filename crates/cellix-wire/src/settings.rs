@@ -171,10 +171,16 @@ pub enum Press {
         key: String,
         enabled: bool,
     },
+    /// A font picked in the window's own list (1.107).
+    UseFont(String),
+    UseFontSize(u16),
     /// A press from a newer window this server doesn't know.
     #[serde(untagged)]
     Unknown(rmpv::Value),
 }
+
+/// From here a window picks a font in a list of its own.
+pub const FONTS_SINCE: u16 = 107;
 
 /// The settings as they stand, as the page draws them.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

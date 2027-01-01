@@ -1331,3 +1331,198 @@ fn typing_on_a_state_page_starts_after_a_hidden_mark() {
     settle(&mut core, &mut [&mut a]);
     assert_eq!(buffer_text(&core, "README.md"), "# Title\n");
 }
+
+/// Tab goes to a formula's next empty place, as on frames, and doesn't indent in it.
+#[test]
+fn tab_on_a_state_page_walks_a_formulas_empty_places() {
+    let (_dir, mut core, mut a) = opened("x $\\frac{}{}$\n", (120, 40));
+    a.key(Key::End, false);
+    for _ in 0..3 {
+        a.key(Key::Left, false);
+        a.draw();
+    }
+    a.typed("a");
+    a.draw();
+    a.key(Key::Tab, false);
+    a.typed("b");
+    settle(&mut core, &mut [&mut a]);
+    assert_eq!(buffer_text(&core, "README.md"), "x $\\frac{a}{b}$\n");
+}
+
+/// A numbered item deleted on a page leaves the rest counting on, and one undo brings it back
+/// with its number and theirs.
+#[test]
+fn a_numbered_item_deleted_on_a_state_page_renumbers_the_rest() {
+    use cellix_input::Command;
+    let (_dir, mut core, mut a) = opened("1. one\n2. two\n3. three\n", (120, 40));
+    press_word(&mut a, "two");
+    command(&mut a, Command::DeleteLine);
+    settle(&mut core, &mut [&mut a]);
+    assert_eq!(buffer_text(&core, "README.md"), "1. one\n2. three\n");
+    a.draw();
+    assert!(a.grid.text().contains("2. three"));
+    command(&mut a, Command::Undo);
+    settle(&mut core, &mut [&mut a]);
+    assert_eq!(
+        buffer_text(&core, "README.md"),
+        "1. one\n2. two\n3. three\n"
+    );
+}
+
+/// An icon says what it's called under the pointer in a state window, as on frames: a view, a
+/// page's tool, a button of the Find bar and an item at the foot; a file's tab says its key.
+#[test]
+fn a_state_windows_icons_say_their_names_under_the_pointer() {
+    for pixels in [false, true] {
+        let (_dir, mut core) = core_with(&[("README.md", "# One\n\nwords here\n")]);
+        let mut a = match pixels {
+            true => StateClient::attach_with_cell(
+                &mut core,
+                (150, 40),
+                cellix_wire::MINOR,
+                Some((10, 20)),
+            ),
+            false => StateClient::attach(&mut core, (150, 40)),
+        };
+        settle(&mut core, &mut [&mut a]);
+        command(&mut a, cellix_input::Command::FindInFile);
+        settle(&mut core, &mut [&mut a]);
+        a.draw();
+        let quiet = a.grid.text();
+        let mut said = String::new();
+        for y in (0u16..13).chain([39]) {
+            for x in 0..150u16 {
+                a.input(Input::Mouse {
+                    kind: MouseKind::Move,
+                    x: f32::from(x) + 0.5,
+                    y: f32::from(y) + 0.5,
+                    steps: 1,
+                    mods: Mods::default(),
+                });
+                a.draw();
+                said.push_str(&a.grid.text());
+                for paint in &a.grid.paint {
+                    if let cellix_render::Paint::Text { text, .. } = paint {
+                        said.push_str(text);
+                        said.push('\n');
+                    }
+                }
+            }
+        }
+        let mut names = vec![
+            "Source Control",
+            "To-dos",
+            "Ctrl+1",
+            "Bold",
+            "Next Match (Enter)",
+        ];
+        if a.state.window.foot_spots().settings.is_some() {
+            names.push("Settings");
+        }
+        for name in names {
+            assert!(!quiet.contains(name), "{name} without a pointer");
+            assert!(said.contains(name), "{name}, pixels {pixels}");
+        }
+    }
+}
+
+/// Settings' Font size opens its list under its control, as on frames, the size in use picked,
+/// and a pick is the machine's from then on.
+#[test]
+fn a_state_windows_settings_offer_the_font_sizes() {
+    let (_dir, mut core) = core_with(&[("a.rs", "fn main() {}\n")]);
+    let mut a =
+        StateClient::attach_with_cell(&mut core, (150, 40), cellix_wire::MINOR, Some((16, 36)));
+    a.measure = std::rc::Rc::new(cellix_render::FontMeasure::new(16, 36));
+    settle(&mut core, &mut [&mut a]);
+    command(&mut a, cellix_input::Command::OpenSettings);
+    settle(&mut core, &mut [&mut a]);
+    a.draw();
+    press_word(&mut a, "14 pt");
+    settle(&mut core, &mut [&mut a]);
+    a.draw();
+    let text = a.grid.text();
+    assert!(text.contains("Font size in points"), "{text}");
+    assert!(text.contains("15 pt"), "{text}");
+    a.typed("18");
+    a.key(Key::Enter, false);
+    settle(&mut core, &mut [&mut a]);
+    a.draw();
+    let text = a.grid.text();
+    assert!(!text.contains("Font size in points"), "{text}");
+    assert!(text.contains("18 pt"), "{text}");
+}
+
+/// Home goes to the indent first and then the line's start, Cmd+Left to the start at once, and
+/// Ctrl+E to the line's end, as on frames.
+#[test]
+fn home_stops_at_the_indent_in_a_state_window() {
+    let (_dir, mut core) = core_with(&[("a.rs", "    let x = 1;\n")]);
+    let mut a = StateClient::attach(&mut core, (120, 30));
+    settle(&mut core, &mut [&mut a]);
+    a.press_tab("a.rs");
+    settle(&mut core, &mut [&mut a]);
+    let column = |a: &StateClient| a.state.window.panes[0].view().caret.1;
+    a.key(Key::Char('e'), true);
+    assert_eq!(column(&a), 14);
+    a.key(Key::Home, false);
+    assert_eq!(column(&a), 4);
+    a.key(Key::Home, false);
+    assert_eq!(column(&a), 0);
+    a.key(Key::Home, false);
+    assert_eq!(column(&a), 4);
+    a.input(Input::Key {
+        key: Key::Left,
+        mods: Mods {
+            cmd: true,
+            ..Mods::default()
+        },
+        repeat: false,
+    });
+    assert_eq!(column(&a), 0);
+}
+
+/// Page Down takes the caret with it and with Shift selects, and Down keeps its column past a
+/// shorter line, as on frames.
+#[test]
+fn page_keys_move_the_caret_and_down_keeps_its_column_in_a_state_window() {
+    let mut text = String::from("a long first line\nab\nanother long line\n");
+    (0..200).for_each(|n| text.push_str(&format!("row number {n}\n")));
+    let (_dir, mut core) = core_with(&[("a.txt", &text)]);
+    let mut a = StateClient::attach(&mut core, (120, 30));
+    settle(&mut core, &mut [&mut a]);
+    a.press_tab("a.txt");
+    settle(&mut core, &mut [&mut a]);
+    let caret = |a: &StateClient| a.state.window.panes[0].view().caret;
+    a.key(Key::End, false);
+    a.key(Key::Down, false);
+    assert_eq!(caret(&a), (1, 2));
+    a.key(Key::Down, false);
+    assert_eq!(caret(&a), (2, 17));
+    a.key(Key::Home, false);
+    a.key(Key::Down, false);
+    a.key(Key::Up, false);
+    assert_eq!(
+        caret(&a),
+        (2, 0),
+        "a column of its own is forgotten elsewhere"
+    );
+
+    let page = a.state.window.panes[0].rows() - 1;
+    a.key(Key::PageDown, false);
+    settle(&mut core, &mut [&mut a]);
+    assert_eq!(caret(&a), (2 + page, 0));
+    let shown = format!("row number {}", page - 1);
+    assert!(a.grid.text().contains(&shown), "{}", a.grid.text());
+    a.input(Input::Key {
+        key: Key::PageUp,
+        mods: Mods {
+            shift: true,
+            ..Mods::default()
+        },
+        repeat: false,
+    });
+    settle(&mut core, &mut [&mut a]);
+    let chosen = a.state.window.panes[0].selection();
+    assert_eq!(chosen, Some(((2, 0), (2 + page, 0))));
+}

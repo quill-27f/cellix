@@ -885,7 +885,9 @@ fn no_order_of_pages_and_batches_opens_a_hidden_file_or_shuts_one_for_good() {
             match op {
                 // Something else changed: a summary with nothing new of Compass.
                 12 => core.clients[0].summary = None,
-                0 => core.app_mut().with_view(view, App::state_open_review),
+                0 => core.app_mut().with_view(view, |app| {
+                    app.state_open_review();
+                }),
                 1 => core.app_mut().with_view(view, App::state_close_review),
                 2 => core.app_mut().with_view(view, App::state_settings_close),
                 3 => send(&mut client, SHELL, Action::Command("open_settings".into())),
@@ -1160,7 +1162,9 @@ fn settings_in_a_state_window_leaves_a_frame_windows_review_and_proposal() {
                 c[0].state.window.settings.is_some()
             });
             client.key(Key::Char('w'), true);
-            settle_until(&mut core, &mut [&mut client], |c| !covered(c[0]));
+            settle_until(&mut core, &mut [&mut client], |c| {
+                c[0].state.window.settings.is_none()
+            });
             let after = seen_by(&mut core, &mut client, &mut frame);
             if !after.contains(shown) {
                 wrong.push(format!("{by}, proposed {proposed}: gone from the frame"));

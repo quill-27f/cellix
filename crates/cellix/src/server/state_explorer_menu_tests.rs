@@ -57,7 +57,9 @@ fn answer(core: &mut Core, a: &mut StateClient, button: &str) {
 fn shows(core: &mut Core, a: &mut StateClient, name: &str, there: bool) {
     settle_until(core, &mut [a], |c| {
         let text = c[0].grid.text();
-        let side = text.lines().map(|l| l.chars().take(30).collect::<String>());
+        // The foot may name a folder in what it says was done.
+        let rows = text.lines().count().saturating_sub(1);
+        let side = (text.lines().take(rows)).map(|l| l.chars().take(30).collect::<String>());
         side.into_iter().any(|l| l.contains(name)) == there
     });
 }

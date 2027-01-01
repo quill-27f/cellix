@@ -12596,3 +12596,50 @@ The `71-state-track-*` scenes wait for the page rather than the source's marks, 
   Vim's own paste, as they have Receive Files now.
 - `state_outline_rejects_a_replaced_heading_at_both_ends` typed a heading before the page's hidden `#`, which was the fault
   fixed under #555: it adds its heading below the first.
+
+## 2027-01-01: An agent's write to an open file changes only its lines (#489)
+
+- A reload replaced the whole text: carets stayed at their number of letters, so on other words, and every state window was
+  sent the file again. It is now the edits that differ, by line and within a line, looked for during 60 ms at most. Undo
+  takes them back in one step, and the same bytes written again add no step.
+- `the_journal_replays_every_change_in_bytes` said a reload can't be replayed; it can now.
+- Checked, and no gaps: Tab through a formula's empty places, a numbered list after a deleted item, and the Explorer's Git
+  colours, which already come with Git's answer (#491).
+
+## 2027-01-01: Names under the pointer in a state window (#134)
+
+- The views, a page's tools, the Find bar's buttons and the foot's icons said nothing under the pointer there; they say
+  what frames say, from one list (`cellix_components::tip`). A file's tab says its key. Still missing: what a program's tab
+  says past its name (its key, how full its context is, who started it), and Stop on Ports.
+- The state suite's `dock_area` left out the divider's column, which failed four tests of the pane's place. The pane was right.
+- **Claude Code hears what's selected in a state window (#558).** It went by the app's own caret, which doesn't move there, so
+  it was told of the wrong line. A window says where its selection stands when that changes, 150 ms apart at least, and only
+  while an agent is connected. What was told is kept as it read then.
+- **From running the terminal tests on the new window** (`CELLIX_STATE=on`), what it lacked beside frames:
+  - Typing: what's typed ahead after Ctrl+J, or before a close is answered, reaches what it's for. Home stops at the indent
+    first, Cmd+Left is the line's start and Ctrl+E its end.
+  - Dialogs: their time counts from what was on the screen, and a resize voids it, so an Enter sent with a resize no longer
+    answers "Don't Save".
+  - Changes: an agent's change opens by itself. Its title has Reject and Accept for the whole of it, and Reject asks why and
+    tells the agent (`Press::AskReject`, 1.107). Words typed as the change moves are in the question asked again.
+  - Agents: a turn that finishes with its program on the screen is seen, not "done" till it's looked at. The side pane stays
+    closed for a helper an agent starts. A press on a card that came while the window was behind says nothing was done.
+  - Settings: Font and Font size have their lists.
+  - The foot: "Saved", "Also open in …", who drives the browser, the first words, a paste of files that aren't on this machine,
+    "Restarted the workspace server", and answers given to agents.
+  - The caret blinks by placing it, as on frames.
+  - Schedule work in a Brief opens the Team in the window that asked.
+  - Moving: Page Up and Page Down move the caret, with Shift selecting, and Up and Down keep their column past short lines.
+  - The side pane: a split is kept with the project (`Press::Stand`, 1.107), so a restart or another window opens on it. What
+    Resume, Start Again or Reconnect brings back stands where the stopped one did (`ProgramTab.was`), and what's typed
+    straight after goes to it. A program behind another is sized with the pane. Settings' Side pane on Left is followed
+    (`Shell.pane_left`): the pane, the sidebar, the file, with its line at its right and its hide button in the window's corner.
+  - An agent's file opens in the window used last, not the one that connected first. Review Changes from another machine opens
+    in the window that asked. A file held over an agent's tab is let go of when the cells change size.
+  - With pictures, a file tab open and the sidebar hidden, giving the side pane the window stopped a debug build: the scrollbar's place was worked
+    out for a file with no columns. The tour's left-pane scenes found it.
+  - The sidebar's button: over Settings and Project setup too, and at the foot of the rail on cells, where it stays to bring
+    the sidebar back. Two tests looked for it under the views, where it was by mistake.
+- Tests changed for what the new window shows by design: a change accepted only once read to its end, a server's window that
+  takes state and not frames, each window's own file in front, and Review plan before Approve.
+- Left: files copied on the person's computer and pasted over kitty's SSH aren't fetched there as on frames.

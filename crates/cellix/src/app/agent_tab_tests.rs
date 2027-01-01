@@ -567,10 +567,10 @@ fn a_waiting_agent_says_so_in_its_tab_and_its_pane() {
     app.set_measure(std::rc::Rc::new(
         cellix_render::FontMeasure::new(17, 50).with_type_row(36),
     ));
-    let pane = app.dock_area().unwrap();
     let ground = crate::theme::mix(app.theme().sidebar.bg, app.theme().attention, 0.22);
     let mut grid = Grid::new(app.size().0, app.size().1, app.background());
     app.draw(&mut grid);
+    let pane = app.dock_area().unwrap();
     let band = (grid.paint.iter())
         .find_map(|p| match p {
             cellix_render::Paint::Panel {

@@ -55,6 +55,11 @@ impl Bar {
         self.prompt_shown = false;
     }
 
+    /// Whether it stands on the screen now.
+    pub fn up(&self) -> bool {
+        self.since.is_some()
+    }
+
     pub fn presented(&mut self, now: Instant) {
         if self.drawn {
             self.since.get_or_insert(now);

@@ -238,7 +238,15 @@ impl App {
         let (_, choice) = (choices.into_iter().find(|(label, _)| *label == button))
             .ok_or("It has no such button")?;
         self.in_front(None, |app| match choice {
-            Revive::Browser(_) | Revive::All => app.revive(choice),
+            Revive::All => {
+                app.revive(choice);
+                // The one whose card was pressed stays in front, of all that came back.
+                let back = app.dock.sessions.iter().position(|s| s.was == Some(id));
+                if let Some(index) = back {
+                    app.show_state_program(index);
+                }
+            }
+            Revive::Browser(_) => app.revive(choice),
             _ => _ = app.revive_at(index, choice),
         });
         Ok(())

@@ -282,6 +282,11 @@ pub enum Press {
         header: crate::page::RowId,
         ms: u32,
     },
+    /// Reject on the whole proposal, which asks why first (1.107). `AnswerDiscard` answers it.
+    AskReject {
+        /// How long the page had been on the screen.
+        ms: u32,
+    },
     /// None cancels. Some("") discards without leaving a reason.
     AnswerDiscard {
         number: u64,
@@ -481,6 +486,9 @@ pub enum LineNote {
 pub struct DiscardAsk {
     pub number: u64,
     pub with_reason: bool,
+    /// It rejects the whole proposal rather than discarding a hunk (1.107).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub reject: bool,
 }
 
 /// Only the words and identity of the last discard travel. The contents

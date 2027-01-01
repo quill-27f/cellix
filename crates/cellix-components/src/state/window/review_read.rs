@@ -100,6 +100,11 @@ impl Read {
             .collect();
     }
 
+    /// Whether it stands on the screen now.
+    pub fn up(&self) -> bool {
+        self.since.is_some()
+    }
+
     /// The screen shows none of the window: no button's time runs till it's presented again.
     /// What was read stays read.
     pub fn unseen(&mut self) {

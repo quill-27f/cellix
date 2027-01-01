@@ -25,6 +25,16 @@ pub(crate) struct GiveDefault {
     pub icon: Option<(Icon, Rgb)>,
 }
 
+/// A Brief's recommendation given before Compass has made it a to-do: given once it has, in
+/// the window it was asked in, as what that opens is that window's.
+pub(super) struct PendingGive {
+    id: String,
+    to: GiveTo,
+    asked: std::time::Instant,
+    view: super::view::ViewId,
+    behalf: Option<super::Behalf>,
+}
+
 impl App {
     /// The agent Give gives to where no harness runs, by its program and name: the Default
     /// agent where it's installed, else the kind of agent in the side pane, else the first
@@ -313,7 +323,13 @@ impl App {
                 // Compass makes it a to-do; it's given once it's there.
                 None => {
                     let id = format!("brief-{rec}");
-                    self.pending_give = Some((id, to, std::time::Instant::now()));
+                    self.pending_give = Some(PendingGive {
+                        id,
+                        to,
+                        asked: std::time::Instant::now(),
+                        view: self.views.current,
+                        behalf: self.view.behalf,
+                    });
                     return Ok(None);
                 }
             },
@@ -328,13 +344,18 @@ impl App {
     /// Gives what was waiting for its recommendation to become a to-do, once it has; says so
     /// where Compass didn't make it in time. True when something was given or said.
     pub(super) fn poll_pending_give(&mut self) -> bool {
-        let Some((id, _, asked)) = &self.pending_give else {
+        let Some(PendingGive { id, asked, .. }) = &self.pending_give else {
             return false;
         };
         let root = self.workspace.root().to_path_buf();
         if store::list(&root).iter().any(|item| item.id == *id) {
-            if let Some((id, to, _)) = self.pending_give.take() {
-                self.give(Giving::Todo(id), to);
+            if let Some(pending) = self.pending_give.take() {
+                // In the window it was asked in, as what it opens is that one's.
+                self.with_view(pending.view, |app| {
+                    let old = std::mem::replace(&mut app.view.behalf, pending.behalf);
+                    app.give(Giving::Todo(pending.id), pending.to);
+                    app.view.behalf = old;
+                });
             }
             return true;
         }
@@ -411,6 +432,10 @@ impl App {
                 ) {
                     page.manage = Some(read);
                 }
+            } else if self.view.behalf.is_some() {
+                // On the state window's own page, which says what came of it.
+                self.give_on_state_page(id, role);
+                return Ok(());
             } else {
                 self.open_manage_page();
             }

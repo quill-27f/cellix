@@ -106,11 +106,19 @@ impl App {
     /// Opens Review in this state window, over the workspace's changes. It only opens: with
     /// Review open here already it stays as it is, and a change an agent proposed goes on
     /// waiting for its answer.
-    pub(crate) fn state_open_review(&mut self) {
-        if self.view.state_review.is_none() {
+    /// Says whether it wasn't open.
+    pub(crate) fn state_open_review(&mut self) -> bool {
+        let closed = self.view.state_review.is_none();
+        if closed {
             let review = self.new_review(self.workspace.root().to_path_buf());
             self.view.state_review = Some(review);
         }
+        closed
+    }
+
+    /// The number of the change an agent waits for an answer to.
+    pub(crate) fn state_change_waiting(&self) -> Option<u64> {
+        self.review.version().map(|version| version.number)
     }
 
     /// Closes Review in this state window alone. Nothing it showed is answered or changed.
@@ -204,6 +212,26 @@ impl App {
         } else {
             self.reject_change(version.number);
         }
+        Ok(())
+    }
+
+    /// Rejects the whole proposal the window showed for `stood`, its agent told why.
+    pub(crate) fn state_reject_proposal(
+        &mut self,
+        stood: std::time::Duration,
+        reason: &str,
+    ) -> Result<(), String> {
+        if stood < self.dialog_arm {
+            return Err(HUNK_JUST_MOVED.into());
+        }
+        let version = (self.review.version())
+            .filter(|_| self.asked_here())
+            .ok_or(HUNK_CHANGED)?;
+        let note = (self.review.as_ref()).and_then(|r| self.rejection_note(r, 0, reason));
+        if let Some(note) = note {
+            self.queue_comment(note);
+        }
+        self.reject_change(version.number);
         Ok(())
     }
 

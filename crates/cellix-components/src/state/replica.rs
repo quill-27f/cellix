@@ -749,6 +749,10 @@ pub struct Replica {
     marks: HashMap<ObjectId, Rc<[cellix_wire::preview::Mark]>>,
     /// What the Explorer's menu offers here (1.107).
     pub explorer: cellix_wire::explorer::Facts,
+    /// The other windows with the workspace open, in the foot's words, longest first (1.107).
+    pub elsewhere: Vec<String>,
+    /// The foot's line on the browser an agent drives (1.107).
+    pub browsing: Option<cellix_wire::state::Browsing>,
     /// The batch of the last snapshot, which rows of a page name: any made before it are
     /// passed over (`Fill::reset`).
     reset: u64,
@@ -1516,6 +1520,8 @@ impl Replica {
                 Change::Branches(list) => applied.branches = Some(list),
                 Change::Git(list) => applied.git = Some(list),
                 Change::Explorer(facts) => self.explorer = facts,
+                Change::Elsewhere(words) => self.elsewhere = words,
+                Change::Browsing(line) => self.browsing = line,
                 Change::Timeline(told) => applied.timeline = Some(told),
                 Change::Offers(offers) => applied.offers = Some(offers),
                 Change::Map(map) => applied.maps.push(*map),

@@ -555,12 +555,18 @@ impl App {
             destination: away.destination.clone(),
         });
         let there = away.machine.clone();
+        // What it opens is the asking window's, whichever is in hand when it has come.
+        let (view, behalf) = (self.views.current, self.view.behalf);
         self.say(format!("Reading what changed on {there}…"));
         self.hand_off(move || {
             let read = link.changes(&away, &root);
             Box::new(move |app: &mut App| match read {
                 Ok(commit) => {
-                    app.show_fixed(crate::review::Fixed::Commit(commit), None);
+                    app.with_view(view, |app| {
+                        let old = std::mem::replace(&mut app.view.behalf, behalf);
+                        app.show_fixed(crate::review::Fixed::Commit(commit), None);
+                        app.view.behalf = old;
+                    });
                     app.say(format!(
                         "Showing what changed on {there} since the agent began, read only"
                     ));

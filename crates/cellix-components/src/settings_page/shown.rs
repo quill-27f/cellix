@@ -124,7 +124,11 @@ impl Control {
             Press::AddFound(at) => Self::AddFound(*at),
             Press::AddAgent => Self::AddAgent,
             Press::ToggleAgent(name) => Self::ToggleAgent(name.clone()),
-            Press::Unknown(_) | Press::SaveAgent { .. } | Press::SetAgent { .. } => return None,
+            Press::Unknown(_)
+            | Press::SaveAgent { .. }
+            | Press::SetAgent { .. }
+            | Press::UseFont(_)
+            | Press::UseFontSize(_) => return None,
         })
     }
 }

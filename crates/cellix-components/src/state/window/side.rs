@@ -49,6 +49,8 @@ pub struct SideArea {
     pub tabs: Rect,
     pub body: Rect,
     pub under: bool,
+    /// At the window's left, the frame and the file after it: the line to drag is at its right.
+    pub left: bool,
 }
 
 /// What the window's icons take of the pane's row.
@@ -73,6 +75,15 @@ enum Stand {
 }
 
 impl SideArea {
+    /// The column its edge beside the file stands at the start of.
+    pub(super) fn edge(self) -> u16 {
+        if self.left {
+            self.tabs.right()
+        } else {
+            self.divider.x
+        }
+    }
+
     /// Cards measure from the pane edge and supply their own air.
     pub(super) fn panel(self) -> Rect {
         let x = self.divider.x;
@@ -100,6 +111,8 @@ impl SideArea {
 pub struct Side {
     /// Device pixels per column and rule. On cells the divider is the only inset.
     pub(in crate::state) sheet: Option<(u32, f32)>,
+    /// Settings puts it at the window's left, where it stands beside the file.
+    pub(super) on_left: bool,
     /// Shown: opened when the shell first lists a program, then as the person chooses.
     pub open: bool,
     /// The shell has listed a program, which opened it once.
@@ -277,10 +290,20 @@ impl Side {
         }
     }
 
-    /// Takes the shell's programs: the pane opens the first time it lists any, and the
-    /// program in front stays, or the first takes its place when it's gone.
+    /// Takes the shell's programs: the pane opens where the window finds some running as it
+    /// comes, and not for one started later by an agent or elsewhere. The program in front
+    /// stays, or the first takes its place when it's gone.
     pub fn take_programs(&mut self, programs: &[ProgramTab], empty_start: bool) {
         self.talks = (programs.iter().filter(|p| p.acp).map(|p| p.id)).collect();
+        // One brought back stands where the stopped one did, in its half of a split pane.
+        for tab in programs {
+            if let Some(was) = tab.was
+                && !programs.iter().any(|p| p.id == was)
+            {
+                self.replaced(was, tab.id);
+            }
+        }
+        let arrived = !std::mem::replace(&mut self.listed, true);
         if self.panel.is_some() && self.active.is_none() {
             return;
         }
@@ -292,13 +315,12 @@ impl Side {
             self.active = None;
             return;
         }
-        if !self.listed {
+        if arrived {
             // A conversation can be the only thing open on arrival. Let it
             // take typing then, never when another window opens one later.
             if empty_start && matches!(programs,[tab] if tab.acp && !tab.exited) {
                 self.focused = true;
             }
-            self.listed = true;
             self.open = true;
         }
         if self
@@ -341,11 +363,17 @@ impl Side {
         Some(self.open_area(size, left, whole))
     }
 
+    /// The columns it and the file have no use of, with `left` of them the frame's: a pane at
+    /// the left with nothing of the frame after it keeps one between the two sheets.
+    fn taken(&self, left: u16) -> u16 {
+        left + u16::from(self.on_left && left == 0)
+    }
+
     fn stand(&self, (w, h): (u16, u16), left: u16, whole: bool) -> Stand {
         if whole {
             return Stand::Whole;
         }
-        match side_pane::width(w.saturating_sub(left), self.width) {
+        match side_pane::width(w.saturating_sub(self.taken(left)), self.width) {
             Some(width) => Stand::Beside(width),
             None if h > side_pane::STACK_HEIGHT => {
                 // The one behind a view counts too: the pane doesn't jump as they change places.
@@ -367,12 +395,17 @@ impl Side {
     pub(super) fn open_area(&self, size: (u16, u16), left: u16, whole: bool) -> SideArea {
         let (w, h) = size;
         let rows = h.saturating_sub(1);
-        let (x, y, line, under) = match self.stand(size, left, whole) {
+        let stand = self.stand(size, left, whole);
+        let (x, y, line, under) = match stand {
             Stand::Whole => (left.min(w), 0, 0, false),
+            Stand::Beside(_) if self.on_left => (0, 0, 1, false),
             Stand::Beside(width) => (w - width, 0, 1, false),
             Stand::Under(tall) => (left.min(w), rows - tall, 0, true),
         };
-        let (width, rows) = (w - x, rows - y);
+        let (width, rows) = match stand {
+            Stand::Beside(width) => (width, rows),
+            _ => (w - x, rows - y),
+        };
         // Under the file its sheet starts with its first column.
         let air = match self.sheet.filter(|_| !under) {
             Some((col, line)) => side_pane::sheet_air(width, col, line),
@@ -390,6 +423,7 @@ impl Side {
                 rows.saturating_sub(1),
             ),
             under,
+            left: self.on_left && matches!(stand, Stand::Beside(_)),
         }
     }
 
@@ -400,8 +434,13 @@ impl Side {
             self.height = Some(size.1.saturating_sub(at.1 + 1));
             return;
         }
-        let room = size.0.saturating_sub(left);
-        if let Some(width) = side_pane::width(room, Some(size.0.saturating_sub(at.0))) {
+        let room = size.0.saturating_sub(self.taken(left));
+        let asked = if self.on_left {
+            at.0
+        } else {
+            size.0.saturating_sub(at.0)
+        };
+        if let Some(width) = side_pane::width(room, Some(asked)) {
             self.width = Some(width);
         }
     }
@@ -430,6 +469,7 @@ impl Side {
                 let top = y - DRAG_LINE / 2.0;
                 Bounds::cells(x, top, f32::from(whole.w), DRAG_LINE)
             } else {
+                let x = f32::from(area.edge());
                 Bounds::cells(x - DRAG_LINE / 4.0, y, DRAG_LINE / 2.0, f32::from(whole.h))
             };
             grid.panel(line, 0, Some(accent), None);
@@ -438,7 +478,9 @@ impl Side {
         let (cells, mark) = if area.under {
             (Rect::new(whole.x, whole.y, whole.w, 1), "─")
         } else {
-            (Rect::new(whole.x, whole.y, 1, whole.h), "│")
+            // At the left in its last column, as at the right it's in its first.
+            let x = area.edge() - u16::from(area.left);
+            (Rect::new(x, whole.y, 1, whole.h), "│")
         };
         for y in cells.y..cells.bottom().min(grid.height()) {
             for x in cells.x..cells.right().min(grid.width()) {
@@ -470,10 +512,18 @@ impl Side {
             if !look.measure.in_cells() {
                 let own = Bounds::cells(middle, 0.0, 0.5, rows);
                 grid.panel(own, 0, Some(theme.sidebar.bg), None);
-            } else {
+            } else if !area.left {
                 grid.hairline(Bounds::cells(middle, 0.0, 0.0, rows), theme.border);
             }
-            hits.push((area.divider, Hit::SideLine));
+            if area.left {
+                // Under the tab row, its last column or the first after it, over what's there.
+                let top = area.tabs.bottom();
+                let rows = area.divider.bottom().saturating_sub(top);
+                let line = Rect::new(area.edge() - 1, top, 2, rows);
+                hits.insert(0, (line, Hit::SideLine));
+            } else {
+                hits.push((area.divider, Hit::SideLine));
+            }
         }
     }
 
@@ -635,6 +685,8 @@ impl Side {
         };
         let row = Rect::new(tabs.x + lead, tabs.y, tabs.w.saturating_sub(1 + lead), 1);
         let (end, air) = match kept.end {
+            // At the left the button that hides it is in the window's corner.
+            0 if area.left => (row.right().saturating_sub(1), 0),
             0 => (row.right().saturating_sub(3), 0),
             end => (tabs.right().saturating_sub(end), 1),
         };
@@ -647,7 +699,8 @@ impl Side {
             end,
             air,
             under: area.under,
-            hides: true,
+            hides: !area.left,
+            left: self.on_left,
             starts: replica.minor >= cellix_wire::state::STARTERS_SINCE,
             measure,
         }

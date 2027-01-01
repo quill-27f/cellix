@@ -51,7 +51,9 @@ impl Window {
         let layout = self.layout();
         let (tabs, rows) = (layout.tabs, layout.status.y);
         let side = layout.side;
-        let beside = side.filter(|side| !side.under).map(Side::whole);
+        let beside = side
+            .filter(|side| !side.under && !side.left)
+            .map(Side::whole);
         let end = beside.map_or(self.size.0, |pane| pane.x);
         let foot = side.filter(|side| side.under);
         let main = match foot.map(Side::whole) {

@@ -220,6 +220,18 @@ impl Wrapped {
         (target.line, target.position(doc, x, self.tab))
     }
 
+    /// Where a page's key goes from `from`, `by` giving the row of all there are.
+    pub fn leap(&mut self, doc: &Doc, from: Place, by: impl Fn(u32, u32) -> u32) -> Place {
+        let target = self.row(by(self.index(from), self.total(doc.head.lines)));
+        if doc.line(target.line).is_none() {
+            return (target.line, target.start);
+        }
+        let mut goal = self.goal;
+        let to = self.at_column(doc, from, target, &mut goal);
+        self.goal = goal;
+        to
+    }
+
     pub fn step(&mut self, doc: &Doc, from: Place, key: Key) -> Option<Place> {
         let index = self.index(from);
         let row = self.row(index);

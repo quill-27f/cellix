@@ -30,6 +30,7 @@ mod line_note;
 mod link_menu;
 mod maps;
 mod moves;
+mod names;
 mod offers;
 mod outline;
 mod over;
@@ -59,6 +60,7 @@ mod setup;
 mod side;
 mod side_groups;
 mod source;
+mod standing;
 mod start;
 mod start_page;
 mod stopped;
@@ -226,6 +228,8 @@ pub enum Hit {
     Settings,
     /// An item of the status row (#153).
     Foot(FootItem),
+    /// The line on the browser an agent drives, or its action's chip.
+    Browsing,
 }
 
 /// What the window hands its client.
@@ -244,6 +248,9 @@ pub enum Out {
 /// Where each part of the window stands.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Layout {
+    /// The column the frame starts at, its rail and then the sidebar: the window's first, or
+    /// the one after a side pane at the left.
+    pub frame: u16,
     /// The Explorer's tree at the left, where the server sends folders and there's room.
     pub tree: Option<Rect>,
     pub tabs: Rect,
@@ -315,6 +322,9 @@ pub struct Window {
     /// once the shell lists it.
     opening: Option<(u64, String)>,
     launching: Option<launch::Launch>,
+    /// The serial of a close asked for a file with unsaved edits. Till it's answered, which is
+    /// with a question, what's typed is for that and not for the file.
+    closing: Option<u64>,
     /// The document the server opened for this window's Ctrl+press on a program's output,
     /// and the line, counting from one, to put the caret on: put in front once the shell
     /// lists it (1.33).
@@ -362,6 +372,7 @@ pub struct Window {
     pub compass: CompassPart,
     /// Find in the file in front, while its bar shows (1.33).
     pub finding: Option<Finding>,
+    standing: standing::Standing,
     /// The pane whose scrollbar a press started a drag on, until the button comes up.
     scrolling: Option<usize>,
     wheel: crate::wheel::Wheel,
@@ -381,6 +392,8 @@ pub struct Window {
     asking_reviewers: Option<u64>,
     setting_up_reviewers: Option<u64>,
     reviewers: Option<cellix_wire::state::Reviewers>,
+    /// A program came to the front, in place of the list it was started from.
+    leaving_agents: bool,
     ports: ports::Part,
     problem_list: problem_list::Part,
     comments: comments::Part,
@@ -512,6 +525,7 @@ impl Window {
             views_above: false,
             opening: None,
             launching: None,
+            closing: None,
             explained: false,
             going: None,
             brought: false,
@@ -541,6 +555,7 @@ impl Window {
             todos: todos::Panel::default(),
             compass: CompassPart::default(),
             finding: None,
+            standing: Default::default(),
             scrolling: None,
             wheel: Default::default(),
             input_at: std::time::Instant::now(),
@@ -556,6 +571,7 @@ impl Window {
             asking_reviewers: None,
             setting_up_reviewers: None,
             reviewers: None,
+            leaving_agents: false,
             ports: Default::default(),
             problem_list: Default::default(),
             comments: Default::default(),
@@ -856,6 +872,7 @@ impl Window {
             let side = self.agents_area();
             let none = Rect::new(side.tabs.x, 0, 0, 1);
             return Layout {
+                frame: 0,
                 tree: None,
                 tabs: none,
                 panes: vec![none; self.panes.len()],
@@ -867,7 +884,7 @@ impl Window {
         let alone = self.editor_maximized && !full;
         let sidebar = if full || alone { 0 } else { self.tree_width() };
         // The views' own columns stay with the sidebar away, as on frames, to bring it back.
-        let left = if sidebar > 0 {
+        let first = if sidebar > 0 {
             sidebar
         } else {
             self.rail_alone()
@@ -875,13 +892,18 @@ impl Window {
         // The side pane takes its room off the right first, or off the foot; the editor has
         // what's left. A drawer over a narrow window stands over it, unless it has the keys.
         let hidden = alone || self.compact() && sidebar > 0 && !self.side.focused;
-        let beside = if full { left } else { self.side_left() };
+        let beside = if full { first } else { self.side_left() };
         let side = (!hidden)
             .then(|| self.side.area(self.size, beside, full))
             .flatten()
             .map(|area| self.side.grouped(area));
         let under = side.filter(|s| s.under);
-        let right = (side.filter(|s| !s.under))
+        // At the left the pane comes first, then the frame, then the file to the window's
+        // right, with a column of the frame between the two sheets where nothing else is.
+        let at_left = side.filter(|s| s.left);
+        let frame = at_left.map_or(0, |s| s.tabs.right());
+        let left = frame + first + u16::from(at_left.is_some() && first == 0);
+        let right = (side.filter(|s| !s.under && !s.left))
             .map_or(w, |s| s.divider.x)
             .max(left);
         // The row the editor's part ends at.
@@ -896,7 +918,11 @@ impl Window {
         );
         let panes = self.pane_areas(body);
         Layout {
-            tree: (sidebar > 0).then(|| self.sidebar_body(sidebar, foot)),
+            frame,
+            tree: (sidebar > 0).then(|| {
+                let body = self.sidebar_body(sidebar, foot);
+                Rect::new(frame + body.x, body.y, body.w, body.h)
+            }),
             tabs: Rect::new(left, 0, right.saturating_sub(left), 1),
             panes,
             status: Rect::new(0, h.saturating_sub(1), w, 1),
@@ -920,7 +946,7 @@ impl Window {
             self.page.drawn.clear();
             self.readers.unseen();
             self.source.unseen();
-            self.cancel_file_drag();
+            self.let_go_of_drags();
             self.comments.emoji = None;
             self.close_machines();
             self.plan.unseen();
@@ -1016,6 +1042,7 @@ impl Window {
                 self.side.replaced(old, new);
             }
             self.browser = browser;
+            self.side.on_left = replica.shell.pane_left;
             self.side.take_programs(
                 &replica.shell.programs,
                 applied.snapshot
@@ -1344,6 +1371,7 @@ impl Window {
         out.extend(self.watch_maps(replica));
         out.extend(self.watch_timeline(replica));
         out.extend(self.watch_programs(replica));
+        out.extend(self.say_standing(replica));
         out.extend(self.watch_comment_pictures(replica));
         out.extend(self.watch_review(replica));
         // A page that took the file's place closes the list at its caret, and what the
@@ -1371,7 +1399,18 @@ impl Window {
         let shown: Vec<_> = (shown.into_iter())
             .map(|(id, body)| (id, self.program_cells(replica, id, body)))
             .collect();
+        // One behind another keeps its size with the pane, as on frames: it's drawn for it when
+        // it comes to the front.
+        let area = self.layout().side;
+        let behind: Vec<_> = (self.programs.iter().map(|part| part.id))
+            .filter(|id| !shown.iter().any(|(s, _)| s == id))
+            .filter_map(|id| Some((id, self.side.body_of(id, area?)?)))
+            .map(|(id, body)| (id, self.program_cells(replica, id, body)))
+            .collect();
         let (mut out, mut sized) = (Vec::new(), Vec::new());
+        if std::mem::take(&mut self.leaving_agents) {
+            out.extend(self.close_agents(replica));
+        }
         for part in &mut self.programs {
             let body = shown.iter().find(|(id, _)| *id == part.id);
             match body.map(|(_, body)| *body) {
@@ -1383,6 +1422,9 @@ impl Window {
                     );
                 }
                 None => {
+                    if let Some((_, body)) = behind.iter().find(|(id, _)| *id == part.id) {
+                        sized.extend(part.resize(*body).map(|action| (part.id, action)));
+                    }
                     out.extend(
                         part.unwatch(replica)
                             .map(|w| Out::Send(ClientMsg::Watch(w))),
@@ -1572,7 +1614,7 @@ impl Window {
         }
         if self.drawn_cell != measure.cell_pixels() {
             self.drawn_cell = measure.cell_pixels();
-            self.cancel_file_drag();
+            self.let_go_of_drags();
         }
         for p in &mut self.programs {
             p.conversation.review.get_mut().begin();
@@ -1620,7 +1662,7 @@ impl Window {
                 theme: &theme,
                 measure,
             };
-            self.draw_views(grid, look, replica, area);
+            self.draw_views(grid, look, replica, (layout.frame, area));
             let painted = grid.paint.len();
             if self.source.shown {
                 self.draw_source(grid, area, replica, look);
@@ -1653,14 +1695,14 @@ impl Window {
             if area.y > 1 {
                 crate::tree::raise_heading(grid, painted, area);
             }
-        } else if layout.tabs.x > 0 && !agents {
+        } else if layout.tabs.x > layout.frame && !agents {
             let theme = theme.on_frame();
             let look = Look {
                 theme: &theme,
                 measure,
             };
             let beside = Rect::new(layout.tabs.x, 0, 0, layout.status.y);
-            self.draw_views(grid, look, replica, beside);
+            self.draw_views(grid, look, replica, (layout.frame, beside));
         }
         // The page that stands where the files do, alone on the tab row (`Window::over`).
         let over = self.over();
@@ -2030,6 +2072,25 @@ impl Window {
         );
         let first = grid.painted_so_far();
         let mut from = self.draw_foot_start(look, replica, (y, to.0), grid);
+        // What an agent's browser does comes before any other words, as on frames: a press on it
+        // is how the person takes over.
+        let browsing = self.browsing(replica).filter(|_| !inspecting).map(|line| {
+            said.clone_from(&line.words);
+            chrome::Browse {
+                acts: line.emulating == 0,
+                hover: self.hover.filter(|_| !self.foot.desktop),
+                one_row: !self.foot.bar_row,
+            }
+        });
+        let attention = attention && browsing.is_none();
+        // Quietly, when nothing else is said: which other windows have the workspace open. The
+        // details give way to it, but for the caret's.
+        if said.is_empty() && !inspecting {
+            let span = |words: &str| measure.width(words, crate::foot::STATUS_FONT).ceil() as u16;
+            let taken = from + 5 + details.last().map_or(0, |last| span(last));
+            let words = (replica.elsewhere.iter()).find(|words| taken + span(words) <= to.0);
+            said = words.cloned().unwrap_or_default();
+        }
         // It's an agent that waits too, so it keeps that line's mark and colour.
         let attention = attention || cramped.is_some();
         if let Some(words) = (replica.shell.waits.as_ref().map(|w| w.0.as_str()))
@@ -2040,8 +2101,12 @@ impl Window {
         {
             from = crate::foot::draw_waits(grid, (from, y, to.0), words, &theme);
         }
-        let fits =
-            (self.chrome).draw_status(look, (&said, &details, attention), (from, to), y, grid);
+        let words = (said.as_str(), details.as_slice(), attention);
+        let (fits, pressed) = (self.chrome).draw_status(look, words, (from, to), y, grid, browsing);
+        if let Some((start, end)) = pressed {
+            let area = Rect::new(start, y, end.saturating_sub(start), 1);
+            self.hits.push((area, Hit::Browsing));
+        }
         self.draw_zoom_words(grid, look, (&details, fits), (to, y));
         if let Some((words, _)) = cramped.filter(|(_, helps)| *helps) {
             let width = (words.len() as u16 + 2).min(to.0.saturating_sub(from));
@@ -2151,6 +2216,7 @@ impl Window {
             self.zoom_tip(grid, look);
             self.corner_tip(grid, look);
             self.side_tab_tip(grid, look, replica);
+            self.icon_tip(grid, look, replica);
             self.problem_tip(replica, grid, measure);
         }
         if !floats && !self.palette.is_open() {
@@ -2507,6 +2573,7 @@ impl Window {
         (self.asking.wake().into_iter())
             .chain(self.review.read.wake())
             .chain(self.language.wake())
+            .chain(self.standing.wake())
             .chain(
                 self.programs
                     .iter()
@@ -2606,6 +2673,20 @@ impl Window {
         measure: &dyn Measure,
     ) -> Vec<Out> {
         self.input_at(replica, input, measure, std::time::Instant::now())
+    }
+
+    /// Whether something on the screen takes an answer only once it has stood there: a
+    /// question, a plan, a proposed change or an agent's card. Where a press lands on it must
+    /// be known, so the terminal is asked its size before input acts.
+    pub fn timing(&self) -> bool {
+        self.asking.up()
+            || self.ask.as_ref().is_some_and(|q| q.visible.is_some())
+            || self.plan.up()
+            || self.review.read.up()
+            || self.review.asking.as_ref().is_some_and(|q| q.shown)
+            || self.consent.up()
+            || (self.programs.iter())
+                .any(|p| p.conversation.card.borrow().up() || p.conversation.review.borrow().up())
     }
 
     /// Take a press at the time supplied by the same clock as presented_at.
@@ -2733,6 +2814,14 @@ impl Window {
             // A new command replaces the pending menu, even if its answer is still in flight.
             self.asking_reviewers = None;
             self.reviewers = None;
+        }
+        if (self.closing)
+            .take_if(|serial| *serial <= replica.through)
+            .is_none()
+            && self.closing.is_some()
+            && matches!(input, Input::Key { .. } | Input::Text(_))
+        {
+            return Vec::new();
         }
         if let Some(launch) = self.launching.as_mut() {
             if !palette && launch.hold(input) {
@@ -3306,6 +3395,19 @@ impl Window {
             _ => {}
         }
         let area = self.layout().side;
+        // The line of a pane at the left is in its last column, over what's in it.
+        if let Input::Mouse {
+            kind: MouseKind::Left,
+            x,
+            y,
+            ..
+        } = input
+            && area.is_some_and(|area| area.left)
+            && self.hit(x.max(0.0) as u16, y.max(0.0) as u16) == Some(Hit::SideLine)
+        {
+            self.side.dragging = true;
+            return Some(Vec::new());
+        }
         if self.side.has(side::Panel::Comments)
             && !self.side.dragging
             && let Some(area) = area
@@ -3390,6 +3492,15 @@ impl Window {
                         Some(Vec::new())
                     }
                     MouseKind::Left => match self.hit(at.0, at.1) {
+                        Some(Hit::Browsing) => {
+                            let line = replica.browsing.as_ref();
+                            let tail = line.map_or(0, |line| line.emulating);
+                            let area = self.hit_cell(*x as u16, *y as u16).map(|(area, _)| area);
+                            let clear = tail > 0
+                                && area
+                                    .is_some_and(|a| *x as u16 >= a.right().saturating_sub(tail));
+                            Some(self.act_on(replica, SHELL, Action::Browsing { clear }))
+                        }
                         Some(Hit::MaximizeSide) => {
                             self.side.maximized = !self.side.maximized;
                             self.side.focused = true;
@@ -3644,6 +3755,21 @@ impl Window {
             let run = cellix_input::Command::RunCell;
             return (self.notebook_command(replica, run, false)).unwrap_or_default();
         }
+        // Cmd+Left, which the client reads as the start of the line (`KeyEvent::with_command`):
+        // before its indent, where Home stops at that first.
+        if key == Key::Left && mods.cmd && !mods.ctrl && !mods.alt && self.file().is_some() {
+            let start = cellix_input::Direction::LineColumnZero;
+            let go = cellix_input::Command::Move(start, mods.shift);
+            if let Some(out) = self.key_command(replica, go) {
+                return out;
+            }
+        }
+        let (key, mods) = match key {
+            Key::Left if mods.cmd && !mods.ctrl && !mods.alt => {
+                (Key::Home, Mods { cmd: false, ..mods })
+            }
+            key => (key, mods),
+        };
         // What a shortcut does is the view's bindings' say (1.38), as the frame App reads
         // its keys: the person's first, then cellix-input's defaults unless they replaced them.
         if mods.ctrl || mods.cmd || mods.alt || matches!(key, Key::F(_)) {
@@ -3659,7 +3785,9 @@ impl Window {
                 }
             }
         }
-        if mods.ctrl || mods.cmd || self.file().is_none() {
+        // A letter with Alt that no shortcut has types nothing, as on frames.
+        let alone = mods.alt && matches!(key, Key::Char(_));
+        if mods.ctrl || mods.cmd || alone || self.file().is_none() {
             return Vec::new();
         }
         if let Some(out) = self.page_key(replica, key, mods.shift) {
@@ -3690,10 +3818,13 @@ impl Window {
                 Vec::new()
             }
             Key::PageDown | Key::PageUp => {
-                let rows = i64::from(self.panes[self.focus].rows());
-                let total = self.total(replica, self.focus);
-                let by = if key == Key::PageDown { rows } else { -rows };
-                self.panes[self.focus].scroll(total, by);
+                match self.file().map(|id| self.shown(replica, id)) {
+                    Some(Some(doc)) if doc.known => {
+                        self.panes[self.focus].leap(&doc, key == Key::PageDown, mods.shift);
+                    }
+                    Some(_) => self.blocked = true,
+                    None => {}
+                }
                 Vec::new()
             }
             _ => Vec::new(),
@@ -3764,7 +3895,10 @@ impl Window {
             // Complete, as on frames.
             Command::Complete => self.ask_suggestions(replica, true),
             Command::Save => self.act(replica, Action::Save),
-            Command::CloseTab => self.act(replica, Action::Close),
+            Command::CloseTab => match self.file() {
+                Some(id) => self.close_file(replica, id),
+                None => Vec::new(),
+            },
             Command::Copy => self.copy(replica).into_iter().collect(),
             Command::GoToDefinition if replica.minor < cellix_wire::state::DEFINITION_SINCE => {
                 self.said = Some("Update the server to use Go to Definition".into());
@@ -3786,7 +3920,9 @@ impl Window {
                 direction @ (cellix_input::Direction::WordLeft
                 | cellix_input::Direction::WordRight
                 | cellix_input::Direction::Top
-                | cellix_input::Direction::Bottom),
+                | cellix_input::Direction::Bottom
+                | cellix_input::Direction::LineColumnZero
+                | cellix_input::Direction::LineEnd),
                 extend,
             ) => {
                 self.move_far(replica, direction, extend);
@@ -3841,9 +3977,8 @@ impl Window {
                 Direction::Down => Some((Key::Down, extend)),
                 Direction::LineStart => Some((Key::Home, extend)),
                 Direction::LineEnd => Some((Key::End, extend)),
-                // Its page keys scroll and select nothing, so a selecting one is a gap.
-                Direction::PageUp if !extend => Some((Key::PageUp, false)),
-                Direction::PageDown if !extend => Some((Key::PageDown, false)),
+                Direction::PageUp => Some((Key::PageUp, extend)),
+                Direction::PageDown => Some((Key::PageDown, extend)),
                 _ => None,
             },
             _ => None,
@@ -4050,7 +4185,7 @@ impl Window {
                     }
                     Vec::new()
                 }
-                Some(Hit::Close(id)) => self.act_on(replica, id, Action::Close),
+                Some(Hit::Close(id)) => self.close_file(replica, id),
                 Some(Hit::Start(what)) => self.press_start(replica, what),
                 Some(Hit::Timeline(spot)) => self.press_timeline(replica, spot),
                 Some(Hit::Entry(row)) => {
@@ -4113,6 +4248,7 @@ impl Window {
                     Hit::View(_)
                     | Hit::Program(_)
                     | Hit::MaximizeSide
+                    | Hit::Browsing
                     | Hit::SideToggle
                     | Hit::PickTab
                     | Hit::Corner(_)
@@ -4317,7 +4453,8 @@ impl Window {
         vec![self.send(id, revision, action)]
     }
 
-    fn cancel_file_drag(&mut self) {
+    /// Nothing stands where it was seen, so what was being dragged goes nowhere.
+    pub fn let_go_of_drags(&mut self) {
         let file = self.tab_held.take().is_some_and(|(_, held)| held.moving);
         let tab = self.let_go_of_tab() || file;
         if self.file_drag.take().is_some_and(|drag| drag.moved) || tab {
@@ -4409,6 +4546,7 @@ impl Window {
             self.going = None;
             self.opening = None;
             self.side.bring();
+            self.leaving_agents = self.side.has(side::Panel::Agents);
             // The output of a build is watched while the editor keeps the keys.
             self.side.focused = !program.task || self.side_covers();
             self.side.active = Some(id);
@@ -4422,10 +4560,12 @@ impl Window {
                     self.bindings
                         .hint(cellix_input::Command::FocusAgent, "Ctrl+`", false)
             {
-                self.said = Some(format!(
-                    "{key} back to the file · typing goes to {}",
-                    program.name
-                ));
+                // With the branch it works on, which its tab may have no room for.
+                let name = match program.whole.starts_with(&program.name) {
+                    true => &program.whole,
+                    false => &program.name,
+                };
+                self.said = Some(format!("{key} back to the file · typing goes to {name}"));
             }
             return;
         }
@@ -4484,6 +4624,22 @@ impl Window {
             Some(id) => self.act_on(replica, id, action),
             None => Vec::new(),
         }
+    }
+
+    /// What the foot says of the browser: while an agent's action runs, or with its tab in
+    /// front here.
+    fn browsing<'a>(&self, replica: &'a Replica) -> Option<&'a cellix_wire::state::Browsing> {
+        let front = (replica.shell.programs.iter())
+            .any(|p| self.side.open && self.side.active == Some(p.id) && p.browser);
+        (replica.browsing.as_ref()).filter(|line| line.running || front)
+    }
+
+    /// Closes a file's tab. One with unsaved edits is asked about first.
+    fn close_file(&mut self, replica: &Replica, id: ObjectId) -> Vec<Out> {
+        let out = self.act_on(replica, id, Action::Close);
+        let unsaved = (replica.shell.tabs.iter()).any(|tab| tab.id == id && tab.dirty);
+        self.closing = unsaved.then_some(self.serial);
+        out
     }
 
     /// Acts on an object, at the revision the replica holds of it.
@@ -4577,11 +4733,12 @@ fn sheet_edges(theme: &Theme, layout: &Layout, w: u16, grid: &mut Grid) {
         return;
     }
     let beside = layout.side.filter(|_| !under);
-    let right = beside.map_or(w, |side| side.divider.x);
+    let right = (beside.filter(|side| !side.left)).map_or(w, |side| side.divider.x);
     let main = Bounds::cells(left, 0.0, f32::from(right) - left, rows);
     let side = beside.map(|side| {
         let x = f32::from(side.divider.x) + if side.divider.w > 0 { 0.5 } else { 0.0 };
-        Bounds::cells(x, 0.0, f32::from(w) - x, rows)
+        let end = if side.left { side.tabs.right() } else { w };
+        Bounds::cells(x, 0.0, f32::from(end) - x, rows)
     });
     let least = cellix_render::UNIT * 2;
     for bounds in [Some(main), side].into_iter().flatten() {

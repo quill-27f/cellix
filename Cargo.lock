@@ -923,6 +923,7 @@ dependencies = [
  "same-file",
  "serde",
  "serde_json",
+ "similar",
  "tempfile",
  "unicode-width",
 ]

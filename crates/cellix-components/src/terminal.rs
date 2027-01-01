@@ -277,6 +277,44 @@ pub fn draw_rows(
     }
 }
 
+/// After everything is drawn: the programs' cursors placed as the tier shows them, blinking
+/// where the caret does (`on`) and the program asked for it. On cells the terminal's own
+/// cursor stands for a program's where no caret is shown, in its program's shape, so the
+/// terminal blinks it; on the pixel tiers its cell shows its own look in the half the cursor is
+/// away. A cursor something was drawn over since, as a tip or a menu, is left as that drew it.
+/// Gives what the caret and the cursors stand at, which starts the blink over as it changes.
+pub fn place_cursors(grid: &mut Grid, on: bool, in_cells: bool) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let drawn = |c: &TermCursor, grid: &Grid| {
+        c.at.0 < grid.width() && c.at.1 < grid.height() && *grid.cell(c.at.0, c.at.1) == c.on
+    };
+    let cursors: Vec<TermCursor> = std::mem::take(&mut grid.term_cursors)
+        .into_iter()
+        .filter(|c| drawn(c, grid))
+        .collect();
+    let caret = grid.cursor.is_some() || grid.caret.is_some();
+    grid.cursor_blinks = on;
+    if in_cells {
+        if let Some(cursor) = cursors.last().filter(|_| !caret) {
+            let (x, y) = cursor.at;
+            grid.put_str(x, y, &cursor.off.symbol, cursor.off.style, x + 1);
+            grid.cursor = Some(cursor.at);
+            grid.cursor_shape = cursor.shape;
+            grid.cursor_blinks = on && cursor.blinks;
+        }
+    } else {
+        for cursor in cursors.iter().filter(|c| c.blinks) {
+            grid.blink_cell(cursor.at.0, cursor.at.1, cursor.off.clone());
+        }
+    }
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    (grid.cursor, grid.caret.map(|b| (b.x, b.y, b.h))).hash(&mut hasher);
+    for cursor in &cursors {
+        cursor.at.hash(&mut hasher);
+    }
+    hasher.finish()
+}
+
 /// Rings the match Find is on, `columns` wide from `column` of the area's `row`, where there are
 /// pixels, as in a file. Nothing for one out of view.
 pub fn ring_match(

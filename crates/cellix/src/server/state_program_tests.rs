@@ -1263,6 +1263,9 @@ fn a_state_window_can_stop_a_working_acp_agent_from_the_conversation() {
     let (_dir, mut core) = two_files();
     let mut window = StateClient::attach(&mut core, (130, 34));
     settle(&mut core, &mut [&mut window]);
+    // One started elsewhere opens no pane by itself: it's open already, the keyboard in the file.
+    window.state.window.side.bring();
+    window.state.window.side.focused = false;
     core.app_mut().start_acp(
         "Fake ACP",
         concat!(
@@ -2790,6 +2793,8 @@ fn a_state_window_brings_back_what_stopped() {
     assert!(!old.grid.text().contains(title), "{}", old.grid.text());
     let frames = core.app().frames_front();
     press_on(&mut core, &mut a, "Start Again");
+    // Typed before it's back, while its last screen still stands there: it's for what comes.
+    a.typed("echo typed-ahead\r");
     settle_until(&mut core, &mut [&mut a, &mut b], |c| {
         !c[0].grid.text().contains(title)
     });
@@ -2799,7 +2804,14 @@ fn a_state_window_brings_back_what_stopped() {
     assert_eq!(now.len(), 3);
     assert!(!now[1].1 && now[1].0 != ids[1], "not in its place: {now:?}");
     assert_eq!(a.state.window.side.active, Some(now[1].0));
-    assert_ne!(b.state.window.side.active, Some(now[1].0));
+    settle_until(&mut core, &mut [&mut a, &mut b], |c| {
+        c[0].grid.text().matches("typed-ahead").count() > 1
+    });
+    assert_eq!(
+        b.state.window.side.active,
+        Some(now[1].0),
+        "the other window was on the same tab"
+    );
     assert_eq!(core.app().frames_front(), frames, "the frames' tab moved");
 
     // Closed, it's forgotten.
@@ -2912,4 +2924,176 @@ fn a_state_window_says_what_an_agent_asks_and_that_one_ended() {
     settle_until(&mut core, &mut [&mut a], |c| {
         (c[0].grid.text()).contains("Server log has ended. Close this tab, or press + for another.")
     });
+}
+
+/// Splitting the pane down shows both programs, each in its half, and a program behind another
+/// is sized with the pane.
+#[test]
+fn a_state_windows_split_pane_shows_both_programs() {
+    let (_dir, mut core) = core_with(&[("a.rs", "fn main() {}\n")]);
+    let mut a = StateClient::attach(&mut core, (172, 48));
+    settle(&mut core, &mut [&mut a]);
+    a.state.window.side.bring();
+    for (name, words) in [("Claude Code", "FIRST"), ("Codex", "SECOND")] {
+        (core.app_mut()).start_stand_in(name, &format!("printf {words}; exec sleep 30"));
+        core.stale_all();
+        settle(&mut core, &mut [&mut a]);
+    }
+    settle_until(&mut core, &mut [&mut a], |c| {
+        let text = c[0].grid.text();
+        text.contains("FIRST") || text.contains("SECOND")
+    });
+    let down = cellix_input::Command::SplitSideDown;
+    let out = (a.state.window).command(&mut a.state.replica, down, &cellix_render::CellMeasure);
+    a.out(out.expect("a command a state window has"));
+    settle_until(&mut core, &mut [&mut a], |c| {
+        let text = c[0].grid.text();
+        text.contains("FIRST") && text.contains("SECOND")
+    });
+
+    // The next window opens on the pane as it stands.
+    settle(&mut core, &mut [&mut a]);
+    let mut b = StateClient::attach(&mut core, (172, 48));
+    settle(&mut core, &mut [&mut a, &mut b]);
+    settle_until(&mut core, &mut [&mut a, &mut b], |c| {
+        let text = c[1].grid.text();
+        text.contains("FIRST") && text.contains("SECOND")
+    });
+}
+
+/// What an agent opens shows in the window used last, whichever connected first.
+#[test]
+fn an_agents_file_opens_in_the_state_window_used_last() {
+    let (dir, mut core) = core_with(&[("a.rs", "one\n"), ("b.rs", "two\n"), ("c.rs", "three\n")]);
+    let mut a = StateClient::attach(&mut core, (120, 30));
+    let mut b = StateClient::attach(&mut core, (120, 30));
+    settle(&mut core, &mut [&mut a, &mut b]);
+    let front = |c: &StateClient| {
+        let id = c.state.window.file()?;
+        let tabs = &c.state.replica.shell.tabs;
+        tabs.iter().find(|t| t.id == id).map(|t| t.path.clone())
+    };
+    let mut open = |name: &str, a: &mut StateClient, b: &mut StateClient| {
+        let view = core.app().sizing_view();
+        let path = dir.path().canonicalize().unwrap().join(name);
+        core.app_mut()
+            .with_view(view, |app| app.open(&path))
+            .unwrap();
+        core.stale_all();
+        settle(&mut core, &mut [a, b]);
+    };
+    open("b.rs", &mut a, &mut b);
+    assert_eq!(front(&b).as_deref(), Some("b.rs"), "the one just opened");
+    assert_ne!(front(&a).as_deref(), Some("b.rs"));
+    let act = cellix_wire::state::Action::Command("save".into());
+    let out = a
+        .state
+        .window
+        .act_on(&a.state.replica, cellix_wire::state::SHELL, act);
+    a.out(out);
+    open("b.rs", &mut a, &mut b);
+    open("c.rs", &mut a, &mut b);
+    assert_eq!(front(&a).as_deref(), Some("c.rs"), "the one used last");
+    assert_eq!(front(&b).as_deref(), Some("b.rs"));
+}
+
+/// Settings' Side pane on Left: the pane comes first, then the sidebar and the file, as on
+/// frames. Its line is at its right, its hide button stays in the window's corner with the
+/// icons, and hidden it leaves the file the whole width.
+#[test]
+fn a_state_windows_side_pane_stands_at_the_left() {
+    for (size, cell) in [
+        ((150, 40), None),
+        ((150, 40), Some((10, 20))),
+        ((100, 40), None),
+    ] {
+        let (_dir, mut core) = two_files();
+        core.app_mut().settings.side_pane = Some("left".into());
+        core.app_mut()
+            .start_stand_in("Terminal", "echo running on; cat");
+        let mut a = StateClient::attach_with_cell(&mut core, size, cellix_wire::MINOR, cell);
+        if let Some((w, h)) = cell {
+            // The views over the sidebar and no rail, as where there are pictures.
+            a.measure = std::rc::Rc::new(cellix_render::FontMeasure::new(w.into(), h.into()));
+        }
+        settle_until(&mut core, &mut [&mut a], |c| {
+            c[0].grid.text().contains("running on")
+        });
+        let about = format!("{size:?} {cell:?}:\n{}", a.grid.text());
+        let layout = a.state.window.layout();
+        let side = layout.side.expect("the pane");
+        assert!(side.left && side.divider.x == 0, "{about}");
+        assert_eq!(layout.frame, side.tabs.right(), "{about}");
+        assert!(layout.tabs.x > layout.frame, "apart: {about}");
+        assert_eq!(layout.tabs.right(), size.0, "{about}");
+        if let Some(tree) = layout.tree {
+            assert!(
+                tree.x >= layout.frame && tree.right() <= layout.tabs.x,
+                "{about}"
+            );
+        }
+        // The line at its right, dragged: it follows the pointer.
+        let drag = |a: &mut StateClient, kind, x: u16| {
+            a.input(Input::Mouse {
+                kind,
+                x: f32::from(x) + 0.5,
+                y: 20.5,
+                steps: 1,
+                mods: Default::default(),
+            });
+        };
+        let edge = side.tabs.right();
+        drag(&mut a, MouseKind::Left, edge);
+        drag(&mut a, MouseKind::Drag, edge - 10);
+        drag(&mut a, MouseKind::Up, edge - 10);
+        settle(&mut core, &mut [&mut a]);
+        let now = a.state.window.layout().side.unwrap();
+        assert_eq!(now.tabs.right(), edge - 10, "{about}");
+        // Typing goes to it, and the button in the corner hides it.
+        let inside = now.body.x + 2;
+        drag(&mut a, MouseKind::Left, inside);
+        drag(&mut a, MouseKind::Up, inside);
+        a.typed("hello\r");
+        settle_until(&mut core, &mut [&mut a], |c| {
+            c[0].grid.text().matches("hello").count() > 1
+        });
+        let whole = cellix_components::state::window::Hit::MaximizeSide;
+        for full in [true, false] {
+            let x = (0..size.0)
+                .find(|x| a.state.window.hit(*x, 0) == Some(whole))
+                .unwrap_or_else(|| panic!("no button to maximize: {about}"));
+            for kind in [MouseKind::Move, MouseKind::Left, MouseKind::Up] {
+                a.input(Input::Mouse {
+                    kind,
+                    x: f32::from(x) + 0.5,
+                    y: 0.5,
+                    steps: 1,
+                    mods: Default::default(),
+                });
+            }
+            settle(&mut core, &mut [&mut a]);
+            let side = a.state.window.layout().side.unwrap();
+            assert_eq!(side.left, !full, "{about}");
+            assert_eq!(side.tabs.right() == size.0, full, "{about}");
+        }
+        let hide = cellix_components::state::window::Hit::SideToggle;
+        let x = (size.0 - 6..size.0)
+            .find(|x| a.state.window.hit(*x, 0) == Some(hide))
+            .unwrap_or_else(|| panic!("no button in the corner: {about}"));
+        a.input(Input::Mouse {
+            kind: MouseKind::Left,
+            x: f32::from(x) + 0.5,
+            y: 0.5,
+            steps: 1,
+            mods: Default::default(),
+        });
+        settle(&mut core, &mut [&mut a]);
+        let layout = a.state.window.layout();
+        assert!(layout.side.is_none() && layout.frame == 0, "{about}");
+        assert_eq!(
+            a.state.window.hit(x, 0),
+            Some(hide),
+            "the way back: {about}"
+        );
+    }
 }

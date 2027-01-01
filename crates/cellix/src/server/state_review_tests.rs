@@ -510,7 +510,12 @@ fn a_state_window_says_whether_its_diff_is_a_proposal_or_the_working_tree() {
             text_of(&c[0].grid).contains("row 000 proposed")
         });
         let shown = text_of(&client.grid);
-        assert!(shown.contains("a proposed change"), "{width}: {shown}");
+        // Its title, or where that has no room for the words, the answers to all of it.
+        let whole = (shown.lines()).any(|l| l.contains("ile") && l.contains("[Accept]"));
+        assert!(
+            shown.contains("a proposed change") || whole,
+            "{width}: {shown}"
+        );
         assert!(!shown.contains("since the last commit"), "{width}: {shown}");
         assert!(shown.contains("[Accept]"), "{width}: {shown}");
         assert!(!shown.contains("[Keep]"), "{width}: {shown}");
@@ -1778,10 +1783,11 @@ fn state_proposal_answers_once_with_only_the_hunks_the_person_accepted() {
         });
         settle(&mut core, &mut [&mut client]);
         assert_eq!(page(&client).head.hunks.len(), 2);
+        // The title's pair, which answers the whole of it, comes before the cards' own.
         if accept_first {
-            press_first(&mut client, "[Accept]");
+            press_nth(&mut client, "[Accept]", 1);
         } else {
-            press_nth(&mut client, "[Reject]", 1);
+            press_nth(&mut client, "[Reject]", 2);
         }
         settle(&mut core, &mut [&mut client]);
         assert!(reply.try_recv().is_err());
@@ -1791,10 +1797,10 @@ fn state_proposal_answers_once_with_only_the_hunks_the_person_accepted() {
                 "{}",
                 client.grid.text()
             );
-            press_first(&mut client, "[Reject]");
+            press_nth(&mut client, "[Reject]", 1);
         } else {
             assert_eq!(page(&client).head.hunks.len(), 1);
-            press_first(&mut client, "[Accept]");
+            press_nth(&mut client, "[Accept]", 1);
         }
         settle(&mut core, &mut [&mut client]);
         assert_eq!(
@@ -1930,7 +1936,7 @@ fn state_proposal_never_answers_a_replacement_with_the_same_path_and_text() {
     assert!(press_by_hand(&mut core, &mut client, now, decide(0)).is_some());
     assert!(reply.try_recv().is_err());
     settle(&mut core, &mut [&mut client]);
-    press_first(&mut client, "[Reject]");
+    press_nth(&mut client, "[Reject]", 1);
     settle(&mut core, &mut [&mut client]);
     assert_eq!(reply.try_recv().unwrap()[0], "DIFF_REJECTED");
     assert_eq!(
@@ -1963,7 +1969,7 @@ fn state_proposal_requires_both_peers_and_never_acts_on_a_working_tree_hunk() {
             .all(|w| text_of(&w.grid).contains("row 001 proposed"))
     });
     old.state.replica.minor = before;
-    press_first(&mut old, "[Accept]");
+    press_nth(&mut old, "[Accept]", 1);
     assert!(
         old.state
             .window
@@ -2000,7 +2006,7 @@ fn state_proposal_waits_for_the_whole_hunk_in_the_foreground() {
     settle(&mut core, &mut [&mut client]);
     let (at, row) = header(&client, 0);
     for (accept, label) in [(true, "Accept"), (false, "Reject")] {
-        press_first(&mut client, &format!("[{label}]"));
+        press_nth(&mut client, &format!("[{label}]"), 1);
         let why = client.state.window.said.as_deref().unwrap_or_default();
         assert!(why.contains("Scroll") && why.contains(label), "{why}");
         let decide = Press::DecideHunk {
@@ -2048,7 +2054,7 @@ fn state_proposal_waits_for_the_last_wrapped_line_of_changed_code() {
     });
     settle(&mut core, &mut [&mut client]);
     assert!(!text_of(&client.grid).contains("finish"));
-    press_first(&mut client, "[Accept]");
+    press_nth(&mut client, "[Accept]", 1);
     settle(&mut core, &mut [&mut client]);
     assert!(
         reply.try_recv().is_err(),
@@ -2064,7 +2070,7 @@ fn state_proposal_waits_for_the_last_wrapped_line_of_changed_code() {
     };
     for _ in 0..32 {
         // The unchanged context after the edited line also belongs to this hunk.
-        if text_of(&client.grid).contains("End of this file's changes.") {
+        if text_of(&client.grid).contains("End of proposed changes.") {
             break;
         }
         client.input(wheel(MouseKind::ScrollDown));
@@ -2082,7 +2088,7 @@ fn state_proposal_waits_for_the_last_wrapped_line_of_changed_code() {
         client.input(wheel(MouseKind::ScrollUp));
         settle(&mut core, &mut [&mut client]);
     }
-    press_first(&mut client, "[Accept]");
+    press_nth(&mut client, "[Accept]", 1);
     settle(&mut core, &mut [&mut client]);
     assert_eq!(
         reply.try_recv().unwrap(),
@@ -2217,4 +2223,97 @@ fn the_state_palette_starts_only_the_reviewer_picked_by_this_window() {
     assert!(a.state.window.side.focused);
     assert!(!b.state.window.side.focused);
     assert!(b.state.window.review.id.is_none());
+}
+
+/// An agent's change opens over the file by itself in a state window, as on frames, for the
+/// agent waits. Put aside with Esc it stays there, behind Settings it waits for that to close,
+/// and the page goes once the change is answered.
+#[test]
+fn an_agents_change_opens_by_itself_in_a_state_window() {
+    let (_dir, mut core, tree) = repo(18, 18);
+    let mut a = StateClient::attach(&mut core, (124, 40));
+    core.app_mut().arm_dialogs();
+    settle(&mut core, &mut [&mut a]);
+    let first = tree.replace("row 001", "row 001 proposed");
+    let (caller, reply) = core.app_mut().propose_to(Path::new("long.txt"), &first);
+    core.stale_all();
+    settle_until(&mut core, &mut [&mut a], |c| {
+        text_of(&c[0].grid).contains("row 001 proposed")
+    });
+    a.key(Key::Esc, false);
+    settle(&mut core, &mut [&mut a]);
+    settle(&mut core, &mut [&mut a]);
+    assert!(
+        a.state.window.review.id.is_none(),
+        "put aside, it came back"
+    );
+    assert!(reply.try_recv().is_err(), "putting it aside answered it");
+
+    // Its agent asks no more, so the next is the one that waits.
+    drop(caller);
+    settle(&mut core, &mut [&mut a]);
+    let act = Action::Command("open_settings".into());
+    let out = a.state.window.act_on(&a.state.replica, SHELL, act);
+    a.out(out);
+    settle(&mut core, &mut [&mut a]);
+    let second = tree.replace("row 001", "row 001 again");
+    let (_caller, reply) = core.app_mut().propose_to(Path::new("long.txt"), &second);
+    core.stale_all();
+    settle(&mut core, &mut [&mut a]);
+    assert!(a.state.window.review.id.is_none(), "over Settings");
+    a.key(Key::Esc, false);
+    settle_until(&mut core, &mut [&mut a], |c| {
+        text_of(&c[0].grid).contains("row 001 again")
+    });
+    settle(&mut core, &mut [&mut a]);
+    press_first(&mut a, "[Accept]");
+    settle_until(&mut core, &mut [&mut a], |c| {
+        c[0].state.window.review.id.is_none()
+    });
+    assert_eq!(reply.try_recv().unwrap()[0], "FILE_SAVED");
+}
+
+/// The title's Reject asks why, as on frames: Esc keeps the change, and Enter rejects it with
+/// the reason left for the agent.
+#[test]
+fn reject_on_a_proposals_title_asks_why_in_a_state_window() {
+    let (dir, mut core, tree) = repo(18, 18);
+    let mut client = StateClient::attach(&mut core, (124, 40));
+    core.app_mut().arm_dialogs();
+    settle(&mut core, &mut [&mut client]);
+    let all = tree.replace("row 001", "row 001 proposed");
+    let (_caller, reply) = core.app_mut().propose_to(Path::new("long.txt"), &all);
+    core.stale_all();
+    settle_until(&mut core, &mut [&mut client], |c| {
+        text_of(&c[0].grid).contains("row 001 proposed")
+    });
+    std::thread::sleep(Duration::from_millis(700));
+    client.draw();
+    let asks = "Why reject it? Enter rejects, Esc keeps it";
+    for esc in [true, false] {
+        press_first(&mut client, "[Reject]");
+        settle(&mut core, &mut [&mut client]);
+        let text = text_of(&client.grid);
+        assert!(text.contains(asks), "{text}");
+        assert!(reply.try_recv().is_err(), "it asks first");
+        client.typed("it drops a row");
+        client.draw();
+        client.key(if esc { Key::Esc } else { Key::Enter }, false);
+        settle(&mut core, &mut [&mut client]);
+        assert!(!text_of(&client.grid).contains(asks));
+        if esc {
+            assert!(reply.try_recv().is_err(), "Esc keeps it");
+        }
+    }
+    assert_eq!(reply.try_recv().unwrap()[0], "DIFF_REJECTED");
+    let left = core.app_mut().queued_comments();
+    assert!(
+        left.iter()
+            .any(|c| c.text.contains("I rejected this change: it drops a row")),
+        "{left:?}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join("long.txt")).unwrap(),
+        tree
+    );
 }

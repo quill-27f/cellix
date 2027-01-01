@@ -94,7 +94,7 @@ impl Window {
     }
 
     /// Which bar the page in use has.
-    fn tools_bar(&self, replica: &Replica) -> Bar {
+    pub(super) fn tools_bar(&self, replica: &Replica) -> Bar {
         let doc = self.page_in_use(replica).and_then(|id| replica.doc(id));
         if doc.is_some_and(|doc| doc.paper.is_some()) {
             return Bar::Latex;

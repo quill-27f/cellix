@@ -387,6 +387,7 @@ impl Screen {
         self.parser.lock().unwrap().screen().contents()
     }
 
+    #[track_caller]
     fn wait_for(&mut self, text: &str) {
         let mut deadline = Instant::now() + WAIT;
         let mut ended = false;
@@ -407,6 +408,7 @@ impl Screen {
     }
 
     /// Waits for `text` to leave the screen.
+    #[track_caller]
     fn wait_gone(&mut self, text: &str) {
         let deadline = Instant::now() + WAIT;
         while self.contents().contains(text) {
@@ -2432,7 +2434,10 @@ fn press_as_a_change_is_written(cut: Option<Cut>) {
         // The window gives up on it with nothing more coming in, and acknowledges what it shows.
         let deadline = Instant::now() + WAIT;
         while !(traced().split_once("gives up on"))
-            .is_some_and(|(_, after)| after.contains("window sends Ack"))
+            // A window drawn from the workspace's state has no frames to acknowledge.
+            .is_some_and(|(_, after)| {
+                after.contains("window sends Ack") || after.contains("window presented frame 0 ")
+            })
         {
             assert!(Instant::now() < deadline, "held for good:\n{}", traced());
             std::thread::sleep(Duration::from_millis(20));
@@ -2481,8 +2486,24 @@ fn press_as_a_change_is_written(cut: Option<Cut>) {
         return;
     }
     let shown = screen.contents();
-    let refused = shown.contains("was replaced");
+    // A window drawn from the workspace's state names what the new change still needs: it's
+    // accepted only once every row of it has been on the screen.
+    let unread = "Scroll through all of the change first";
+    let refused = shown.contains("was replaced") || shown.contains(unread);
     assert_eq!(refused, !late, "{shown}\n{}", traced());
+    if !shown.contains("was replaced") {
+        for (wheel, until) in [("65", "End of proposed changes"), ("64", "SECOND_0:")] {
+            for _ in 0..200 {
+                if screen.contents().contains(until) {
+                    break;
+                }
+                screen.send(format!("\x1b[<{wheel};150;40M").as_bytes());
+                std::thread::sleep(Duration::from_millis(40));
+            }
+            screen.wait_for(until);
+            std::thread::sleep(READ * 3);
+        }
+    }
     let press = press_on_accept(&screen);
     screen.send(press.as_bytes());
     let answered = second(WAIT).unwrap_or_else(|| panic!("no answer:\n{}", screen.contents()));
@@ -4787,7 +4808,12 @@ fn agent_opens_file(shared: bool) {
     };
     // Clear the override so the shared case also proves the Unix default.
     let mode = if shared { "" } else { "local" };
-    let env = [("CELLIX_SERVER", Path::new(mode))];
+    let trace = tempfile::tempdir().unwrap();
+    let trace = trace.path().join("trace");
+    let env = [
+        ("CELLIX_SERVER", Path::new(mode)),
+        ("CELLIX_INPUT_TRACE", trace.as_path()),
+    ];
     let mut older = Screen::start_with(dir.path(), &["hello.txt"], &env);
     older.wait_for("hello from a file");
     let mut newer = Screen::start_with(dir.path(), &["hello.txt"], &env);
@@ -4795,7 +4821,21 @@ fn agent_opens_file(shared: bool) {
     let opened = open();
     assert!(opened.status.success(), "{opened:?}");
     newer.wait_for("other contents");
-    if shared {
+    if shared && std::env::var_os("CELLIX_STATE").is_some_and(|on| on == "on") {
+        // Each window drawn from the workspace's state has its own file in front: the one used
+        // last shows what the agent opened, and the other has its tab.
+        older.wait_for("other.txt x");
+        std::thread::sleep(READ);
+        click_on(&mut older, "other.txt x");
+        std::thread::sleep(READ * 3);
+        assert!(
+            older.contents().contains("other contents"),
+            "{}{}",
+            older.contents(),
+            trace_end(&trace)
+        );
+        older.wait_for("other contents");
+    } else if shared {
         older.wait_for("other contents");
     } else {
         assert!(
@@ -6518,7 +6558,8 @@ fn a_shell_cellix_starts_never_writes_into_its_trace() {
     assert_eq!(seen.trim(), "seen:none:", "the shell saw the trace's file");
     let traced = std::fs::read_to_string(&trace).unwrap();
     assert!(
-        traced.contains(" server takes key"),
+        // A window drawn from the workspace's state sends acts, one drawn from frames keys.
+        traced.contains(" server takes key") || traced.contains(" server takes act"),
         "the server traced nothing: {traced}"
     );
 }
@@ -13893,7 +13934,8 @@ fn pty_a_crashed_server_is_restarted_by_its_client() {
     assert!(!result.status.success());
     assert!(String::from_utf8_lossy(&result.stderr).contains("CELLIX_SERVER_PANIC_FOR_TEST"));
     screen.wait_for("hello from a file");
-    screen.send(b"ready ");
+    // A window drawn from the workspace's state stands where the lost letter left it.
+    screen.send(b"\x1b[Hready ");
     screen.wait_for("ready hello from a file");
     screen.send(b"\x13");
     screen.wait_for("Saved hello.txt");
@@ -16407,7 +16449,10 @@ impl PixelWindow {
         if !traced.contains("window drops a press: moved") {
             wrong.push("not dropped by the window");
         }
-        if traced.contains("window took frame") != mode.is_empty() {
+        // Its frames, or the state it draws from.
+        let served =
+            traced.contains("window took frame") || traced.contains("window receives StateStart");
+        if served != mode.is_empty() {
             wrong.push("not the window it's meant to be");
         }
         wrong
@@ -17876,7 +17921,10 @@ fn a_file_let_go_of_as_the_window_changes_goes_to_no_agent() {
         window.wait("no icon", |w| !w.places("◫").is_empty());
         let (icon, y) = window.places("◫")[0];
         window.screen.send(&window.press(icon + 0.5, y));
-        window.wait("no pane", |w| w.says("HOW IT WORKS"));
+        // A window drawn from the workspace's state opens it on the agent itself.
+        window.wait("no pane", |w| {
+            w.says("HOW IT WORKS") || w.says("fake agent up")
+        });
         std::thread::sleep(READ);
         let topmost = |places: Vec<(f32, usize)>| places.into_iter().min_by_key(|(_, y)| *y);
         let (tab, y) = topmost(window.places("helper")).expect("the agent's tab");

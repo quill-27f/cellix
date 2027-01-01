@@ -10,6 +10,9 @@ use crate::selection::{Selection, Selections, is_word, line_len};
 /// How many changes the journal keeps, and how many bytes of their text.
 const JOURNAL_MOST: usize = 1024;
 const JOURNAL_BYTES: usize = 1 << 20;
+/// How long a reload looks for what changed. Past it the rest is taken as one change, which
+/// costs carets their words and windows more text, never the text itself.
+const COMPARE: std::time::Duration = std::time::Duration::from_millis(60);
 
 /// The file on disk as a buffer last read, wrote or was told of it: enough to know whether
 /// anything has written it since (#138). Its modified time and length can match after a real
@@ -225,6 +228,57 @@ fn reapply(rope: &mut Rope, txn: &Txn) -> bool {
         .all(|e| swap(rope, e.at, &e.removed, &e.inserted))
 }
 
+/// The edits that make `new` of `old`, each placed in the text the ones before it leave: by
+/// line, and within a line only what differs between its ends.
+fn differing(old: &str, new: &str) -> Vec<Edit> {
+    let diff = similar::TextDiff::configure()
+        .timeout(COMPARE)
+        .diff_lines(old, new);
+    let was: Vec<&str> = (0..diff.old_len())
+        .filter_map(|i| diff.old_slice(i))
+        .collect();
+    let is: Vec<&str> = (0..diff.new_len())
+        .filter_map(|i| diff.new_slice(i))
+        .collect();
+    let mut edits = Vec::new();
+    // Where the next line starts in the text as edited so far.
+    let mut at = 0;
+    let mut change = |at: &mut usize, old: &str, new: &str| {
+        let same = |(a, b): &(char, char)| a == b;
+        let head = old.chars().zip(new.chars()).take_while(same).count();
+        let most = old.chars().count().min(new.chars().count()) - head;
+        let ends = old.chars().rev().zip(new.chars().rev());
+        let tail = ends.take(most).take_while(same).count();
+        let middle = |text: &str| -> String {
+            let count = text.chars().count() - head - tail;
+            text.chars().skip(head).take(count).collect()
+        };
+        let (removed, inserted) = (middle(old), middle(new));
+        if !(removed.is_empty() && inserted.is_empty()) {
+            edits.push(Edit {
+                at: *at + head,
+                removed,
+                inserted,
+            });
+        }
+        *at += new.chars().count();
+    };
+    for op in diff.ops() {
+        let (old, new) = (&was[op.old_range()], &is[op.new_range()]);
+        if op.tag() == similar::DiffTag::Equal {
+            at += new.iter().map(|l| l.chars().count()).sum::<usize>();
+        } else if old.len() == new.len() {
+            // As many lines as there were: each is that line, rewritten.
+            for (old, new) in old.iter().zip(new) {
+                change(&mut at, old, new);
+            }
+        } else {
+            change(&mut at, &old.concat(), &new.concat());
+        }
+    }
+    edits
+}
+
 /// A text document with undo history and an optional file behind it.
 #[derive(Clone, Debug, Default)]
 pub struct Buffer {
@@ -401,7 +455,7 @@ impl Buffer {
     }
 
     /// The changes made after `revision`, in order, or none when the journal doesn't reach
-    /// back that far, as after a reload: the text is then to be read again.
+    /// back that far, as after unsaved edits were put back: the text is then to be read again.
     pub fn splices_since(&self, revision: u64) -> Option<impl Iterator<Item = &Splice>> {
         (revision >= self.journal_floor && revision <= self.revision)
             .then(|| self.journal.iter().filter(move |s| s.revision > revision))
@@ -642,7 +696,9 @@ impl Buffer {
     }
 
     /// Replaces the contents with what the file on disk comes to: `text`, made from the read
-    /// that gave `disk`, so the file it's taken as and the base are of one content.
+    /// that gave `disk`, so the file it's taken as and the base are of one content. Only the
+    /// lines that differ are edited, so carets stay on their words and a window holding the
+    /// text is sent no more than that (#489).
     pub fn reload_as(
         &mut self,
         selections: &mut Selections,
@@ -653,22 +709,28 @@ impl Buffer {
             return Err(io::Error::other("buffer has no file"));
         }
         self.loading = None;
-        let before = selections.clone();
-        self.push_edits(
-            vec![Edit {
-                at: 0,
-                removed: self.rope.to_string(),
-                inserted: String::new(),
-            }],
-            before.clone(),
-        );
-        self.rope = Rope::from_str(&text);
-        self.revision += 1;
-        self.forget_journal();
-        let txn = self.undo.last_mut().expect("just pushed");
-        txn.edits[0].inserted = text;
-        selections.clamp(self.rope.len_chars());
-        txn.after = selections.clone();
+        let edits = differing(&self.rope.to_string(), &text);
+        // The same words are the same revision: no edit would lead a window to a new one.
+        if !edits.is_empty() {
+            self.revision += 1;
+            let before = selections.clone();
+            for e in &edits {
+                let byte = self.rope.char_to_byte(e.at);
+                self.rope.remove(e.at..e.at + e.removed.chars().count());
+                self.rope.insert(e.at, &e.inserted);
+                self.note(byte, &e.removed, &e.inserted);
+                // Lines put in above a caret at its line's start push it down with its words,
+                // but for one at the top of the file, which stays there.
+                let above = e.at > 0 && e.removed.is_empty() && e.inserted.ends_with('\n');
+                let (removed, inserted) = (e.removed.chars().count(), e.inserted.chars().count());
+                selections.follow(e.at, (removed, inserted), above);
+            }
+            selections.clamp(self.rope.len_chars());
+            selections.stand_whole(&self.rope);
+            self.push_edits(edits, before);
+            let txn = self.undo.last_mut().expect("just pushed");
+            txn.after = selections.clone();
+        }
         self.saved_at = Some(self.undo.len());
         self.settled += 1;
         self.disk_hash = disk.hash();
@@ -1356,7 +1418,7 @@ mod tests {
     }
 
     /// A window holding the text of an earlier revision catches up from the journal, in
-    /// bytes, through typing, several cursors, tidying, undo and redo; past a reload it can't.
+    /// bytes, through typing, several cursors, tidying, undo, redo and a reload.
     #[test]
     fn the_journal_replays_every_change_in_bytes() {
         let mut buffer = Buffer::from_text("héllo\nwörld\n");
@@ -1389,10 +1451,55 @@ mod tests {
         let path = dir.path().join("f");
         fs::write(&path, "disk\n").unwrap();
         buffer.set_path(path);
-        let before = buffer.revision();
+        let (before, t_reload) = (buffer.revision(), buffer.text());
         buffer.reload(&mut sel).unwrap();
-        assert!(buffer.splices_since(before).is_none());
+        let was = replayed(&buffer, t_reload, before);
+        assert_eq!(was.as_deref(), Some("disk\n"), "a reload is edits too");
         assert_eq!(buffer.splices_since(buffer.revision()).unwrap().count(), 0);
+    }
+
+    /// An agent's write to an open file changes only the lines it changed: a caret stays on
+    /// its word, a window is sent those lines, and one undo brings the text back (#489).
+    #[test]
+    fn a_reload_edits_only_what_differs_and_carets_keep_their_words() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.txt");
+        let lines: Vec<String> = (0..400).map(|n| format!("row {n} é end\n")).collect();
+        let was = lines.concat();
+        fs::write(&path, &was).unwrap();
+        let mut buffer = Buffer::open(&path).unwrap();
+        let place = |buffer: &Buffer, word: &str| {
+            let text = buffer.text();
+            text[..text.find(word).unwrap()].chars().count()
+        };
+        let mut s = Selections::single(Selection::cursor(place(&buffer, "row 300 ")));
+        let held = buffer.revision();
+        // Two lines above it, one rewritten beside it, one gone below.
+        let now = was
+            .replacen("row 3 é", "new\nnew\nrow 3 é", 1)
+            .replacen("row 300 é end", "row 300 é finish", 1)
+            .replacen("row 350 é end\n", "", 1);
+        fs::write(&path, &now).unwrap();
+        buffer.reload(&mut s).unwrap();
+        assert_eq!(buffer.text(), now);
+        assert!(!buffer.is_dirty());
+        assert_eq!(s.primary().head, place(&buffer, "row 300 "));
+        let sent: usize = (buffer.splices_since(held).unwrap())
+            .map(|s| s.insert.len() + s.remove)
+            .sum();
+        assert!(sent < 60, "{sent} bytes");
+        assert_eq!(replayed(&buffer, was.clone(), held).as_deref(), Some(&*now));
+        assert!(buffer.undo(&mut s));
+        assert_eq!(buffer.text(), was);
+        assert!(buffer.is_dirty());
+        assert_eq!(s.primary().head, place(&buffer, "row 300 "));
+        assert!(buffer.redo(&mut s));
+        assert_eq!(buffer.text(), now);
+        // The same words written again are nothing to undo.
+        let steps = (buffer.undo.len(), buffer.revision());
+        fs::write(&path, &now).unwrap();
+        buffer.reload(&mut s).unwrap();
+        assert_eq!((buffer.undo.len(), buffer.revision()), steps);
     }
 
     #[test]

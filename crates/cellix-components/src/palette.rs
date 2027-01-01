@@ -47,6 +47,8 @@ pub const QUICK_HINT: &str = "Search files, :line, @ symbols, # all symbols, > c
 /// The most rows a picker dropped from a control lists, so it stays near what opened it and
 /// covers less of the page, above it as under it (ui-expert, 0.39).
 pub const DROPPED_ROWS: u16 = 8;
+/// Asked before a change is turned down: Enter turns it down, Esc keeps it.
+pub const REJECT_ASK: &str = "Why reject it? Enter rejects, Esc keeps it";
 /// Space from the panel's edge to the icon and the text of the list, which line up: two
 /// columns, as text stands inside whatever holds it.
 const TEXT_INSET: f32 = 2.0;
@@ -133,6 +135,36 @@ pub fn screen_clear_of(screen: Rect, lines: &[f32], measure: &dyn Measure) -> Re
             ..screen
         }
     }
+}
+
+/// Where a picker of `rows` stands dropped from `control`: right-aligned with it, as wide as
+/// its `widest` row and `hint` need, `DROPPED_ROWS` at most, its field on the row under the
+/// control, or its last row over the control where there's no room down to `bottom`. Says
+/// whether it's above.
+pub fn dropped(
+    (widest, hint): (u16, &str),
+    rows: usize,
+    control: Rect,
+    bottom: u16,
+) -> (Rect, bool) {
+    // Two columns either side of a row's words, and three of the field's to its hint.
+    let width = (widest + 4)
+        .max(hint.chars().count() as u16 + 6)
+        .max(control.w)
+        .min(WIDTH)
+        .min(control.right());
+    let tall = rows.clamp(1, usize::from(DROPPED_ROWS)) as u16 + HEADER_ROWS;
+    let below = control.bottom();
+    let (y, above) = if below + tall <= bottom {
+        (below, false)
+    } else if control.y >= tall + 3 {
+        (control.y - tall, true)
+    } else if bottom.saturating_sub(below) >= control.y.saturating_sub(3) {
+        (bottom.saturating_sub(tall).max(3), false)
+    } else {
+        (3, true)
+    };
+    (Rect::new(control.right() - width, y, width, tall), above)
 }
 
 /// One row of the list, as it's drawn.

@@ -15,6 +15,10 @@ impl App {
     pub(super) fn browser_status(&self) -> Option<&str> {
         None
     }
+    pub(crate) fn state_browsing(&self) -> Option<cellix_wire::state::Browsing> {
+        None
+    }
+    pub(crate) fn state_press_browsing(&mut self, _clear: bool) {}
 }
 
 #[derive(Default)]

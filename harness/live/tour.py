@@ -1010,6 +1010,13 @@ def two_clients(scratch):
         project(root)
         shoot(scene, [["until", "A bounded queue"], ["until", "Also open in"]], CODE_FILE,
               cwd=root, size="160x44", peer=("100x34", [["until", "A bounded queue"]]))
+    scene = "326-also-open-state"
+    if not os.environ.get("TOUR_ONLY") or scene in os.environ["TOUR_ONLY"].split(","):
+        root = f"{scratch}/{scene}/queue"
+        project(root)
+        shoot(scene, [["until", "A bounded queue"], ["until", "Also open in"]], CODE_FILE,
+              cwd=root, size="160x44", env={"CELLIX_STATE": "on"},
+              peer=("100x34", [["until", "A bounded queue"]]))
 
 
 def server_notices(scratch):
@@ -2665,9 +2672,13 @@ def side_pane_left(scratch):
         ("295-side-pane-left-settings", [*start, *command("Preferences: Open Settings"),
                                          ["until", "Changes apply"], ["wait", 0.4]], "Side pane", {}),
     ]
+    scenes += [(f"{name}-state", steps, expect, dict(extra)) for name, steps, expect, extra in scenes]
     for name, steps, expect, extra in scenes:
         cache = tempfile.mkdtemp(prefix="cx")
         env = {"XDG_CACHE_HOME": cache, "PATH": f"{tools}:{os.environ['PATH']}"}
+        # Each again in a window of the state route, to compare.
+        if name.endswith("-state"):
+            env["CELLIX_STATE"] = "on"
         size = extra.pop("size", "150x44")
         background = extra.pop("background", DARK)
         # Kept for the machine, as Settings keeps it: in the workspace's, `.cellix` showed in
@@ -3190,6 +3201,11 @@ def waiting_change_scenes(scratch):
     # In a narrow window the letters, narrower than their columns, stand beside the details
     # where the text of the screen has them overlap: the words' start is what's sure.
     waits = "A proposed change"
+    # The same change and its question in a window of the state route.
+    there = [*command("Open Claude Code", F1), ["until", "Accept"], ["until", "Retried once"],
+             ["wait", 0.8]]
+    reason = [*there, ["click", *ON("Reject")], ["until", "Why reject"],
+              ["keys", "Keep the original retry rule"], ["wait", 0.5]]
     shown = [*command("Open Claude Code", F1), ["until", "[Accept]"], ["wait", 0.8]]
     todos = [*shown, *command("Show To-dos", F1), ["until", waits], ["wait", 0.8]]
     settings = [*shown, *command("Open Settings", F1), ["until", waits], ["wait", 0.8]]
@@ -3228,6 +3244,9 @@ def waiting_change_scenes(scratch):
         ("267-state-proposal-narrow-light", compact, light),
         ("267-state-proposal-accepted", accepted, {}),
         ("267-state-proposal-accepted-light", accepted, light),
+        ("267-state-change-shown", there, {}),
+        ("267-state-change-reason", reason, {}),
+        ("267-state-change-reason-light", reason, light),
         ("267-change-shown", shown, {}),
         ("267-change-two", [*shown, ["until", "Leave the queue intact"]], {}),
         ("267-change-two-light", [*shown, ["until", "Leave the queue intact"]], light),
@@ -6109,6 +6128,13 @@ with scene_home.tour_root(binary) as made:
         # row above the control.
         shoot("font-points-narrow", [*settings, ["click", ["14 pt"]]], CODE_FILE,
               size="100x36", expect="17 pt")
+        on = {"env": {"CELLIX_STATE": "on"}}
+        shoot("font-picker-state", [*settings, ["click", ["JetBrainsMono"]]], CODE_FILE,
+              size="165x53", expect="JetBrainsMono Nerd Font", **on)
+        shoot("font-points-state-light", [*settings, ["click", ["14 pt"]]], CODE_FILE,
+              size="165x53", background="eff1f5", expect="17 pt", **on)
+        shoot("font-points-state-narrow", [*settings, ["click", ["14 pt"]]], CODE_FILE,
+              size="100x36", expect="17 pt", **on)
         os.makedirs(f"{ROOT}/.cellix", exist_ok=True)
         with open(f"{ROOT}/.cellix/settings.json", "w") as f:
             json.dump({"font_family": "Missing Mono", "font_size": 18}, f)

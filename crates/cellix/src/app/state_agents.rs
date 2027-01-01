@@ -29,6 +29,7 @@ fn does(action: &MenuAction) -> bool {
             | M::RemoveWorktree(_)
             | M::MoveTo(..)
             | M::MoveHere(_)
+            | M::ReviewAway(_)
             // Opens the rows beside it, or says there are none.
             | M::Submenu
     )

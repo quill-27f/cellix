@@ -84,6 +84,7 @@ impl Launch {
 
 impl Window {
     pub(super) fn launch_reply(&mut self, reply: &Reply) {
+        self.closing.take_if(|serial| *serial == reply.serial);
         if matches!(
             reply.outcome,
             Outcome::Rejected | Outcome::Conflict | Outcome::Unknown

@@ -262,8 +262,18 @@ pub(super) struct Link {
     context: Option<(crate::context::ContextPanel, bool)>,
     /// What the window was last told its Explorer's menu offers.
     explorer_facts: cellix_wire::explorer::Facts,
+    /// What the window was told of the others with the workspace open.
+    elsewhere: Vec<String>,
+    /// And of the browser.
+    browsing: Option<cellix_wire::state::Browsing>,
     review_with: bool,
     reviewers: Option<ReviewOffer>,
+    /// The last change an agent proposed that this window opened Review for.
+    change_shown: Option<u64>,
+    /// The window has had what was said before it came.
+    greeted: bool,
+    /// Review was opened for that change, not by the person.
+    for_change: bool,
     tasks: Option<Box<crate::app::tasks::Picker>>,
     start_menu: bool,
     /// It lists, saves and opens the person's layouts (1.107).
@@ -794,6 +804,25 @@ fn head(buffer: &Buffer) -> Head {
     }
 }
 
+/// Whether a window does `action` by itself, as it opens or is drawn, and not the person.
+pub(super) fn by_itself(action: &Action) -> bool {
+    matches!(
+        action,
+        Action::Map(_)
+            | Action::Timeline(
+                cellix_wire::timeline::Press::Show | cellix_wire::timeline::Press::Hide
+            )
+            | Action::CountWords(_)
+            | Action::WatchOutline
+            | Action::WatchPorts(_)
+            | Action::WatchAgents(_)
+            | Action::WatchSource { .. }
+            | Action::Resize { .. }
+            | Action::Layouts(cellix_wire::layouts::Press::Stand(_))
+            | Action::Citations
+    )
+}
+
 impl Link {
     /// A link to a window of `minor`, with what each minor up to it added, over a `display`
     /// link: as the server attaches a state client at its hello, and as the App suite's state
@@ -940,8 +969,13 @@ impl Link {
             offers: Vec::new(),
             context: None,
             explorer_facts: Default::default(),
+            elsewhere: Vec::new(),
+            browsing: None,
             review_with: false,
             reviewers: None,
+            change_shown: None,
+            for_change: false,
+            greeted: false,
             tasks: None,
             start_menu: false,
             layouts: false,
@@ -1065,7 +1099,7 @@ impl Link {
         if !self.layouts {
             shell.layouts = Default::default();
             for program in &mut shell.programs {
-                (program.helper, program.session) = (false, None);
+                (program.helper, program.session, program.was) = (false, None, None);
             }
         }
         if self.start_menu {
@@ -1577,6 +1611,8 @@ impl Link {
                 *sent = false;
             }
             self.explorer_facts = Default::default();
+            self.elsewhere.clear();
+            self.browsing = None;
             let shell = self.shell_of(app, app.state_shell());
             out.push(ServerMsg::Snapshot(self.snapshot(app, shared, shell)));
         } else if self.seq - self.acked >= IN_FLIGHT {
@@ -1904,6 +1940,16 @@ impl Link {
             self.explorer_facts = facts;
             changes.push(Change::Explorer(facts));
         }
+        let elsewhere = app.elsewhere_said_shorter();
+        if self.agents && self.elsewhere != elsewhere {
+            self.elsewhere.clone_from(&elsewhere);
+            changes.push(Change::Elsewhere(elsewhere));
+        }
+        let browsing = app.state_browsing();
+        if self.agents && self.browsing != browsing {
+            self.browsing.clone_from(&browsing);
+            changes.push(Change::Browsing(browsing));
+        }
         if let Some(s) = &mut self.source {
             changes.extend(s.change(app, &mut budget));
             if let Some(done) = s.sync_result(app) {
@@ -2192,7 +2238,16 @@ impl Link {
                         Ok(())
                     })
             }
-            Action::Save => app.state_save(id).map_err(|why| (Outcome::Rejected, why)),
+            Action::Save => {
+                let before = app.take_said();
+                let done = app.state_save(id).map_err(|why| (Outcome::Rejected, why));
+                let said = app.take_said();
+                app.say(before);
+                if !said.is_empty() {
+                    self.tell(said);
+                }
+                done
+            }
             Action::ReviewFile { list, index }
                 if self.review.lists && matches!(self.shows.over(), Some(Over::Review)) =>
             {
@@ -2792,6 +2847,20 @@ impl Link {
                 .ask
                 .cancel(id, turn)
                 .map_err(|why| (Outcome::Rejected, why)),
+            Action::Browsing { clear } if self.wrap => {
+                let before = app.take_said();
+                app.state_press_browsing(clear);
+                let said = app.take_said();
+                app.say(before);
+                if !said.is_empty() {
+                    self.tell(said);
+                }
+                Ok(())
+            }
+            Action::Standing { from, to } if self.wrap => {
+                app.state_standing(id, act.revision, (from, to));
+                Ok(())
+            }
             Action::Mention { from, to } if self.wrap => app
                 .state_mention(id, act.revision, from, to)
                 .map_err(|why| (Outcome::Rejected, why)),
@@ -3674,6 +3743,8 @@ impl Link {
             | Action::Cells(_)
             | Action::PageLink { .. }
             | Action::Mention { .. }
+            | Action::Standing { .. }
+            | Action::Browsing { .. }
             | Action::Ask(_)
             | Action::CancelAsk { .. }
             | Action::Unknown(_) => {
@@ -3896,6 +3967,38 @@ struct ReviewOffer {
 }
 
 impl Link {
+    /// What the workspace had said before this window came, such as that unsaved edits are
+    /// back: a window drawn here finds it in its bar.
+    pub fn take_first_words(&mut self, app: &App) {
+        if std::mem::replace(&mut self.greeted, true) {
+            return;
+        }
+        let (_, words) = app.said_count();
+        if !words.is_empty() {
+            self.tell(words);
+        }
+    }
+
+    /// Opens Review over the file where an agent proposes a change, as a window drawn here
+    /// does: the agent waits for its answer. Behind another page it waits for that one to
+    /// close, one the person put aside stays there, and the page goes with the change.
+    pub fn take_change(&mut self, app: &mut App) {
+        if !self.review.decisions {
+            return;
+        }
+        match app.state_change_waiting() {
+            Some(number) if self.change_shown != Some(number) => {
+                if !matches!(self.shows.over(), None | Some(Over::Review)) {
+                    return;
+                }
+                self.change_shown = Some(number);
+                self.for_change |= app.state_open_review();
+            }
+            None if std::mem::take(&mut self.for_change) => app.state_close_review(),
+            _ => {}
+        }
+    }
+
     fn review_with_agent(
         &mut self,
         app: &mut App,

@@ -628,6 +628,50 @@ pub fn draw_waits(
     end
 }
 
+/// A status's own action, as the browser's Cancel or Take over, on a quiet chip after the
+/// status's `words`, from `from` to `edge` on row `y`: only where both fit whole. The chip is
+/// what presses, a step further off under the pointer (#190). Gives it with its left and right,
+/// or None.
+pub fn draw_action(
+    grid: &mut Grid,
+    (from, edge, y): (f32, f32, u16),
+    (words, action): (&str, &str),
+    hover: Option<(u16, u16)>,
+    (theme, measure, one_row): ItemLook,
+) -> Option<(Bounds, (f32, f32))> {
+    let (said, wide) = (
+        measure.width(words, STATUS_FONT),
+        measure.width(action, STATUS_FONT),
+    );
+    if said + wide + STATUS_PAD * 3.0 > edge - from {
+        return None;
+    }
+    let right = edge.min(from + said + STATUS_PAD * 3.0 + wide);
+    let left = right - wide - STATUS_PAD * 2.0;
+    // The foot's own chip height, one row or two, as the chips beside it have: the two rows'
+    // stood 3 px over them on a foot of one (ui-expert, #190).
+    let (top, bottom) = crate::measures::foot_chip(measure, one_row);
+    let chip = Bounds::cells(left, f32::from(y) + top, right - left, bottom - top);
+    let (start, end) = action_cells(left, right);
+    let hovered = hover.is_some_and(|(x, at)| at == y && (start..end).contains(&x));
+    let fill = theme.secondary(theme.status.bg, hovered);
+    grid.panel(chip, 22, Some(fill), None);
+    let ink = (theme.text.fg, false);
+    grid.text_run(
+        (left + STATUS_PAD, f32::from(y)),
+        right,
+        action,
+        ink,
+        STATUS_FONT,
+    );
+    Some((chip, (left, right)))
+}
+
+/// The columns that press an action's chip, from `left` to `right`.
+pub fn action_cells(left: f32, right: f32) -> (u16, u16) {
+    (left.floor().max(0.0) as u16, right.ceil() as u16)
+}
+
 /// The count of problems from column `x` on row `y`: errors' own mark, or warnings' where
 /// there are no errors, then `count`, ending short of `limit`. Its chip, where `spot` gives one
 /// at (`at`, `end`) with what fills it under the pointer. Gives where the words after it start,

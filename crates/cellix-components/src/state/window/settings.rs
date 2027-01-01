@@ -114,9 +114,7 @@ impl Window {
             return false;
         };
         let hover = self.hover;
-        let Some(part) = &mut self.settings else {
-            return false;
-        };
+        let picking = self.choosing_font();
         grid.fill(tabs_area, look.theme.tab);
         // The line under the row, between it and the page, as under the files' tabs.
         let (x, y, w) = (
@@ -125,8 +123,17 @@ impl Window {
             f32::from(tabs_area.w),
         );
         grid.hairline(Bounds::cells(x, y, w, 0.0), look.theme.border);
+        // Desktop has the button in its own bar.
+        let row = if self.foot.framed {
+            self.draw_sidebar_button(grid, look, tabs_area)
+        } else {
+            tabs_area
+        };
+        let Some(part) = &mut self.settings else {
+            return false;
+        };
         // The page's tab, as the frame route draws it (`tabs::draw_page`).
-        let tab = tabs::draw_page(grid, look, tabs_area, NAME, Icon::Settings);
+        let tab = tabs::draw_page(grid, look, row, NAME, Icon::Settings);
         let close = tab.right().saturating_sub(3).max(tab.x);
         let close = Rect::new(close, tab.y, tab.right() - close, 1);
         self.hits.push((close, Hit::Close(SETTINGS)));
@@ -141,7 +148,8 @@ impl Window {
         let names: Vec<&str> = (shown.values.custom_agents.iter())
             .map(String::as_str)
             .collect();
-        let values = Values::sent(&shown.values, &names);
+        let mut values = Values::sent(&shown.values, &names);
+        values.picking = picking;
         (part.page).draw(grid, area, &values, (hover, look.measure), look.theme);
         part.disabled.clone_from(&shown.disabled);
         part.painted = LISTS.map(|list| Some(shown.revision(list)));
@@ -259,6 +267,21 @@ impl Window {
             return Vec::new();
         };
         if part.page.navigate(&control) {
+            return Vec::new();
+        }
+        if matches!(&control, Control::FontFamily | Control::FontSize)
+            && replica.minor >= cellix_wire::settings::FONTS_SINCE
+        {
+            let area = self.settings_area().unwrap_or_default();
+            let Some(part) = &self.settings else {
+                return Vec::new();
+            };
+            let spots = part.page.controls(area);
+            let spot = spots.iter().find(|(_, c)| *c == control).map(|(at, _)| *at);
+            if let (Some(spot), Some(shown)) = (spot, replica.settings.as_ref()) {
+                let font = shown.values.font.clone();
+                self.open_fonts(control, &font, (spot, area.bottom()));
+            }
             return Vec::new();
         }
         let painted = part.painted;
