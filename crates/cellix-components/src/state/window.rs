@@ -1892,6 +1892,14 @@ impl Window {
         if attention {
             said = format!("An agent needs you ({})", self.foot.waiting);
         }
+        if said.is_empty()
+            && !inspecting
+            && over.is_none()
+            && let Some(doc) = self.file().and_then(|id| replica.doc(id))
+            && let Some(words) = doc.problem_words(self.panes[self.focus].view().caret.0)
+        {
+            said = words.to_owned();
+        }
         if said.is_empty() && !inspecting && over == Some(Over::Review) {
             said = self.reviewing_said();
         }
@@ -2881,7 +2889,8 @@ impl Window {
             ..
         } = input
             && !mods.shift
-            && let Some(mut out) = self.tick_page(replica, *x, *y as u16)
+            && let Some(mut out) = (self.tick_page(replica, *x, *y as u16))
+                .or_else(|| self.press_page_row(replica, *x, *y as u16))
         {
             out.extend(self.watch(replica));
             return out;

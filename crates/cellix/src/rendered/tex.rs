@@ -42,7 +42,7 @@ const TABULARS: [&str; 3] = ["tabular", "tabular*", "tabularx"];
 /// Commands whose argument is just text here.
 const TEXT_COMMANDS: [&str; 6] = ["textrm", "textsf", "textsc", "textnormal", "mbox", "text"];
 
-fn env_begin(line: &str) -> Option<&str> {
+pub(super) fn env_begin(line: &str) -> Option<&str> {
     let rest = line.trim_start().strip_prefix("\\begin{")?;
     rest.split_once('}').map(|(name, _)| name)
 }
@@ -71,6 +71,12 @@ pub(super) fn matching(chars: &[char], open: usize) -> Option<usize> {
         i += 1;
     }
     None
+}
+
+/// The picture a line names with `\includegraphics`, as written.
+pub(crate) fn graphic_named(line: &str) -> Option<String> {
+    let (start, end) = argument(line, "includegraphics")?;
+    Some(line.chars().skip(start).take(end - start).collect())
 }
 
 /// Finds `\name{...}` in a line, as the char range of its argument.
@@ -775,7 +781,8 @@ impl Page<'_, '_> {
         context.extras.spans.borrow_mut().push((start, end + 1));
         let open = context.extras.open == Some((start, end + 1));
         let source: Vec<&str> = self.lines[first..=last].iter().map(|(_, l)| *l).collect();
-        let built = context.built(&source.join("\n"), self.width);
+        let piece = (first, &self.lines[first..=last]);
+        let built = context.piece(&source.join("\n"), piece, (self.width, self.rows.len()));
         let shown = matches!(built, Built::Shown(_));
         if open || !shown {
             let lines = &self.lines[first..=last];
@@ -784,6 +791,7 @@ impl Page<'_, '_> {
         match built {
             Built::Shown(figure) => {
                 let at = self.rows.len();
+                context.slot_at(at);
                 let inside = self.lines[(first + 1).min(last)].0;
                 figure_rows(figure, context, (first, inside, end), self.width, self.rows);
                 if open {
@@ -817,10 +825,8 @@ impl Page<'_, '_> {
         let number = self.counters.figures;
         let image = (first..=last).find_map(|i| {
             let line = self.lines[i].1;
-            let (start, end) = argument(line, "includegraphics")?;
-            let chars: Vec<char> = line.chars().collect();
-            let share = cellix_doc::figure::graphics_width(line);
-            Some((chars[start..end].iter().collect::<String>(), share))
+            let named = graphic_named(line)?;
+            Some((i, named, cellix_doc::figure::graphics_width(line)))
         });
         let drawn = (first..=last).find_map(|from| {
             let name = env_begin(self.lines[from].1)?;
@@ -832,8 +838,17 @@ impl Page<'_, '_> {
         if let (None, Some((from, to))) = (&image, drawn) {
             self.drawn(from, to);
         }
-        if let Some((path, share)) = image {
-            let shown = self.context.image(&path, fit_for(share, self.width));
+        if let Some((line, path, share)) = image {
+            let fit = fit_for(share, self.width);
+            let shown = if self.context.extras.held {
+                let source = Source::Graphic {
+                    line: line as u32,
+                    digest: cellix_wire::notebook::digest([path.as_str()]),
+                };
+                (self.context).host_picture(source, fit, self.rows.len())
+            } else {
+                self.context.image(&path, fit)
+            };
             match shown {
                 Some(figure) => {
                     let at = self.lines[first].0 + 1;
@@ -841,7 +856,11 @@ impl Page<'_, '_> {
                     let place = (first, at, end);
                     figure_rows(figure, self.context, place, self.width, self.rows);
                 }
-                None if self.context.measure.in_cells() => {
+                // Its host hasn't said yet whether it's there.
+                None if self.context.measure.in_cells()
+                    || (self.context.extras.held
+                        && self.context.host_note() != Some(figures::Note::Missing)) =>
+                {
                     self.label(&format!("[Image: {path}]"), first)
                 }
                 None => self.label(&format!("Image not found: {path}"), first),

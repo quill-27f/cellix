@@ -12233,3 +12233,16 @@ Reviewed 68 pictures in target/tour-askb-{frame,state}-{cells,pixels}. Both rout
   The test that wanted the count in a wide window's title now wants it at the foot.
 - The Compass test for Stop across another reading changed a number each poll reads again from Settings, so it could wait
   for a reading that never came. It changes the setting now.
+
+## 2027-01-01: LaTeX papers as pages in a state window (#523)
+
+- A paper is laid out in a state window as on frames. The host reads the project and sends its macros, theorems,
+  counters, labels and references (1.107); the window lays the page out from those and the text it holds.
+- Its pictures are found on the host from the paper's own folders. TikZ and other pieces only LaTeX can draw are built
+  there too, and only from lines the file itself has; one LaTeX refuses stays its source, with why.
+- The toolbar has Build PDF and Export. Cite's picker and the build's Log aren't in a state window yet.
+- `markdown_notebooks_and_delimited_data_are_held_pages` said a .tex file wasn't a held page; now it is.
+- Source Control beside Review marks the file Review shows only while its panel is beside it.
+- A citation or reference in a paper goes to its entry or label by Ctrl+press or its menu, in a state window too, and
+  a LaTeX command no longer reads as a file there.
+- The status row says the problem on the caret's line in a state window; its words come with the watched lines (1.107).

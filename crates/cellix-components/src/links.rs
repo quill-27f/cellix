@@ -31,6 +31,20 @@ pub enum PageLink {
     Address(String),
     Beside(String),
     Path(String, Option<usize>),
+    /// A paper's citation or reference, by its key.
+    Key {
+        key: String,
+        label: bool,
+    },
+}
+
+/// What a page's link goes to, as its menu names it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    Web,
+    File,
+    Reference,
+    Label,
 }
 
 impl PageLink {
@@ -54,10 +68,12 @@ impl PageLink {
     }
 
     /// A client can recognise a likely path. Only the host knows whether it exists.
-    pub fn file(&self) -> Option<bool> {
+    pub fn kind(&self) -> Option<Kind> {
         match self {
-            Self::Address(_) => Some(false),
-            Self::Beside(_) => Some(true),
+            Self::Address(_) => Some(Kind::Web),
+            Self::Beside(_) => Some(Kind::File),
+            Self::Key { label: true, .. } => Some(Kind::Label),
+            Self::Key { label: false, .. } => Some(Kind::Reference),
             // A decimal in a data sheet or a Markdown table is not a file
             // extension. An explicit link still names even a numeric file.
             Self::Path(file, None) if file.parse::<f64>().is_ok() => None,
@@ -66,7 +82,7 @@ impl PageLink {
                 || file
                     .rsplit_once('.')
                     .is_some_and(|(stem, end)| !stem.is_empty() && !end.is_empty()))
-            .then_some(true),
+            .then_some(Kind::File),
         }
     }
 }

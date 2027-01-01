@@ -30627,6 +30627,55 @@
     "passes": true
   },
   {
+    "id": "state-paper-page",
+    "milestone": 17,
+    "title": "A LaTeX paper in a state window is laid out as the frames' page (#134, #523)",
+    "test": "a_paper_laid_out_from_what_the_host_says_is_the_frame_routes_page",
+    "passes": true
+  },
+  {
+    "id": "state-paper-pictures",
+    "milestone": 17,
+    "title": "A paper's pictures show in a state window, and what it takes in opens (#134, #523)",
+    "test": "a_state_window_shows_a_papers_picture_and_opens_what_it_takes_in",
+    "passes": true
+  },
+  {
+    "id": "state-paper-tikz",
+    "milestone": 17,
+    "title": "The host draws a paper's TikZ for a state window and says why it can't (#134, #523)",
+    "test": "a_state_window_shows_a_papers_tikz_once_the_host_has_drawn_it",
+    "passes": true
+  },
+  {
+    "id": "state-paper-own-lines",
+    "milestone": 17,
+    "title": "Only lines the file itself has are built for a window (#134, #523)",
+    "test": "a_paper_builds_only_what_its_file_says",
+    "passes": true
+  },
+  {
+    "id": "state-paper-renumbers",
+    "milestone": 17,
+    "title": "A paper's page numbers again when another of its files changes (#134, #523)",
+    "test": "a_papers_page_numbers_again_when_its_project_changes",
+    "passes": true
+  },
+  {
+    "id": "state-paper-citation",
+    "milestone": 17,
+    "title": "A citation in a state window's paper goes to its entry, by Ctrl+press or its menu (#134, #523)",
+    "test": "a_state_windows_citation_goes_to_its_entry",
+    "passes": true
+  },
+  {
+    "id": "state-problem-said",
+    "milestone": 17,
+    "title": "A state window's status row says the problem on the caret's line (#134, #523)",
+    "test": "a_state_windows_status_row_says_the_problem_on_its_line",
+    "passes": true
+  },
+  {
     "id": "state-review-compare",
     "milestone": 17,
     "title": "A state window picks the turn its Review compares with (#134, #521)",

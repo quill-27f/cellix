@@ -6,7 +6,7 @@ use super::{render, worker};
 use crate::App;
 use base64::Engine;
 use cellix_render::Bitmap;
-use cellix_wire::figures::{MAX_WIDTH, MOST, Picture, Shown, Source, Want, Watch};
+use cellix_wire::figures::{MAX_WIDTH, MOST, Note, Picture, Shown, Source, Want, Watch};
 use cellix_wire::state::{Change, ObjectId};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, mpsc};
@@ -17,8 +17,11 @@ const ENCODED: usize = 32 << 20;
 
 #[derive(PartialEq, Eq)]
 enum Input {
-    File(PathBuf),
+    /// The first of these that's there.
+    File(Vec<PathBuf>),
     Printed(String),
+    /// A piece of LaTeX, by where its picture is kept.
+    Drawn(PathBuf, u64),
 }
 
 fn input(app: &App, want: Want, room: &mut usize) -> Option<Input> {
@@ -33,7 +36,31 @@ fn input(app: &App, want: Want, room: &mut usize) -> Option<Input> {
             if image.path.len() > 4096 || cellix_wire::notebook::digest([image.path]) != digest {
                 return None;
             }
-            Some(Input::File(buffer.path()?.parent()?.join(image.path)))
+            Some(Input::File(vec![buffer.path()?.parent()?.join(image.path)]))
+        }
+        Source::Graphic { line, digest } => {
+            let text = buffer.rope().get_line(line as usize)?.to_string();
+            let named = crate::rendered::graphic_named(&text)?;
+            if named.len() > 4096 || cellix_wire::notebook::digest([named.as_str()]) != digest {
+                return None;
+            }
+            // Where LaTeX looks: from the paper's root, then each `\\graphicspath` folder.
+            let paper = app.state_paper(want.id)?;
+            let folders = match paper.project.pictures.as_slice() {
+                [] => vec![paper.path?.parent()?.to_path_buf()],
+                folders => folders.to_vec(),
+            };
+            Some(Input::File(
+                folders.iter().map(|f| f.join(&named)).collect(),
+            ))
+        }
+        Source::Drawn {
+            first,
+            last,
+            digest,
+        } => {
+            let (folder, key) = app.state_drawn(want.id, (first, last), digest)?;
+            Some(Input::Drawn(folder, key))
         }
         Source::Printed {
             cell,
@@ -91,6 +118,17 @@ fn draw(
             }
             (bytes, format)
         }
+        Input::Drawn(_, key) => {
+            let bytes = crate::rendered::read_regular(path?, FILE).ok()?;
+            let bitmap = crate::rendered::built_bitmap(bytes, *key, cell, width)?;
+            let picture = Picture {
+                bitmap: bitmap.id,
+                width: bitmap.width,
+                height: bitmap.height,
+                ink: bitmap.kind == cellix_render::Pixels::Coverage,
+            };
+            return (bitmap.pixels.len() <= room).then_some((picture, bitmap));
+        }
         Input::File(_) => {
             let path = path?;
             let bytes = crate::rendered::read_regular(path, FILE).ok()?;
@@ -144,6 +182,7 @@ fn draw(
             bitmap: bitmap.id,
             width,
             height,
+            ink: false,
         },
         bitmap,
     ))
@@ -168,12 +207,27 @@ fn sized(image: image::RgbaImage, room: usize) -> Option<(Picture, Bitmap)> {
             bitmap: bitmap.id,
             width,
             height,
+            ink: false,
         },
         bitmap,
     ))
 }
 
-type Answer = Vec<Option<(Picture, Bitmap)>>;
+/// Why there's no picture for `input`, whose file is at `path` if it has one.
+fn why(input: &Input, path: Option<&Path>) -> Option<Note> {
+    use crate::snippets::State;
+    match (input, path) {
+        (Input::Drawn(folder, key), _) => Some(match crate::snippets::state(folder, *key) {
+            State::Missing => Note::Drawing,
+            State::Failed(said) | State::Stopped(said) => Note::Failed(said),
+            State::Ready(_) => Note::Failed("its picture couldn't be read".into()),
+        }),
+        (Input::File(_), None) => Some(Note::Missing),
+        _ => None,
+    }
+}
+
+type Answer = Vec<Result<(Picture, Bitmap), Option<Note>>>;
 type Slot<T> = Arc<Mutex<Option<T>>>;
 
 struct Worker {
@@ -212,10 +266,14 @@ impl Worker {
                         .inputs
                         .iter()
                         .map(|(_, source)| {
-                            let Input::File(named) = source.as_ref()? else {
-                                return None;
+                            let path = match source.as_ref()? {
+                                Input::File(named) => {
+                                    named.iter().find_map(|named| project(&req.root, named))?
+                                }
+                                // Comes, or says why it can't, as LaTeX finishes.
+                                Input::Drawn(folder, key) => crate::snippets::kept(folder, *key)?,
+                                Input::Printed(_) => return None,
                             };
-                            let path = project(&req.root, named)?;
                             let stamp = worker::stamp(&path)?;
                             Some((path, stamp))
                         })
@@ -250,7 +308,8 @@ impl Worker {
                             draw(input.as_ref()?, path, *width, req.cell, share)
                         })
                         .flatten();
-                        answer.push(result);
+                        let why = || why(input.as_ref()?, path);
+                        answer.push(result.ok_or_else(why));
                     }
                     if answer.len() == req.inputs.len() {
                         last = Some((req.clone(), answer.clone()));
@@ -383,7 +442,11 @@ impl Pages {
             ready.take();
             return;
         }
-        let cost = 64 + answer.len() * 64;
+        let said = |entry: &Result<_, Option<Note>>| match entry {
+            Err(Some(Note::Failed(why))) => why.len(),
+            _ => 0,
+        };
+        let cost = 64 + answer.len() * 64 + answer.iter().map(said).sum::<usize>();
         if *budget < cost {
             self.owed = true;
             return;
@@ -391,17 +454,24 @@ impl Pages {
         *budget -= cost;
         let (request, answer) = ready.take().unwrap();
         self.visible.clear();
-        let pictures = answer
-            .into_iter()
-            .map(|entry| {
-                let (picture, bitmap) = entry?;
-                self.visible.push(bitmap);
-                Some(picture)
+        let mut notes = Vec::new();
+        let pictures = (0..)
+            .zip(answer)
+            .map(|(at, entry)| match entry {
+                Ok((picture, bitmap)) => {
+                    self.visible.push(bitmap);
+                    Some(picture)
+                }
+                Err(note) => {
+                    notes.extend(note.map(|note| (at, note)));
+                    None
+                }
             })
             .collect();
         changes.push(Change::Figures(Shown {
             generation: request.generation,
             pictures,
+            notes,
         }));
     }
 }

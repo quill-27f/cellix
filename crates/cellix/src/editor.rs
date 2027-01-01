@@ -317,6 +317,8 @@ pub struct Editor {
     pub quoted: RefCell<Vec<(usize, usize)>>,
     /// The paper this file belongs to, and the revision it was read at.
     project: RefCell<Option<(u64, Rc<Project>)>>,
+    /// What the host said of it, where the page is laid out from text alone.
+    held_paper: Option<Rc<Project>>,
     show_preamble: bool,
     measure: Rc<dyn Measure>,
     registry: Rc<Registry>,
@@ -722,6 +724,7 @@ impl Editor {
             wanted: RefCell::default(),
             quoted: RefCell::default(),
             project: RefCell::new(None),
+            held_paper: None,
             show_preamble: false,
             measure,
             registry,
@@ -1344,6 +1347,61 @@ impl Editor {
         project
     }
 
+    /// The paper this file belongs to, where it is one.
+    pub(crate) fn paper(&self) -> Option<Rc<Project>> {
+        if self.dialect() != Dialect::Latex {
+            return None;
+        }
+        // Asked for on every batch: its text is read only where the project is to be.
+        if let Some((revision, project)) = self.project.borrow().as_ref()
+            && (self.buffer.is_dirty() || *revision == self.buffer.revision())
+        {
+            return Some(project.clone());
+        }
+        Some(self.project(&self.buffer.rope().to_string()))
+    }
+
+    /// Where the picture of the piece of LaTeX on these lines is kept, by its key, for a window
+    /// that holds only the text. It's built from what this file says there, never from words
+    /// of the window's, and asked for here where it hasn't been.
+    pub(crate) fn drawn_piece(
+        &self,
+        (first, last): (usize, usize),
+        digest: u64,
+    ) -> Option<(PathBuf, u64)> {
+        let rope = self.buffer.rope();
+        if first > last || last >= rope.len_lines() || rope.len_bytes() > 256 << 10 {
+            return None;
+        }
+        let lines: Vec<String> = (first..=last)
+            .map(|line| {
+                rope.line(line)
+                    .to_string()
+                    .trim_end_matches(['\n', '\r'])
+                    .into()
+            })
+            .collect();
+        if cellix_wire::notebook::digest(lines.iter().map(String::as_str)) != digest {
+            return None;
+        }
+        let (setup, body) = match self.dialect() {
+            Dialect::Latex => (self.paper()?.setup.clone(), rendered::paper_piece(&lines)?),
+            Dialect::Markdown => (Vec::new(), rendered::fenced_piece(&lines)?),
+            Dialect::Data(_) => return None,
+        };
+        let folder = self.built.clone()?;
+        let piece = Snippet::new(cellix_doc::latex::standalone(&setup, &body));
+        let key = piece.key;
+        use crate::snippets::State;
+        if matches!(
+            crate::snippets::state(&folder, key),
+            State::Missing | State::Stopped(_)
+        ) {
+            self.wanted.borrow_mut().push(piece);
+        }
+        Some((folder, key))
+    }
+
     /// Words in the document, and in the selection when there is one. A paper split over
     /// `\input` files counts whole, from its root, and the last says it did; any of its files
     /// open in `others` counts as edited there, saved or not. Counted once a revision.
@@ -1453,6 +1511,12 @@ impl Editor {
         rows.get(row)?.target.clone()
     }
 
+    /// What the host said of the paper a held page is.
+    pub(crate) fn tell_paper(&mut self, paper: Option<Rc<Project>>) {
+        self.held_paper = paper;
+        self.forget_page();
+    }
+
     /// Shows or hides a paper's preamble.
     pub fn toggle_preamble(&mut self) {
         self.show_preamble = !self.show_preamble;
@@ -1499,8 +1563,13 @@ impl Editor {
         let dialect = self.dialect();
         let extras = Extras {
             dialect,
-            project: (dialect == Dialect::Latex && !self.held).then(|| self.project(text)),
-            file: path,
+            project: match dialect {
+                Dialect::Latex if self.held => self.held_paper.clone(),
+                Dialect::Latex => Some(self.project(text)),
+                _ => None,
+            },
+            // A held page's is a name alone: nothing is opened by it.
+            file: self.buffer.path(),
             held: self.held,
             preamble: self.show_preamble,
             open,
@@ -1618,11 +1687,20 @@ impl Editor {
         &self,
         slot: cellix_wire::figures::Slot,
         picture: Option<cellix_wire::figures::Picture>,
+        note: Option<cellix_wire::figures::Note>,
     ) {
         let mut library = self.library.borrow_mut();
-        if library.held.get(&slot) == picture.as_ref() {
+        if library.held.get(&slot) == picture.as_ref() && library.notes.get(&slot) == note.as_ref()
+        {
             return;
         }
+        if library.notes.len() >= 512 {
+            library.notes.clear();
+        }
+        match note {
+            Some(note) => library.notes.insert(slot, note),
+            None => library.notes.remove(&slot),
+        };
         if let Some(picture) = picture {
             if library.held.len() >= 512 {
                 library.held.clear();
@@ -5248,7 +5326,17 @@ impl Editor {
         if let Some(address) = crate::rendered::link_at(text.trim_end(), column) {
             return Some(PageLink::from_address(address));
         }
+        let latex = self.dialect() == Dialect::Latex;
+        // A press on what a citation or a reference prints goes to its entry or its label.
+        if latex && let Some((slot, key)) = cellix_doc::latex::key_under(&text, column) {
+            let label = slot == cellix_doc::latex::Slot::Ref;
+            return Some(PageLink::Key { key, label });
+        }
         let (file, line) = cellix_components::links::place_in(text.trim_end(), column)?;
+        // A command and its braces read as a path with a backslash in it.
+        if latex && file.contains(['\\', '{', '}']) {
+            return None;
+        }
         Some(PageLink::Path(file, line))
     }
 
@@ -5876,9 +5964,12 @@ impl Editor {
         if self.dark.replace(dark) != dark {
             self.forget_page();
             let mut library = self.library.borrow_mut();
-            let held = std::mem::take(&mut library.held);
+            let (held, notes) = (
+                std::mem::take(&mut library.held),
+                std::mem::take(&mut library.notes),
+            );
             *library = Library::default();
-            library.held = held;
+            (library.held, library.notes) = (held, notes);
         }
         if self.rendered {
             self.draw_page(grid, area, theme, focused, marks);

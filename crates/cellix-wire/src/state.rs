@@ -888,6 +888,8 @@ pub enum Object {
     TodosDoing(u32),
     /// What the cells of a watched notebook printed (1.107).
     Notebook(crate::notebook::Cells),
+    /// What a watched paper's page needs beside its text (1.107).
+    Paper(Box<crate::paper::Paper>),
     Preview {
         head: Box<crate::preview::Head>,
         fills: Vec<crate::preview::Fill>,
@@ -1072,6 +1074,15 @@ pub enum Change {
     TodosDoing(u32),
     /// The cells of a watched notebook that changed (1.107).
     Notebook(crate::notebook::Cells),
+    /// The same of a watched paper, as it is now (1.107).
+    Paper(Box<crate::paper::Paper>),
+    /// What the first problem on each watched line says, for the status row, in the place of
+    /// those sent before (1.107).
+    ProblemWords {
+        id: ObjectId,
+        revision: u64,
+        words: Vec<(u32, String)>,
+    },
     Outline(OutlineList),
     Reviewers(Reviewers),
     Worktree(WorktreeInfo),

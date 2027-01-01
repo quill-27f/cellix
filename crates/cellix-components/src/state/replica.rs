@@ -117,12 +117,16 @@ pub struct Doc {
     /// lines held, so the server, which knows what it sent, knows what's kept.
     colours: BTreeMap<u32, Vec<Run>>,
     diagnostics: Vec<ProblemMark>,
+    /// What the first problem on a watched line says (1.107).
+    problem_words: Vec<(u32, String)>,
     /// How watched lines differ from the last commit (1.107).
     edited: BTreeMap<u32, Edited>,
     /// Where Find found its words, as the server last said (1.33).
     pub searched: Option<Searched>,
     /// A notebook's kernel, and what its cells printed (1.107). None for any other file.
     pub notebook: Option<Rc<Notebook>>,
+    /// What a paper's page needs beside its text (1.107). None for any other file.
+    pub paper: Option<Rc<cellix_wire::paper::Paper>>,
 }
 
 /// What Find found in a document at a revision, or why a regular expression found nothing.
@@ -144,9 +148,11 @@ impl Doc {
             ranges: Vec::new(),
             colours: BTreeMap::new(),
             diagnostics: Vec::new(),
+            problem_words: Vec::new(),
             edited: BTreeMap::new(),
             searched: None,
             notebook: None,
+            paper: None,
         }
     }
 
@@ -178,6 +184,12 @@ impl Doc {
         let first = marks.partition_point(|m| m.line < line);
         let last = marks.partition_point(|m| m.line <= line);
         &marks[first..last]
+    }
+
+    /// What the first problem on this logical line says.
+    pub fn problem_words(&self, line: u32) -> Option<&str> {
+        let (_, words) = self.problem_words.iter().find(|(at, _)| *at == line)?;
+        Some(words)
     }
 
     /// How line `line` is coloured: runs by byte within it, none until they come.
@@ -531,6 +543,7 @@ impl Doc {
         let bytes = self.head.bytes - remove + insert.len() as u64;
         // An optimistic edit cannot use the previous revision's positions.
         self.diagnostics.clear();
+        self.problem_words.clear();
         self.move_edited(at, lines, insert);
         self.move_colours(at, remove, lines, insert);
         if at == 0 && end == self.head.bytes {
@@ -982,6 +995,15 @@ impl Replica {
                             ids: vec![id],
                             why: "Cells of a notebook that isn't here".into(),
                         })?;
+                }
+                Object::Paper(told) => {
+                    let id = told.id;
+                    let doc = docs.iter_mut().find(|(held, _)| *held == id);
+                    let (_, doc) = doc.ok_or_else(|| Problem::Resync {
+                        ids: vec![id],
+                        why: "A paper that isn't here".into(),
+                    })?;
+                    doc.paper = Some(Rc::new(*told));
                 }
                 Object::Compass(shown) => {
                     if self.minor >= cellix_wire::compass::SIDEBAR_SINCE
@@ -1459,6 +1481,20 @@ impl Replica {
                         }
                     }
                 }
+                Change::ProblemWords {
+                    id,
+                    revision,
+                    words,
+                } => {
+                    if let Some(doc) = staged(&mut work, &self.docs, id)
+                        && doc.head.revision == revision
+                    {
+                        doc.problem_words = words;
+                        if !applied.docs.contains(&id) {
+                            applied.docs.push(id);
+                        }
+                    }
+                }
                 Change::Edited {
                     id,
                     revision,
@@ -1498,6 +1534,15 @@ impl Replica {
                     if let Some(doc) = staged(&mut work, &self.docs, id) {
                         doc.take_cells(told)
                             .ok_or_else(|| bad(id, "notebook cells not held"))?;
+                        if !applied.docs.contains(&id) {
+                            applied.docs.push(id);
+                        }
+                    }
+                }
+                Change::Paper(told) => {
+                    let id = told.id;
+                    if let Some(doc) = staged(&mut work, &self.docs, id) {
+                        doc.paper = Some(Rc::new(*told));
                         if !applied.docs.contains(&id) {
                             applied.docs.push(id);
                         }

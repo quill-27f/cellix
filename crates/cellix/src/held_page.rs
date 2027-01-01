@@ -12,15 +12,17 @@ use cellix_components::panels::SYMBOLS;
 use cellix_components::theme::Theme;
 use cellix_core::diagram::TEMPLATES;
 use cellix_core::{Buffer, Rope, Selection};
+use cellix_doc::latex::{Counters, Macro, Project, Theorem};
 use cellix_doc::notebook::{Cells, Output, Shown};
 use cellix_input::{Command, Format};
 use cellix_lang::Registry;
 use cellix_render::{Grid, Measure, Rect};
 use cellix_review::LineChange;
 use cellix_wire::notebook::{Cell, Kind, digest};
+use cellix_wire::paper::{self, Paper};
 
 use crate::editor::{Editor, Marks};
-use crate::rendered::Dialect;
+use crate::rendered::{Dialect, Target};
 
 thread_local! {
     /// The grammars a block of code is coloured by, compiled the first time one is.
@@ -40,11 +42,7 @@ impl Documents for HeldPages {
     }
 
     fn opens(&self, name: &str) -> bool {
-        // Papers still need the host's typesetting and project.
-        matches!(
-            Dialect::of(Path::new(name)),
-            Some(Dialect::Markdown | Dialect::Data(_))
-        )
+        Dialect::of(Path::new(name)).is_some()
     }
 
     fn writing(&self, name: &str) -> bool {
@@ -97,9 +95,60 @@ impl Cells for Told {
     }
 }
 
+/// The project the layout reads, from what the host said of it. Its files are named from this
+/// one's folder, and none is opened by it.
+fn project(paper: &Paper, name: &Path) -> Project {
+    let counters = |c: &paper::Counters| Counters {
+        algorithms: c.algorithms as usize,
+        sections: c.sections.map(|n| n as usize),
+        equations: c.equations as usize,
+        figures: c.figures as usize,
+        tables: c.tables as usize,
+        theorems: (c.theorems.iter())
+            .map(|(name, n)| (name.clone(), *n as usize))
+            .collect(),
+        appendix: c.appendix,
+    };
+    Project {
+        macros: (paper.macros.iter())
+            .map(|m| {
+                let made = Macro {
+                    name: m.name.clone(),
+                    arguments: m.arguments as usize,
+                    body: m.body.clone(),
+                };
+                (m.name.clone(), made)
+            })
+            .collect(),
+        theorems: (paper.theorems.iter())
+            .map(|t| {
+                let made = Theorem {
+                    title: t.title.clone(),
+                    counter: t.counter.clone(),
+                    numbered: t.numbered,
+                };
+                (t.name.clone(), made)
+            })
+            .collect(),
+        labels: paper.labels.iter().cloned().collect(),
+        starts: (paper.start.iter())
+            .map(|start| (name.to_path_buf(), counters(start)))
+            .collect(),
+        after: (paper.after.iter())
+            .map(|(file, end)| (PathBuf::from(file), counters(end)))
+            .collect(),
+        citations: paper.citations.iter().cloned().collect(),
+        references: paper.references.iter().cloned().collect(),
+        style: paper.style.clone(),
+        cited: paper.cited.clone(),
+        ..Project::default()
+    }
+}
+
 struct HeldPage {
     name: PathBuf,
     notebook: Option<Rc<Notebook>>,
+    paper: Option<Rc<Paper>>,
     measure: Rc<dyn Measure>,
     editor: Editor,
     /// The lines with open comments, counting from one.
@@ -142,6 +191,7 @@ impl HeldPage {
         Self {
             name,
             notebook: None,
+            paper: None,
             comments: Vec::new(),
             measure,
             editor,
@@ -162,6 +212,8 @@ impl HeldPage {
     fn tell(&mut self) {
         let told = self.notebook.clone().map(|book| Rc::new(Told(book)) as _);
         self.editor.tell_cells(told);
+        let project = (self.paper.as_ref()).map(|paper| Rc::new(project(paper, &self.name)));
+        self.editor.tell_paper(project);
     }
 
     /// What `make` changes, for the window to send.
@@ -221,6 +273,27 @@ impl Document for HeldPage {
         if !same {
             self.notebook = notebook.cloned();
             self.tell();
+        }
+    }
+
+    fn set_paper(&mut self, paper: Option<&Rc<Paper>>) {
+        let same = match (&self.paper, paper) {
+            (Some(held), Some(new)) => Rc::ptr_eq(held, new),
+            (held, new) => held.is_none() && new.is_none(),
+        };
+        if !same {
+            self.paper = paper.cloned();
+            self.tell();
+        }
+    }
+
+    fn press_row(&mut self, area: Rect, y: u16) -> Option<Option<String>> {
+        match self.editor.row_target(area, y)? {
+            Target::File(path) => Some(Some(path.to_str()?.to_string())),
+            Target::Preamble => {
+                self.editor.toggle_preamble();
+                Some(None)
+            }
         }
     }
 
@@ -303,8 +376,9 @@ impl Document for HeldPage {
         &mut self,
         slot: cellix_wire::figures::Slot,
         picture: Option<cellix_wire::figures::Picture>,
+        note: Option<cellix_wire::figures::Note>,
     ) {
-        self.editor.held_picture(slot, picture);
+        self.editor.held_picture(slot, picture, note);
     }
 
     fn commented(&mut self, lines: &[u64]) {
@@ -344,8 +418,8 @@ impl Document for HeldPage {
         self.editor.caret_cell(area)
     }
 
-    fn file_link(&self, byte: u64) -> Option<bool> {
-        self.editor.page_link(self.char(byte))?.file()
+    fn link_kind(&self, byte: u64) -> Option<cellix_components::links::Kind> {
+        self.editor.page_link(self.char(byte))?.kind()
     }
 
     fn checkbox(&self, area: Rect, x: f32, y: u16) -> Option<u64> {
@@ -555,7 +629,7 @@ mod tests {
             ("README.md", true),
             ("a.markdown", true),
             ("main.rs", false),
-            ("paper.tex", false),
+            ("paper.tex", true),
             ("run.ipynb", true),
             ("data.csv", true),
             ("data.tsv", true),
