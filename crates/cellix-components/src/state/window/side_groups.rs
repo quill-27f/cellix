@@ -287,7 +287,7 @@ impl Window {
             if let Some(part) = (self.programs.iter()).find(|p| Some(p.id) == shown) {
                 let body = self.side.program_rect(area, r);
                 let from = grid.painted_so_far();
-                part.draw(look, replica, body, group.focused, grid);
+                self.draw_program(look, replica, (part, body), group.focused, grid);
                 if (replica.program(part.id)).is_some_and(|p| p.head.conversation.is_none()) {
                     let ground = look.theme.sidebar.bg;
                     crate::measures::inset_program(grid, body, from, ground, look.measure);

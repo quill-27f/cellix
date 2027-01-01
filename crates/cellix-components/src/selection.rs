@@ -227,6 +227,11 @@ impl Chips<'_> {
 
 pub struct Layout<'a>(pub &'a dyn Measure);
 
+/// The columns of the two buttons by selected output, which name no keys: a key there is the
+/// program's.
+const OUTPUT_COMMENT: u16 = 10;
+const OUTPUT_ASK: u16 = 6;
+
 impl Layout<'_> {
     /// The columns a button by a selection takes for its words: a column either side where
     /// every letter is a cell, and the room every button has where they're measured.
@@ -481,5 +486,150 @@ impl Layout<'_> {
             along,
             tall,
         })
+    }
+}
+
+impl Layout<'_> {
+    /// How far a line of a program's words reaches over and under its row's middle, in rows:
+    /// on cells, the whole row.
+    fn output_reach(&self) -> (f32, f32) {
+        if self.0.in_cells() {
+            return (0.5, 0.5);
+        }
+        let letters = cellix_render::INTERFACE_SIZE / self.0.row_air().max(1.0);
+        (ASCENT * letters, DESCENT * letters)
+    }
+
+    /// The pair by what's selected of a program's output, `rows` of it on `screen`, from
+    /// `from` to `to` there: over the selection's first row or under its last where the row
+    /// is clear, or past the end of that row's text; failing both, after the end of the
+    /// selection's own last row. Only output that leaves no such room has them over the end
+    /// of the row above.
+    pub fn output_bar(
+        &self,
+        (screen, rows): (Rect, &[String]),
+        (from, to): ((u16, u16), (u16, u16)),
+        asks: bool,
+    ) -> Bar {
+        let width = OUTPUT_COMMENT + OUTPUT_ASK;
+        // Whole rows are selected to the pane's edge, and part of one row ends where it ends.
+        let furthest = screen.right().saturating_sub(width + 1).max(screen.x);
+        let wanted = if from.1 == to.1 {
+            (screen.x + to.0 + 1)
+                .saturating_sub(width)
+                .clamp(screen.x, furthest)
+        } else {
+            furthest
+        };
+        // Where on a row the buttons stand clear of its text, with a cell of air before them.
+        let clear = |row: u16| -> Option<u16> {
+            let text: Vec<char> = rows.get(row as usize)?.chars().collect();
+            let before = (wanted - screen.x).saturating_sub(1) as usize;
+            let mut under = text.iter().skip(before).take(width as usize + 1);
+            if under.all(|c| *c == ' ') {
+                return Some(wanted);
+            }
+            let after = screen.x + text.len() as u16 + 1;
+            (after <= furthest).then_some(after)
+        };
+        // What's drawn about a row of the output and the rows by it: its words, and the
+        // selection, whole rows between its first and last.
+        let (up, down) = self.output_reach();
+        let inks_near = |row: u16| -> Vec<Ink> {
+            let mut inks = Vec::new();
+            for near in -2i32..=2 {
+                let Ok(at) = u16::try_from(i32::from(row) + near) else {
+                    continue;
+                };
+                let lower = |ink: Ink| ink.lower(near as f32);
+                // Each word on its own, as `clear` looks between them.
+                let text: Vec<char> =
+                    (rows.get(usize::from(at))).map_or_else(Vec::new, |r| r.chars().collect());
+                let x = f32::from(screen.x);
+                let mut column = 0;
+                while column < text.len() {
+                    if text[column].is_whitespace() {
+                        column += 1;
+                        continue;
+                    }
+                    let end = (column..text.len())
+                        .find(|c| text[*c].is_whitespace())
+                        .unwrap_or(text.len());
+                    inks.push(lower(Ink {
+                        across: (x + column as f32, x + end as f32),
+                        down: (0.5 - up, 0.5 + down),
+                    }));
+                    column = end;
+                }
+                if (from.1..=to.1).contains(&at) {
+                    let start = if at == from.1 { from.0 } else { 0 };
+                    let end = if at == to.1 { to.0 + 1 } else { screen.w };
+                    let x = f32::from(screen.x);
+                    inks.push(lower(Ink {
+                        across: (x + f32::from(start), x + f32::from(end)),
+                        down: (0.0, 1.0),
+                    }));
+                }
+            }
+            inks
+        };
+        let width_cells = f32::from(width);
+        // As a page's: their foot 12 px over the selection, or their top 12 px under it, where
+        // the rows by it are clear, and in the middle of a gap too small for that.
+        let serves = |row: u16| match row {
+            row if row < from.1 => Some(Serves::Under),
+            row if row > to.1 => Some(Serves::Over),
+            _ => None,
+        };
+        let lifted = |(x, row): (u16, u16)| {
+            let span = (f32::from(x), f32::from(x) + width_cells);
+            Some((x, row, self.bar_top(&inks_near(row), span, serves(row))?))
+        };
+        let above = from.1.checked_sub(1);
+        let below = Some(to.1 + 1).filter(|row| *row < screen.h);
+        let candidates: Vec<(u16, u16)> = [above, below, Some(to.1)]
+            .into_iter()
+            .flatten()
+            .filter_map(|row| Some((clear(row)?, row)))
+            .collect();
+        let (tall, _) = self.bar_room();
+        let (x, row, lift) = match candidates.iter().copied().find_map(lifted) {
+            Some((x, row, top)) => (x, row, (1.0 - tall) / 2.0 - top),
+            None => {
+                let (x, row) = candidates
+                    .first()
+                    .copied()
+                    .unwrap_or((wanted, above.or(below).unwrap_or(to.1)));
+                // Over output with no room anywhere, still 12 px from the selection: in its
+                // row's middle it stood 6 px over it (108-terminal-ask).
+                let air = self.bar_air();
+                let top = match serves(row) {
+                    Some(Serves::Under) if air > 0.0 => 1.0 - air - tall,
+                    Some(Serves::Over) if air > 0.0 => air,
+                    _ => (1.0 - tall) / 2.0,
+                };
+                (x, row, (1.0 - tall) / 2.0 - top)
+            }
+        };
+        let y = screen.y + row;
+        // At the selection's end, the box's edge is the end of its cells, where the
+        // selection's is, and not the chip's side inside them.
+        let at_end = x == wanted && (from.1 != to.1 || wanted > screen.x);
+        let along = if at_end && !self.0.in_cells() {
+            CHIP_SIDE
+        } else {
+            0.0
+        };
+        Bar {
+            labels: Labels {
+                comment: "Comment".into(),
+                ask: asks.then(|| "Ask".into()),
+            },
+            comment: Rect::new(x, y, OUTPUT_COMMENT, 1),
+            ask: Rect::new(x + OUTPUT_COMMENT, y, OUTPUT_ASK, 1),
+            lift,
+            along,
+            tall: SELECTION_CHIP.1,
+        }
     }
 }

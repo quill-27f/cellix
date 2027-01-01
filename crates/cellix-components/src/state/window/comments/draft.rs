@@ -30,6 +30,11 @@ enum Source {
         from: u64,
         to: u64,
     },
+    /// Output selected in a program's tab.
+    Output {
+        id: u64,
+        output: cellix_wire::ask::Output,
+    },
     /// A place on a PDF's page.
     Page {
         id: u64,
@@ -53,6 +58,7 @@ impl Writing {
             Source::Card(card, _) => Some(card),
             Source::File { .. }
             | Source::Page { .. }
+            | Source::Output { .. }
             | Source::Detached(_)
             | Source::Recommendation(_) => None,
         }
@@ -251,17 +257,49 @@ impl Window {
             Err(why) => self.said = Some(why.into()),
             Ok(writing) => {
                 self.drop_pdf_pick();
-                self.show_panel(Panel::Comments);
-                self.side.focused = true;
-                self.comments.lit = None;
-                self.comments.words = None;
-                self.comments.undo_keys = false;
-                self.comments.reveal = true;
-                self.comments.draft_number += 1;
-                self.comments.can_attach = true;
-                self.comments.writing = Some(writing);
+                self.write_new(writing);
             }
         }
+        Vec::new()
+    }
+
+    /// Opens the field of a new comment.
+    fn write_new(&mut self, writing: Writing) {
+        self.show_panel(Panel::Comments);
+        self.side.focused = true;
+        self.comments.lit = None;
+        self.comments.words = None;
+        self.comments.undo_keys = false;
+        self.comments.reveal = true;
+        self.comments.draft_number += 1;
+        self.comments.can_attach = true;
+        self.comments.writing = Some(writing);
+    }
+
+    /// On output selected in a program's tab. The server finds the command that printed it
+    /// and the places it names.
+    pub(in crate::state::window) fn comment_on_output(
+        &mut self,
+        (id, tab): (u64, String),
+        output: cellix_wire::ask::Output,
+    ) -> Vec<Out> {
+        let whole = output.text.trim();
+        let first = whole.lines().next().unwrap_or_default().trim();
+        let mut draft = Draft::on_file(String::new(), 0, first.to_owned());
+        if whole.contains('\n') {
+            draft.selection = whole.to_owned();
+        }
+        draft.about = Some(About::Output {
+            tab,
+            command: String::new(),
+            places: Vec::new(),
+        });
+        self.write_new(Writing {
+            source: Source::Output { id, output },
+            draft,
+            pending: None,
+            stale: false,
+        });
         Vec::new()
     }
 
@@ -431,7 +469,7 @@ impl Window {
             .comments
             .writing
             .as_ref()
-            .is_some_and(|w| !matches!(w.source, Source::File { .. }));
+            .is_some_and(|w| !matches!(w.source, Source::File { .. } | Source::Output { .. }));
         self.stop_writing();
         if held && replica.minor >= cellix_wire::comments::DRAFT_SINCE {
             return self.draft_action(
@@ -539,6 +577,15 @@ impl Window {
                 };
                 self.serial += 1;
                 vec![self.send(*id, *revision, cellix_wire::state::Action::AddComment(new))]
+            }
+            Source::Output { id, output } => {
+                let action = cellix_wire::state::Action::CommentOutput {
+                    output: output.clone(),
+                    text: text.clone(),
+                    kind: writing.draft.kind.clone(),
+                };
+                self.serial += 1;
+                vec![self.send(*id, 0, action)]
             }
             Source::Page {
                 id,

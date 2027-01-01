@@ -45,6 +45,8 @@ pub struct Finding {
     /// has found again after it, the bar goes to the first match from this place on, as the
     /// frame route's goes on to the next.
     replaced: Option<(u64, (u32, usize))>,
+    /// How many were found, where it looks through a program of the side pane, `id`.
+    pub(super) output: Option<usize>,
 }
 
 impl Finding {
@@ -56,7 +58,8 @@ impl Finding {
 
     /// What the bar's count says.
     pub fn count(&self) -> String {
-        find::count_of(self.current, self.matches.len(), self.invalid.is_some())
+        let count = self.output.unwrap_or(self.matches.len());
+        find::count_of(self.current, count, self.invalid.is_some())
     }
 }
 
@@ -65,6 +68,19 @@ impl Window {
     /// words where they're on one line, as the frame route's opens. Pressed again while it
     /// shows, its words are selected, so typing replaces them.
     pub(super) fn open_find(&mut self, replica: &Replica) -> Vec<Out> {
+        if self.side.focused && self.side.active.is_some() {
+            return self.find_in_output(replica);
+        }
+        // One over the side pane's program gives way to the file's.
+        let mut out = match self.over_output() {
+            Some(_) => self.close_find(replica),
+            None => Vec::new(),
+        };
+        out.extend(self.find_in_file(replica));
+        out
+    }
+
+    fn find_in_file(&mut self, replica: &Replica) -> Vec<Out> {
         let Some(id) = self.file() else {
             return Vec::new();
         };
@@ -215,6 +231,7 @@ impl Window {
             finding.asked = serial;
             finding.fresh = changed && !query.is_empty();
             if query.is_empty() || changed {
+                finding.output = finding.output.map(|_| 0);
                 finding.matches.clear();
                 finding.current = 0;
                 finding.invalid = None;
@@ -225,9 +242,22 @@ impl Window {
 
     /// Closes the bar, and the server stops looking.
     pub(super) fn close_find(&mut self, replica: &Replica) -> Vec<Out> {
+        let program = self.over_output();
         let Some(finding) = self.finding.take() else {
             return Vec::new();
         };
+        if let Some(id) = program {
+            if let Some(part) = self.programs.iter_mut().find(|p| p.id == id) {
+                part.leave_found();
+            }
+            // One that closed has nothing to stop.
+            let shown = replica.program(id).is_some() && finding.sent.is_some();
+            return if shown {
+                self.act_on(replica, id, stop())
+            } else {
+                Vec::new()
+            };
+        }
         match finding.sent {
             Some((id, ..)) if self.panes.iter().any(|p| p.doc == Some(id)) => {
                 self.act_on(replica, id, stop())
@@ -238,6 +268,14 @@ impl Window {
 
     /// The bar looks through whichever file is in front, and closes with the last.
     pub(super) fn follow_find(&mut self, replica: &Replica) -> Vec<Out> {
+        if let Some(id) = self.over_output() {
+            // With the tab it looks through out of view, it closes.
+            return if self.output_area().is_some() && replica.program(id).is_some() {
+                self.search(replica)
+            } else {
+                self.close_find(replica)
+            };
+        }
         let active = self.active();
         if self.finding.is_some()
             && active.is_some_and(|id| {
@@ -272,6 +310,10 @@ impl Window {
     /// Takes the matches a batch brought for the bar's file, once the server has taken the
     /// search they answer.
     pub(super) fn found(&mut self, replica: &Replica, applied: &Applied) {
+        if let Some(id) = self.over_output() {
+            self.found_output(replica, applied, id);
+            return;
+        }
         let hidden = self.over().is_some();
         let Some(finding) = &mut self.finding else {
             return;
@@ -329,7 +371,22 @@ impl Window {
         }
     }
 
-    fn step_find(&mut self, by: isize) {
+    fn step_find(&mut self, replica: &mut Replica, by: isize) {
+        if let Some(id) = self.over_output() {
+            let Some(body) = self.output_area() else {
+                return;
+            };
+            let cells = self.program_cells(replica, id, body);
+            if let Some(part) = self.programs.iter_mut().find(|p| p.id == id) {
+                // What it then shows is watched with the rest, after the input.
+                part.step_found(replica, cells, by > 0);
+                let now = part.found_now(replica);
+                if let Some(finding) = &mut self.finding {
+                    (finding.output, finding.current) = (Some(now.0), now.1);
+                }
+            }
+            return;
+        }
         if let Some(finding) = &mut self.finding {
             let count = finding.matches.len() as isize;
             if count > 0 {
@@ -343,6 +400,10 @@ impl Window {
     /// route's stands in the file. None while a page hides the file.
     pub(super) fn find_area(&self) -> Option<Rect> {
         self.finding.as_ref()?;
+        if self.over_output().is_some() {
+            // It ends where the pane's lists' words do, two columns in.
+            return Some(find::bar_area(self.output_screen()?, 2, false));
+        }
         self.file()?;
         let pane = *self.layout().panes.get(self.focus)?;
         let replacing = self.finding.as_ref()?.find.replace.is_some();
@@ -353,6 +414,9 @@ impl Window {
         let (Some(finding), Some(area)) = (&self.finding, self.find_area()) else {
             return;
         };
+        if let Some(screen) = self.output_screen().filter(|_| finding.output.is_some()) {
+            find::clear_beside(grid, screen, area, look.theme);
+        }
         let count = finding.count();
         let mut find = &finding.find;
         // Its fields show the caret only while it has the keyboard.
@@ -375,13 +439,20 @@ impl Window {
     /// and a press on it. Esc closes it from the file too. None for what it doesn't take.
     pub(super) fn find_input(
         &mut self,
-        replica: &Replica,
+        replica: &mut Replica,
         input: &Input,
         measure: &dyn Measure,
     ) -> Option<Vec<Out>> {
-        self.file()?;
+        let over_output = self.over_output().is_some();
+        if !over_output {
+            self.file()?;
+        }
         let finding = self.finding.as_ref()?;
-        let focused = finding.focused;
+        // A terminal's own keys go to it while it has the keyboard, Esc and F3 among them.
+        let focused = finding.focused && (!over_output || self.side.focused);
+        if over_output && !focused && matches!(input, Input::Key { .. } | Input::Text(_)) {
+            return None;
+        }
         match input {
             Input::Key { key: Key::Esc, .. } => Some(self.close_find(replica)),
             Input::Key {
@@ -389,10 +460,18 @@ impl Window {
                 mods,
                 ..
             } if !mods.ctrl && !mods.cmd && !mods.alt => {
-                self.step_find(if mods.shift { -1 } else { 1 });
+                self.step_find(replica, if mods.shift { -1 } else { 1 });
                 Some(Vec::new())
             }
-            Input::Key { key, mods, .. } if focused => self.find_key(replica, *key, *mods),
+            Input::Key { key, mods, .. } if focused => {
+                let out = self.find_key(replica, *key, *mods);
+                let palette = *key == Key::F(1) || matches!(key, Key::Char('p' | 'P'));
+                // A chord it leaves to the window isn't the terminal's.
+                match out {
+                    None if over_output && !palette => Some(Vec::new()),
+                    out => out,
+                }
+            }
             Input::Text(text) if focused => {
                 // Match pasted line endings exactly, including CRLF. This
                 // is literal field text and never a sequence of keys.
@@ -417,6 +496,10 @@ impl Window {
                     return None;
                 };
                 finding.focused = true;
+                if over_output {
+                    self.side.focused = true;
+                }
+                let finding = self.finding.as_mut()?;
                 Some(match part {
                     Part::Query(at) => {
                         finding.find.query.set_caret(at);
@@ -446,11 +529,11 @@ impl Window {
                         self.search(replica)
                     }
                     Part::Previous => {
-                        self.step_find(-1);
+                        self.step_find(replica, -1);
                         Vec::new()
                     }
                     Part::Next => {
-                        self.step_find(1);
+                        self.step_find(replica, 1);
                         Vec::new()
                     }
                     Part::Close => self.close_find(replica),
@@ -474,7 +557,7 @@ impl Window {
     /// its box and the query's, and in it Enter replaces the match the bar is on and Alt+Enter
     /// every one, as on frames. The window's own chords (saving, closing, the tabs and the
     /// palette) go on to the window.
-    fn find_key(&mut self, replica: &Replica, key: Key, mods: Mods) -> Option<Vec<Out>> {
+    fn find_key(&mut self, replica: &mut Replica, key: Key, mods: Mods) -> Option<Vec<Out>> {
         let command = mods.ctrl || mods.cmd;
         let finding = self.finding.as_mut()?;
         match key {
@@ -489,9 +572,9 @@ impl Window {
             Key::Tab | Key::BackTab if !command && finding.find.replace.is_some() => {
                 finding.find.in_replace = !finding.find.in_replace;
             }
-            Key::Enter if mods.shift => self.step_find(-1),
-            Key::Enter | Key::Down => self.step_find(1),
-            Key::Up => self.step_find(-1),
+            Key::Enter if mods.shift => self.step_find(replica, -1),
+            Key::Enter | Key::Down => self.step_find(replica, 1),
+            Key::Up => self.step_find(replica, -1),
             Key::Char(c) if mods.alt && finding.find.options.flip_key(c) => {
                 return Some(self.search(replica));
             }
@@ -518,6 +601,121 @@ impl Window {
         }
         Some(Vec::new())
     }
+
+    /// The program Find looks through, while it's one and not a file.
+    pub(super) fn over_output(&self) -> Option<ObjectId> {
+        (self.finding.as_ref())
+            .filter(|f| f.output.is_some())
+            .map(|f| f.id)
+    }
+
+    /// Whether Find's bar over a program has the keyboard, and the program hasn't.
+    pub(super) fn finds_in_output(&self) -> bool {
+        self.over_output().is_some() && self.finding.as_ref().is_some_and(|f| f.focused)
+    }
+
+    /// Where the program Find looks through is shown.
+    fn output_area(&self) -> Option<Rect> {
+        let id = self.over_output()?;
+        let side = self.layout().side?;
+        (self.side.active == Some(id)).then_some(side.body)
+    }
+
+    /// What the bar stands over there: the pane's last column too, which a program is kept out of.
+    fn output_screen(&self) -> Option<Rect> {
+        let body = self.output_area()?;
+        let side = self.layout().side?;
+        let whole = self.side.group_rects(side).is_empty();
+        Some(if whole { side.screen() } else { body })
+    }
+
+    /// Ctrl+F with the keyboard in a program's tab: the bar over that, as on frames. An agent
+    /// that keeps its own screen has no scrollback, so its whole chat opens to be looked through.
+    fn find_in_output(&mut self, replica: &Replica) -> Vec<Out> {
+        let Some(id) = self.side.active else {
+            return Vec::new();
+        };
+        let Some(prog) = replica.program(id) else {
+            return Vec::new();
+        };
+        if prog.head.conversation.is_some() {
+            self.said = Some("Find isn't in this tab".into());
+            return Vec::new();
+        }
+        if replica.minor < cellix_wire::state::PROGRAM_SEARCH_SINCE {
+            self.said = Some("This server can't find in terminals".into());
+            return Vec::new();
+        }
+        let agent = (replica.shell.programs.iter())
+            .find(|t| t.id == id)
+            .is_some_and(super::program::drawn_as_agent);
+        if agent && prog.head.alternate {
+            return self.act_on(replica, id, Action::Command("open_transcript".into()));
+        }
+        let mut out = Vec::new();
+        if self.over_output() != Some(id) {
+            out = self.close_find(replica);
+            self.finding = Some(Finding {
+                id,
+                output: Some(0),
+                find: Find {
+                    pane: true,
+                    ..Find::default()
+                },
+                ..Finding::default()
+            });
+        }
+        if let Some(finding) = &mut self.finding {
+            finding.focused = true;
+            let end = finding.find.query.text().len();
+            finding.find.query.select(0, end);
+        }
+        out.extend(self.search(replica));
+        out
+    }
+
+    /// Takes what the server found in the program, once it has taken the words asked for.
+    fn found_output(&mut self, replica: &Replica, applied: &Applied, id: ObjectId) {
+        let Some(finding) = &self.finding else {
+            return;
+        };
+        let asked = finding.sent.as_ref().is_some_and(|(_, q, _)| !q.is_empty());
+        if !asked || !applied.programs.contains(&id) || replica.through < finding.asked {
+            return;
+        }
+        let Some(body) = self.output_area() else {
+            return;
+        };
+        let (fresh, cells) = (finding.fresh, self.program_cells(replica, id, body));
+        let Some(part) = self.programs.iter_mut().find(|p| p.id == id) else {
+            return;
+        };
+        let now = part.take_found(replica, cells, fresh);
+        if let (Some((count, at)), Some(finding)) = (now, &mut self.finding) {
+            finding.fresh = false;
+            (finding.output, finding.current) = (Some(count), at);
+            // The server finds nothing for words it can't read; why is said here.
+            finding.invalid = (finding.find.options)
+                .matcher(finding.find.query.text())
+                .err();
+        }
+    }
+
+    /// `body` as the program `id` is drawn in it and pressed: less the rows Find's bar makes
+    /// room with over the match it's on.
+    pub(super) fn under_find(&self, replica: &Replica, id: ObjectId, body: Rect) -> Rect {
+        let lift = (|| {
+            if self.over_output()? != id || self.output_area()? != body {
+                return None;
+            }
+            let part = self.programs.iter().find(|p| p.id == id)?;
+            let row = i32::try_from(part.found_row(replica)?).ok()?;
+            let zoom = self.program_zoom(replica, id);
+            Some(find::lift(body, self.find_area()?, row, zoom))
+        })()
+        .unwrap_or(0);
+        Rect::new(body.x, body.y + lift, body.w, body.h - lift)
+    }
 }
 
 /// The search that stops the server looking.
@@ -537,6 +735,7 @@ fn clone_of(find: &Find) -> Find {
         query: find.query.clone(),
         options: find.options,
         finds_only: find.finds_only,
+        pane: find.pane,
         replace: find.replace.clone(),
         in_replace: find.in_replace,
         idle: true,

@@ -4,6 +4,7 @@
 
 use cellix_input::Command;
 use cellix_render::{Bounds, Grid, Icon, Measure, Rect, Style};
+use cellix_wire::state::ObjectId;
 
 use super::{Hit, LinkPick, Look, Window};
 use crate::foot::{STATUS_FONT, STATUS_PAD};
@@ -50,6 +51,78 @@ impl Window {
         Some((asked, asked.min(most), most))
     }
 
+    /// The size the side pane's programs are drawn at: the file's in front, as on frames, or
+    /// their own with none. An agent's chat keeps the interface's.
+    pub(super) fn program_zoom(&self, replica: &Replica, id: ObjectId) -> u16 {
+        let chat = (replica.program(id)).is_some_and(|p| p.head.conversation.is_some());
+        if chat || self.page_measure(|m| m.in_cells()) {
+            return zoom::NORMAL;
+        }
+        self.zoom_now(replica)
+            .map_or(self.program_zoom, |now| now.1)
+    }
+
+    /// `body` in the cells of the program `id` shown there: from the same corner, as many as
+    /// fit at its size.
+    pub(super) fn program_cells(&self, replica: &Replica, id: ObjectId, body: Rect) -> Rect {
+        let body = self.under_find(replica, id, body);
+        let size = (body.w, body.h);
+        if size.0 == 0 || size.1 == 0 {
+            return body;
+        }
+        let (w, h) = zoom::program_size(size, self.program_zoom(replica, id));
+        Rect::new(body.x, body.y, w, h)
+    }
+
+    /// A place on the screen over the program `id` in `body`, in that program's own cells.
+    pub(super) fn program_point(
+        &self,
+        replica: &Replica,
+        (id, body): (ObjectId, Rect),
+        (x, y): (f32, f32),
+    ) -> (f32, f32) {
+        let body = self.under_find(replica, id, body);
+        let scale = 100.0 / f32::from(self.program_zoom(replica, id));
+        let from = |v: f32, start: u16| f32::from(start) + (v - f32::from(start)) * scale;
+        (from(x, body.x), from(y, body.y))
+    }
+
+    /// Draws a program in `body`, at its size.
+    pub(super) fn draw_program(
+        &self,
+        look: Look,
+        replica: &Replica,
+        (part, body): (&super::ProgramPart, Rect),
+        focused: bool,
+        grid: &mut Grid,
+    ) {
+        let percent = self.program_zoom(replica, part.id);
+        let focused = focused && !self.finds_in_output();
+        let whole = body;
+        let body = self.under_find(replica, part.id, whole);
+        if body.h < whole.h {
+            // The rows over it, behind the bar.
+            let style = Style {
+                bg: look.theme.sidebar.bg,
+                ..look.theme.text
+            };
+            grid.fill(whole, style);
+        }
+        if percent == zoom::NORMAL || body.w == 0 || body.h == 0 {
+            part.draw(look, replica, body, focused, grid);
+            return;
+        }
+        let style = Style {
+            bg: look.theme.sidebar.bg,
+            ..look.theme.text
+        };
+        grid.fill(body, style);
+        let (w, h) = zoom::program_size((body.w, body.h), percent);
+        let mut own = Grid::new(w, h, style);
+        part.draw(look, replica, Rect::new(0, 0, w, h), focused, &mut own);
+        zoom::program(grid, &own, body, percent, look.measure, style.bg);
+    }
+
     /// The bar's words for it, where the file in front isn't at its own size.
     pub(super) fn zoom_words(&self, replica: &Replica) -> Option<String> {
         let (_, shown, _) = self.zoom_now(replica)?;
@@ -63,6 +136,15 @@ impl Window {
             return;
         }
         let Some(now) = self.zoom_now(replica) else {
+            if self.layout().side.is_some() {
+                let now = self.program_zoom;
+                self.program_zoom = if command == Command::ResetZoom {
+                    zoom::NORMAL
+                } else {
+                    let larger = command == Command::ZoomIn;
+                    zoom::step(now, larger, zoom::PROGRAM_MOST).unwrap_or(now)
+                };
+            }
             return;
         };
         match zoom::pressed(command, now) {

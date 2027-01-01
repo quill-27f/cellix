@@ -30389,6 +30389,48 @@
     "passes": true
   },
   {
+    "id": "state-agent-rename",
+    "milestone": 17,
+    "title": "An agent is renamed from its row's menu in the Agents tab of a state window (#511)",
+    "test": "a_state_windows_agents_row_renames_its_agent",
+    "passes": true
+  },
+  {
+    "id": "state-output-ask",
+    "milestone": 17,
+    "title": "Output selected in a program's tab of a state window can be asked about, with the places it names (#546)",
+    "test": "ask_on_output_in_a_state_window_sends_all_of_it_and_the_places_it_names",
+    "passes": true
+  },
+  {
+    "id": "state-output-comment",
+    "milestone": 17,
+    "title": "Output selected in a program's tab of a state window takes a comment (#546)",
+    "test": "a_comment_on_output_in_a_state_window_keeps_it_and_the_places_it_names",
+    "passes": true
+  },
+  {
+    "id": "state-program-zoom",
+    "milestone": 17,
+    "title": "A program in a state window's side pane zooms with the file in front, and a press lands where it's drawn (#524)",
+    "test": "a_state_windows_program_zooms_with_the_file_in_front",
+    "passes": true
+  },
+  {
+    "id": "state-program-find-bar",
+    "milestone": 17,
+    "title": "Find looks through a program's output in a state window, and keeps its place as the program prints (#547)",
+    "test": "find_looks_through_a_program_in_a_state_window_and_keeps_its_place_as_it_prints",
+    "passes": true
+  },
+  {
+    "id": "state-output-air",
+    "milestone": 17,
+    "title": "A selection begun in the air before a program's output in a state window takes its line (#546)",
+    "test": "a_selection_begun_in_the_air_before_a_state_windows_output_takes_its_line",
+    "passes": true
+  },
+  {
     "id": "state-rename",
     "milestone": 17,
     "title": "Rename Symbol changes open and closed files from a state window (#529)",

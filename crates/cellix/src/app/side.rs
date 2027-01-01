@@ -1135,7 +1135,6 @@ impl App {
     /// anything is sent; the arrows scroll it.
     fn preview_rows(&self, side: &Side, width: f32) -> Vec<Row> {
         let measure = &*self.view.measure;
-        let mut rows = vec![Row::Head("What Ask will send".to_string(), String::new())];
         match &side.about {
             About::Pdf {
                 file,
@@ -1153,19 +1152,15 @@ impl App {
                     crop: crop.as_deref(),
                     pictures: side.cli.is_some_and(Cli::accepts_images),
                 };
-                return sent.rows(width, measure);
+                sent.rows(width, measure)
             }
             About::Page { file, .. } => {
-                return cellix_components::ask::page_preview(file, &side.quote, width, measure);
+                cellix_components::ask::page_preview(file, &side.quote, width, measure)
             }
             About::Output { tab, text, .. } => {
-                rows.push(Row::Words(format!("{tab}'s output")));
-                for line in threads::wrap(text.trim(), width, measure) {
-                    rows.push(Row::Words(line));
-                }
+                cellix_components::ask::output_preview(tab, text, width, measure)
             }
         }
-        rows
     }
 
     /// The card, over the page and under any menu.

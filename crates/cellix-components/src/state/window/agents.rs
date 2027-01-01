@@ -35,6 +35,8 @@ pub(super) struct Hangs {
     pub drop: bool,
     /// From this program's tab, whose menu has rows of the window's own.
     pub tab: Option<ObjectId>,
+    /// From this agent's row: its program, which the window asks a name for.
+    pub agent: Option<ObjectId>,
 }
 
 impl Part {
@@ -253,6 +255,12 @@ impl Window {
                 return all.map(Out::Clipboard).into_iter().collect();
             }
         };
+        let agent = match &press {
+            Press::Agent(id) if menu => (replica.shell.programs.iter())
+                .find(|p| p.session.as_ref() == Some(id))
+                .map(|p| p.id),
+            _ => None,
+        };
         let hangs = match &press {
             Press::NewRole => {
                 let screen = self.layout().side.map_or(0, |side| side.screen().x);
@@ -266,6 +274,7 @@ impl Window {
             lit,
             drop,
             tab: None,
+            agent,
         });
         // One that starts something takes the keyboard to its tab, as the + menu's do.
         let starts = !menu && matches!(press, Press::Start(..) | Press::Role(..));
@@ -305,6 +314,12 @@ impl Window {
         let mut rows = items(offer.rows, offer.serial, &[]);
         if let Some(id) = hangs.tab {
             rows = self.program_rows(replica, id, rows);
+        }
+        if let Some(id) = hangs.agent {
+            let stop = rows.iter().position(|row| row.label == "Stop…");
+            let name = LinkPick::Tab(super::tab_menu::Pick::Rename(id));
+            let row = Item::new("Rename…", name).after_rule();
+            rows.insert(stop.unwrap_or(rows.len()), row);
         }
         self.hang_menu(rows, hangs, measure);
     }

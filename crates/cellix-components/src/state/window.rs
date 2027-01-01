@@ -390,6 +390,8 @@ pub struct Window {
     pub foot: Foot,
     /// Where the foot's items stood when it was last drawn.
     foot_spots: FootSpots,
+    /// The size of the side pane's programs while no file is in front, in percent.
+    program_zoom: u16,
     zoom_spot: zooming::Spot,
     /// The status row's paint in the grid it was last drawn into, which a client raises
     /// with its bar's, as it raises a frame window's (#153).
@@ -559,6 +561,7 @@ impl Window {
             review: ReviewPart::default(),
             foot: Foot::default(),
             foot_spots: FootSpots::default(),
+            program_zoom: crate::zoom::NORMAL,
             zoom_spot: None,
             foot_paint: (0, 0),
             bindings: crate::keys::Bindings::default(),
@@ -1360,6 +1363,10 @@ impl Window {
         let shown = (self.layout().side)
             .map(|area| self.side.in_view(area, programs))
             .unwrap_or_default();
+        // Each in its own cells.
+        let shown: Vec<_> = (shown.into_iter())
+            .map(|(id, body)| (id, self.program_cells(replica, id, body)))
+            .collect();
         let (mut out, mut sized) = (Vec::new(), Vec::new());
         for part in &mut self.programs {
             let body = shown.iter().find(|(id, _)| *id == part.id);
@@ -1554,7 +1561,7 @@ impl Window {
     ) {
         self.page.drawn.clear();
         self.page.painting.clear();
-        self.selection_bar.drawn = None;
+        self.selection_bar.begin();
         if let Some(q) = self.ask.as_mut() {
             q.drawn = None;
         }
@@ -1832,7 +1839,7 @@ impl Window {
                 (self.programs.iter()).find(|p| Some(p.id) == self.side.active)
             {
                 if !grouped {
-                    part.draw(look, replica, area.body, self.side.focused, grid);
+                    self.draw_program(look, replica, (part, area.body), self.side.focused, grid);
                 }
                 // Under the tabs' line, which was drawn first here.
                 if !grouped
@@ -3027,6 +3034,14 @@ impl Window {
             out.extend(self.watch(replica));
             return out;
         }
+        // Find's bar over the side pane's program, before the program's own input.
+        if self.over_output().is_some()
+            && let Some(mut out) = self.find_input(replica, input, measure)
+        {
+            self.clamp(replica);
+            out.extend(self.watch(replica));
+            return out;
+        }
         // The side pane's, after the question's and the palette's, before the editor's.
         if let Some(mut out) = self.side_input(replica, input, measure) {
             self.lay_out();
@@ -3260,6 +3275,15 @@ impl Window {
         {
             return self.key_command(replica, cellix_input::Command::CommandPalette);
         }
+        // Find looks through the program with the keyboard, as on frames.
+        if self.side.focused
+            && self.side.active.is_some()
+            && let Input::Key { key, mods, .. } = input
+            && self.bindings.command(cellix_wire::key_event(*key, *mods))
+                == Some(cellix_input::Command::FindInFile)
+        {
+            return Some(self.open_find(replica));
+        }
         match input {
             Input::Mouse { kind, x, y, .. } if self.drag_held(replica, *kind, *x, *y) => {
                 return Some(Vec::new());
@@ -3378,7 +3402,9 @@ impl Window {
                             self.side.held = Some((id, crate::tab_drag::Held::new(at)));
                             Some(Vec::new())
                         }
-                        _ if over_body => {
+                        // The air beside a program's first and last column is its too: a
+                        // selection from a line's start is often begun there.
+                        _ if over_body || (!on_groups && area.beside_body(at)) => {
                             self.side.focused = true;
                             Some(self.send_to_program(replica, input, area.body))
                         }
@@ -3453,7 +3479,15 @@ impl Window {
                 }
             };
         }
-        let said = part.input(replica, input, body);
+        let cells = self.program_cells(replica, id, body);
+        let mut input = input.clone();
+        if let Input::Mouse { x, y, .. } = &mut input {
+            (*x, *y) = self.program_point(replica, (id, body), (*x, *y));
+        }
+        let Some(part) = self.programs.iter_mut().find(|p| p.id == id) else {
+            return Vec::new();
+        };
+        let said = part.input(replica, &input, cells);
         self.program_out(id, said)
     }
 
@@ -4297,7 +4331,11 @@ impl Window {
     fn named_at(&self, replica: &Replica, x: f32, y: f32) -> Option<Named> {
         let body = self.layout().side?.body;
         let part = (self.programs.iter()).find(|p| Some(p.id) == self.side.active)?;
-        part.named_at(replica, body, x, y)
+        if !body.contains(x.max(0.0) as u16, y.max(0.0) as u16) {
+            return None;
+        }
+        let (x, y) = self.program_point(replica, (part.id, body), (x, y));
+        part.named_at(replica, self.program_cells(replica, part.id, body), x, y)
     }
 
     /// Opens what a program's output names. A server from 1.33 reads a file from the
@@ -4402,7 +4440,10 @@ impl Window {
                     self.send(id, 0, action)
                 }
                 Said::Watch(watch) => Out::Send(ClientMsg::Watch(watch)),
-                Said::Clipboard(text) => Out::Clipboard(text),
+                Said::Clipboard(text) => {
+                    self.said = Some("Copied".into());
+                    Out::Clipboard(text)
+                }
             })
             .collect()
     }

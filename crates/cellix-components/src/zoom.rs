@@ -280,6 +280,16 @@ fn line(
     }
 }
 
+/// The columns and rows of a program in `cells` of the window, at `percent`.
+pub fn program_size((columns, rows): (u16, u16), percent: u16) -> (u16, u16) {
+    let fit =
+        |n: u16| (u32::from(n) * 100 / u32::from(percent)).clamp(1, u32::from(u16::MAX)) as u16;
+    (fit(columns), fit(rows))
+}
+
+/// The largest a program is set.
+pub const PROGRAM_MOST: u16 = 200;
+
 /// The PTY's own lattice, including pictures and the Find ring. All coordinates
 /// here are in terminal cells until they are placed on the enclosing grid.
 pub fn program(

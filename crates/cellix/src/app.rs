@@ -3,7 +3,7 @@ pub(crate) mod tasks;
 mod workflow;
 
 use cellix_components::offer;
-use cellix_components::selection::{CHIP_SIDE, SELECTION_CHIP, Serves};
+use cellix_components::selection::SELECTION_CHIP;
 use cellix_components::support::{Client as UiClient, Feature, Support};
 use cellix_components::tab_drag;
 use cellix_components::{dialog, layout_form, selection, tabs};
@@ -58,7 +58,7 @@ pub use agent_task::Act as TaskAct;
 use crate::agent_task::TaskPage;
 use crate::context::ContextPanel;
 use crate::dock::{ACTION_ICON, ACTION_PILL, BROWSER, CellPixels, Dock, Front, Session, TabHit};
-use crate::editor::{self, CellForm, Editor, Marks};
+use crate::editor::{CellForm, Editor, Marks};
 use crate::explorer::Explorer;
 use crate::field::TextBox;
 use crate::find::{Find, Looked};
@@ -192,7 +192,6 @@ const COMMENT_WIDTH: u16 = 10;
 const RUN_WIDTH: u16 = 6;
 /// The row the Comment button stands on over a PDF, clear of its zoom buttons.
 const VIEW_COMMENT_ROW: u16 = 2;
-const ASK_WIDTH: u16 = 6;
 /// What the two buttons by a suggestion on a page say, Review's words for the same thing.
 const REJECT: &str = "Reject";
 const ACCEPT: &str = "Accept";
@@ -288,9 +287,6 @@ use crate::find::{BUTTON as FIND_BUTTON, CHEVRON as FIND_CHEVRON, NAMES as FIND_
 use crate::find::{
     SWITCHES_WIDTH, query_input as find_query, replacement_input as find_replacement,
 };
-/// Columns beside the Find bar over the pane narrow enough to be cleared rather than show
-/// the ends of what's under it.
-const FIND_SLIVER: u16 = 4;
 const CONFIRM_WIDTH: u16 = dialog::WIDTH;
 
 /// What a question about a marked record says in a window too small to show where it may run.
@@ -9839,14 +9835,14 @@ impl App {
     /// both, after the end of the selection's own last row. Only output that leaves no such
     /// room has them over the end of the row above.
     fn output_bar(&self) -> Option<(Rect, Rect)> {
-        self.output_bar_at().map(|(comment, ask, _)| (comment, ask))
+        self.output_bar_at().map(|bar| (bar.comment, bar.ask))
     }
 
     /// The same, with how far they're lifted in their row: as a page's, `LINE_AIR` clear of
     /// the output and the selection over and under them, which they stood 0 to 5 px over with
     /// their shadow on it (108-terminal-ask); and how far along their cells they're painted, so
     /// a box that ends where the selection does ends where it's painted to, not 4 px short.
-    fn output_bar_at(&self) -> Option<(Rect, Rect, (f32, f32))> {
+    fn output_bar_at(&self) -> Option<selection::Bar> {
         let idle = self.nothing_over() && self.view.drag != Drag::Session;
         // A terminal keeps its selection after a click elsewhere, as terminals do, but the
         // buttons go with the focus, so they don't stand over the pane while the file is worked on.
@@ -9861,136 +9857,8 @@ impl App {
             return None;
         }
         let (_, from, to) = session.selection()?;
-        let width = COMMENT_WIDTH + ASK_WIDTH;
-        // Whole rows are selected to the pane's edge, and part of one row ends where it ends.
-        let furthest = screen.right().saturating_sub(width + 1).max(screen.x);
-        let wanted = if from.1 == to.1 {
-            (screen.x + to.0 + 1)
-                .saturating_sub(width)
-                .clamp(screen.x, furthest)
-        } else {
-            furthest
-        };
         let rows = session.rows();
-        // Where on a row the buttons stand clear of its text, with a cell of air before them.
-        let clear = |row: u16| -> Option<u16> {
-            let text: Vec<char> = rows.get(row as usize)?.chars().collect();
-            let before = (wanted - screen.x).saturating_sub(1) as usize;
-            let mut under = text.iter().skip(before).take(width as usize + 1);
-            if under.all(|c| *c == ' ') {
-                return Some(wanted);
-            }
-            let after = screen.x + text.len() as u16 + 1;
-            (after <= furthest).then_some(after)
-        };
-        // What's drawn about a row of the output and the rows by it: its words, and the
-        // selection, whole rows between its first and last.
-        let (up, down) = self.words_reach();
-        let inks_near = |row: u16| -> Vec<editor::Ink> {
-            let mut inks = Vec::new();
-            for near in -2i32..=2 {
-                let Ok(at) = u16::try_from(i32::from(row) + near) else {
-                    continue;
-                };
-                let lower = |ink: editor::Ink| ink.lower(near as f32);
-                // Each word on its own, as `clear` looks between them.
-                let text: Vec<char> =
-                    (rows.get(usize::from(at))).map_or_else(Vec::new, |r| r.chars().collect());
-                let x = f32::from(screen.x);
-                let mut column = 0;
-                while column < text.len() {
-                    if text[column].is_whitespace() {
-                        column += 1;
-                        continue;
-                    }
-                    let end = (column..text.len())
-                        .find(|c| text[*c].is_whitespace())
-                        .unwrap_or(text.len());
-                    inks.push(lower(editor::Ink {
-                        across: (x + column as f32, x + end as f32),
-                        down: (0.5 - up, 0.5 + down),
-                    }));
-                    column = end;
-                }
-                if (from.1..=to.1).contains(&at) {
-                    let start = if at == from.1 { from.0 } else { 0 };
-                    let end = if at == to.1 { to.0 + 1 } else { screen.w };
-                    let x = f32::from(screen.x);
-                    inks.push(lower(editor::Ink {
-                        across: (x + f32::from(start), x + f32::from(end)),
-                        down: (0.0, 1.0),
-                    }));
-                }
-            }
-            inks
-        };
-        let width_cells = f32::from(width);
-        // As a page's: their foot 12 px over the selection, or their top 12 px under it, where
-        // the rows by it are clear, and in the middle of a gap too small for that.
-        let serves = |row: u16| match row {
-            row if row < from.1 => Some(Serves::Under),
-            row if row > to.1 => Some(Serves::Over),
-            _ => None,
-        };
-        let lifted = |(x, row): (u16, u16)| {
-            let span = (f32::from(x), f32::from(x) + width_cells);
-            Some((
-                x,
-                row,
-                self.chip_layout()
-                    .bar_top(&inks_near(row), span, serves(row))?,
-            ))
-        };
-        let above = from.1.checked_sub(1);
-        let below = Some(to.1 + 1).filter(|row| *row < screen.h);
-        let candidates: Vec<(u16, u16)> = [above, below, Some(to.1)]
-            .into_iter()
-            .flatten()
-            .filter_map(|row| Some((clear(row)?, row)))
-            .collect();
-        let (tall, _) = self.chip_layout().bar_room();
-        let (x, row, lift) = match candidates.iter().copied().find_map(lifted) {
-            Some((x, row, top)) => (x, row, (1.0 - tall) / 2.0 - top),
-            None => {
-                let (x, row) = candidates
-                    .first()
-                    .copied()
-                    .unwrap_or((wanted, above.or(below).unwrap_or(to.1)));
-                // Over output with no room anywhere, still 12 px from the selection: in its
-                // row's middle it stood 6 px over it (108-terminal-ask).
-                let air = self.chip_layout().bar_air();
-                let top = match serves(row) {
-                    Some(Serves::Under) if air > 0.0 => 1.0 - air - tall,
-                    Some(Serves::Over) if air > 0.0 => air,
-                    _ => (1.0 - tall) / 2.0,
-                };
-                (x, row, (1.0 - tall) / 2.0 - top)
-            }
-        };
-        let y = screen.y + row;
-        // At the selection's end, the box's edge is the end of its cells, where the
-        // selection's is, and not the chip's side inside them.
-        let at_end = x == wanted && (from.1 != to.1 || wanted > screen.x);
-        let along = if at_end && !self.view.measure.in_cells() {
-            CHIP_SIDE
-        } else {
-            0.0
-        };
-        Some((
-            Rect::new(x, y, COMMENT_WIDTH, 1),
-            Rect::new(x + COMMENT_WIDTH, y, ASK_WIDTH, 1),
-            (lift, along),
-        ))
-    }
-
-    /// How far a line of words reaches over and under its row's middle, in rows: on cells,
-    /// the whole row.
-    fn words_reach(&self) -> (f32, f32) {
-        if self.view.measure.in_cells() {
-            return (0.5, 0.5);
-        }
-        let letters = cellix_render::INTERFACE_SIZE / self.view.measure.row_air().max(1.0);
-        (editor::ASCENT * letters, editor::DESCENT * letters)
+        Some((self.chip_layout()).output_bar((screen, &rows), (from, to), true))
     }
 
     /// Every `file:line` in some output that's a file in this project, as the project names
@@ -10629,13 +10497,8 @@ impl App {
         // Two side by side, as Reject and Accept are, so edged with no shadow: theirs met in
         // the 8 px between them, a band of grey on white with a hard edge 7 px under their
         // tops, and stood out 10 px left of Comment.
-        if let Some((comment, ask, (lift, along))) = self.output_bar_at() {
-            let lift = (lift, SELECTION_CHIP.1);
-            let quiet = (false, false);
-            self.chips()
-                .draw_chip_along(grid, comment, "Comment", lift, quiet, along);
-            self.chips()
-                .draw_chip_along(grid, ask, side::ASK, lift, quiet, along);
+        if let Some(bar) = self.output_bar_at() {
+            bar.draw(grid, self.chips());
         }
         if let Some(bar) = self.selection_bar_at() {
             bar.draw(grid, self.chips());
@@ -13312,35 +13175,7 @@ impl App {
         let Some(row) = self.dock.session().and_then(Session::found_row) else {
             return 0;
         };
-        // The bar stands a row under the screen's top, which it leaves in sight.
-        let bar = self.find_bar();
-        let covered = bar.bottom().saturating_sub(screen.y);
-        // Where the match's row is drawn, in the window's rows: zoomed, a program's rows are
-        // smaller or larger than the window's, and compared row for row, one drawn under the
-        // bar was taken to be clear of it (Codex, batch 7's review, 9).
-        let zoom = self.program_zoom();
-        let scale = f32::from(zoom) / 100.0;
-        let (top, foot) = (row as f32 * scale, (row + 1) as f32 * scale);
-        let under = foot > f32::from(bar.y.saturating_sub(screen.y)) && top < f32::from(covered);
-        if !under {
-            return 0;
-        }
-        // Drawn that much lower, whether the match's row is still drawn: the program keeps its
-        // rows, and those past the screen's foot aren't. On a terminal four rows high the bar
-        // and its air left one row, and the match on the second was cut off.
-        let fits = |lift: u16| {
-            lift < screen.h
-                && row < i32::from(Self::program_size((screen.w, screen.h - lift), zoom).1)
-        };
-        // Lower by as much as clears the bar with `air` rows under it.
-        let clear = |air: u16| (f32::from(covered + air) - top).ceil().max(0.0) as u16;
-        // The whole screen under the bar and a row of air: right under, the panel's foot was
-        // 7 px over a "$" (ui-expert, 108-terminal-find-first). Else just the match, with its
-        // air, or, where even that doesn't fit, right under the bar.
-        [covered + 1, clear(1), clear(0)]
-            .into_iter()
-            .find(|&lift| fits(lift))
-            .unwrap_or(0)
+        crate::find::lift(screen, self.find_bar(), row, self.program_zoom())
     }
 
     /// Where the terminal in front is drawn and pressed: its screen, less the rows Find's
@@ -13379,19 +13214,7 @@ impl App {
         // count showed in the column before it. After it the sheet's line stands in the last
         // column, which a cover would take away with them.
         if let Some(screen) = self.dock_screen().filter(|_| self.find_on_pane()) {
-            let left = area.x.saturating_sub(screen.x);
-            let right = screen.right().saturating_sub(area.right());
-            for y in area.y..area.bottom() {
-                if left > 0 && left < FIND_SLIVER {
-                    grid.fill(Rect::new(screen.x, y, left, 1), theme.sidebar);
-                    let (x, w) = (f32::from(screen.x), f32::from(left));
-                    let ground = Bounds::cells(x, f32::from(y), w, 1.0);
-                    grid.panel(ground, 0, Some(theme.sidebar.bg), None);
-                }
-                if right > 0 && right < FIND_SLIVER {
-                    grid.fill(Rect::new(area.right(), y, right, 1), theme.sidebar);
-                }
-            }
+            crate::find::clear_beside(grid, screen, area, theme);
         }
         let look = (self.view.measure.as_ref(), theme);
         let count = find.count_label();
@@ -16036,6 +15859,21 @@ impl App {
         self.open_transcript_file(&name, &id, source);
     }
 
+    /// The chat of the agent `id` opened as a page, by its identity on the state route. None
+    /// where there's none to open yet, which the bar says.
+    pub(crate) fn state_open_transcript(
+        &mut self,
+        id: cellix_wire::state::ObjectId,
+    ) -> Option<cellix_wire::state::ObjectId> {
+        let index = (self.dock.sessions.iter()).position(|s| s.object == id)?;
+        self.open_transcript(Some(index));
+        let session = &self.dock.sessions[index];
+        let (chat, _) = session.transcript.as_ref()?;
+        let name = crate::transcript::page_name(&session.name, chat);
+        let page = crate::transcript::page_file(self.workspace.root(), &name);
+        self.state_id_of(&page)
+    }
+
     /// Opens a transcript, written as a page and followed as it grows, while it's small
     /// enough for that. A big chat's page is made from its last `TAIL_BYTES` and stands as it
     /// is, as text where it's too big to lay out: a page laid out whole froze the window.
@@ -18437,10 +18275,8 @@ impl App {
             .map_or(self.view.program_zoom, Editor::zoom_shown)
     }
 
-    fn program_size((cols, rows): (u16, u16), zoom: u16) -> (u16, u16) {
-        let fit =
-            |n: u16| (u32::from(n) * 100 / u32::from(zoom)).clamp(1, u32::from(u16::MAX)) as u16;
-        (fit(cols), fit(rows))
+    fn program_size(cells: (u16, u16), zoom: u16) -> (u16, u16) {
+        crate::zoom::program_size(cells, zoom)
     }
 
     fn draw_program(
@@ -62988,6 +62824,14 @@ def held():
         run_in_shell(&mut app, r"printf '\123ECOND\n'", "SECOND");
         select_output(&mut app, "BOOM failed", 1);
         let (_, first) = find(&screen(&app), "BOOM failed");
+        // A state window names the line by its number, and the command is found by it.
+        let id = app.dock.session().unwrap().object;
+        let options = cellix_core::pattern::Options::default();
+        let (epoch, found) = app.state_program_find(id, "BOOM failed", options).unwrap();
+        let line = found.last().unwrap().line;
+        let printed = |epoch| app.state_session(id).unwrap().command_of(epoch, line);
+        assert_eq!(printed(epoch).as_deref(), Some(failing));
+        assert_eq!(printed(epoch + 1), None, "numbered anew since");
         let (comment, ask) = app.output_bar().expect("buttons by the selected output");
         assert!(
             (first - 1..=first + 2).contains(&ask.y),

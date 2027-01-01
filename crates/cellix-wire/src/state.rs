@@ -85,6 +85,9 @@ pub const COMMAND_AT_SINCE: u16 = 107;
 
 /// Answer F8 in the document this window is watching.
 pub const STEP_PROBLEM_SINCE: u16 = 59;
+/// The first minor whose server finds in a program with the file's switches (`Action::Search`),
+/// and again as it prints.
+pub const PROGRAM_SEARCH_SINCE: u16 = 107;
 /// Tagged language-server definitions from this window's caret.
 pub const DEFINITION_SINCE: u16 = 60;
 /// Tagged results of a window's own workspace search.
@@ -1509,6 +1512,12 @@ pub enum Action {
     /// A file's tab was dragged before this one's, or after them all (1.107). Each window has
     /// its own order; the server keeps the last for a new window and the next run.
     MoveTab(Option<ObjectId>),
+    /// A comment on output selected in a program's tab (1.107).
+    CommentOutput {
+        output: crate::ask::Output,
+        text: String,
+        kind: String,
+    },
     /// The answer to the corner's offer for this file, or the workspace's (1.107).
     Offer(crate::offer::Answer),
     /// The rows this window has for the file's map; 0 for none (1.107).

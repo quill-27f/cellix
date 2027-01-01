@@ -12470,3 +12470,47 @@ Reviewed 68 pictures in target/tour-askb-{frame,state}-{cells,pixels}. Both rout
 The full check found two things, both fixed: a build's end, which the window that ran it is told, went to every state window
 too (#541 had told them all); and `a_state_windows_review_stands_as_it_does_on_frames` raced the reload of a file it had just
 written, whose message covered the words it looks for, so it now waits for the reload first.
+
+## 2027-01-01: Renaming an agent from its row in a state window (#511)
+
+- The menu of an agent's row has Rename…, in the editor's place over Stop…. The window asks the name itself, as it does for
+  a tab's.
+
+## 2027-01-01: Comment and Ask on a program's output in a state window (#546)
+
+- Output selected in a terminal tab has the two buttons by it, as in the editor, which now places them by the same code
+  (`selection::Layout::output_bar`). Ask sends all of the output, the command that printed it where the shell said, and the
+  project's places it names; Comment keeps the same.
+- The window sends the words it shows selected, with the line they start on (`ask::Output`, 1.107), so a program that goes
+  on printing doesn't change what was asked about. Words scrolled past what the window holds aren't in it, as with Copy.
+
+## 2027-01-01: Programs zoom in a state window (#524)
+
+- A program in the side pane is set at the size of the file in front, or at its own with none, as in the editor. Each has as
+  many columns and rows as fit, and a press, a selection, a link and the buttons by selected output are where it's drawn.
+- Not yet: a program is told the window's own cell in pixels, so a picture it draws while zoomed is scaled rather than sharp;
+  an agent's chat keeps the interface's size; and a file's zoom isn't kept over a restart.
+
+## 2027-01-01: Find in a terminal of a state window (#547)
+
+- Ctrl+F with the keyboard in a program's tab opens the editor's bar over it, with the same switches, steps and room made
+  over a covered match, which both now share (`find::lift`, `find::clear_beside`). The server keeps the search with the
+  program and looks again as it prints (`Action::Search` on a program, 1.107); Find stays on the match it was on, or on
+  the newest where it was on that.
+- An agent that keeps its own screen has no scrollback, so its transcript opens instead, as in the editor. The bar isn't
+  opened over that page yet: Ctrl+F again does.
+- `the_agents_icon_signals_a_waiting_question_without_covering_its_antenna` looked for a state window's icon in the left
+  rail, where it no longer is; it now looks where the editor's stands.
+
+## 2027-01-01: What a design review of the state window's pictures found
+
+- A comparison (Git: Compare With) ended with "End of this file's changes." and had no "Reviewing 1 file" at the foot; both
+  say what the editor says now. Review had no button to hide the sidebar, or to show it again once hidden.
+- The comparison's name is grey there and purple in the editor: that's the editor's slip, which draws this one page as a
+  terminal of cells would.
+- Still missing: Save to Local and Receive Files in the Explorer's menu.
+- A drag begun in the air just before a terminal's first column selected nothing in a state window and gave the file the
+  keyboard: that air is the program's, as in the editor. 108-terminal-ask's picture showed it.
+- What's selected in a terminal of a state window is copied as it's let go of, as in the editor, and Shift+click takes its
+  end further. Find's bar and the buttons by selected output stood a column left of the editor's, and the match Find is
+  on had no outline (`terminal::ring_match`, now shared).

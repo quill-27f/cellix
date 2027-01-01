@@ -235,3 +235,57 @@ fn a_state_window_opens_the_notes_of_the_document_in_front() {
         std::fs::read_to_string(&notes).is_ok_and(|text| text.contains("mine"))
     });
 }
+
+/// A program in the side pane is set at the size of the file in front, as on frames: it has as
+/// many columns as fit, and a press lands on the letter drawn there.
+#[test]
+fn a_state_windows_program_zooms_with_the_file_in_front() {
+    let (_dir, mut core) = two_files();
+    let script = "printf 'first line\\nFIND this word\\n'; exec cat";
+    core.app_mut().start_stand_in("Build", script);
+    let mut a = window(&mut core);
+    settle_until(&mut core, &mut [&mut a], |c| {
+        text_of(&c[0].grid).contains("FIND")
+    });
+    let id = a.state.replica.shell.programs[0].id;
+    let columns = |core: &Core| core.app().state_session(id).unwrap().program_head().columns;
+    // A window sizes the programs once it's used one.
+    a.press_tab("Build");
+    a.typed("x");
+    settle(&mut core, &mut [&mut a]);
+    let was = columns(&core);
+    a.press_tab("notes.txt");
+    // 110%, the most the code's rows hold here.
+    by_name(&mut core, &mut a, "View: Zoom In");
+    settle_until(&mut core, &mut [&mut a], |_| true);
+    a.draw();
+    // The bar has no room for the size beside the pane, so the program's columns tell it.
+    let said = a.state.window.said.clone();
+    assert_eq!(
+        columns(&core),
+        was * 100 / 110,
+        "{was} columns before; {said:?}"
+    );
+    let (x, y, size) = at(&a, "FIND");
+    assert!(size > 100, "{size}");
+    // From its first letter to its last, at the size they're drawn.
+    let wide = 1.1;
+    mouse(&mut a, MouseKind::Left, (x + 0.2, y), false);
+    mouse(&mut a, MouseKind::Drag, (x + wide * 3.5, y), false);
+    mouse(&mut a, MouseKind::Up, (x + wide * 3.5, y), false);
+    a.draw();
+    assert!(painted(&a, "Comment").is_some(), "{}", text_of(&a.grid));
+    a.input(Input::Key {
+        key: Key::Char('c'),
+        mods: Mods {
+            ctrl: true,
+            shift: true,
+            ..Mods::default()
+        },
+        repeat: false,
+    });
+    assert_eq!(a.copied.last().map(String::as_str), Some("FIND"));
+    by_name(&mut core, &mut a, "View: Reset Zoom");
+    settle(&mut core, &mut [&mut a]);
+    assert_eq!(columns(&core), was);
+}

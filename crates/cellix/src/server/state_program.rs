@@ -9,10 +9,11 @@ use std::collections::hash_map::DefaultHasher;
 use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 
+use cellix_core::pattern::Options;
 use cellix_render::Bitmap;
 use cellix_wire::BitmapHead;
 use cellix_wire::ledger;
-use cellix_wire::state::program::{Head, Line, Placed, Row};
+use cellix_wire::state::program::{Found, Head, Line, Placed, Row};
 use cellix_wire::state::{Change, Lines, Object, ObjectId, Watch};
 
 use cellix_wire::ServerMsg;
@@ -36,6 +37,15 @@ struct Watched {
     sent: HashMap<u32, u64>,
     /// The pictures it was last told of, none until they're sent.
     placed: Option<Vec<Placed>>,
+    search: Option<Search>,
+}
+
+/// What its Find looks for in a program (1.107), and what it was last told was found.
+#[derive(Debug)]
+struct Search {
+    query: String,
+    options: Options,
+    told: Option<(u32, Vec<Found>)>,
 }
 
 impl Watched {
@@ -242,6 +252,33 @@ impl ProgramLink {
             || !self.pending.is_empty()
     }
 
+    /// Its client can look through a program with the file's switches.
+    pub fn searches(&self) -> bool {
+        self.on && self.minor >= cellix_wire::state::PROGRAM_SEARCH_SINCE
+    }
+
+    /// Looks for `query` in a program it watches, now and each time that prints; for nothing,
+    /// stops. False for one it doesn't watch.
+    pub fn search(&mut self, id: ObjectId, query: String, options: Options) -> bool {
+        let Some(watched) = self.watched.get_mut(&id) else {
+            return false;
+        };
+        let told = None;
+        let was = watched.search.take();
+        if !query.is_empty() {
+            watched.search = Some(Search {
+                query,
+                options,
+                told,
+            });
+        } else if was.is_some() {
+            // Its marks go with it.
+            let (epoch, found) = (watched.head.as_ref().map_or(0, |h| h.epoch), Vec::new());
+            self.pending.push(Change::Found { id, epoch, found });
+        }
+        true
+    }
+
     /// Takes a watch of a program, one of `programs`; false if it isn't one, for the
     /// documents to take. The screen goes whatever the ranges say; an empty list of them
     /// lets go of the program.
@@ -312,7 +349,7 @@ impl ProgramLink {
     pub fn changes(&mut self, app: &App, budget: &mut usize) -> Vec<Change> {
         let mut out = Vec::new();
         let mut named: Vec<Bitmap> = Vec::new();
-        let mut gone = Vec::new();
+        let (mut gone, mut searched) = (Vec::new(), Vec::new());
         for (id, watched) in &mut self.watched {
             let Some(session) = app.state_session(*id) else {
                 gone.push(*id);
@@ -320,7 +357,8 @@ impl ProgramLink {
                 continue;
             };
             let head = program_head(app, session, self.minor);
-            if watched.head.as_ref() != Some(&head) {
+            let printed = watched.head.as_ref() != Some(&head);
+            if printed {
                 if watched.head.as_ref().is_none_or(|h| h.epoch != head.epoch) {
                     // The client lets go of all it held: the screen goes again, and it asks
                     // for more by the new numbers.
@@ -336,12 +374,30 @@ impl ProgramLink {
                 });
             }
             let lines = lines(session, watched, &head, budget);
-            if !lines.is_empty() {
+            let lines_empty = lines.is_empty();
+            if !lines_empty {
                 out.push(Change::Lines {
                     id: *id,
                     generation: watched.generation,
                     lines,
                 });
+            }
+            // Looked through again as it prints, as the editor's Find does. Words that can't be
+            // read as a pattern find nothing, which the window says.
+            if let Some(search) = &mut watched.search
+                && (search.told.is_none() || printed || !lines_empty)
+            {
+                let found = app
+                    .state_program_find(*id, &search.query, search.options)
+                    .unwrap_or((head.epoch, Vec::new()));
+                if search.told.as_ref() != Some(&found) {
+                    searched.push(Change::Found {
+                        id: *id,
+                        epoch: found.0,
+                        found: found.1.clone(),
+                    });
+                    search.told = Some(found);
+                }
             }
             let placed = pictures(session, watched, &head, self.budget, &mut named);
             if watched.placed.as_ref() != Some(&placed) {
@@ -357,6 +413,7 @@ impl ProgramLink {
         self.heads.extend(self.bitmaps.name(named.iter()));
         self.forget.extend(self.bitmaps.take_forget());
         // After the heads, so a match is read in the numbering it came with.
+        out.append(&mut searched);
         out.append(&mut self.pending);
         out
     }

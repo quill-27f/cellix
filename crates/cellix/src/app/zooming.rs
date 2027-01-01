@@ -64,7 +64,8 @@ impl App {
                 self.view.program_zoom = if command == Command::ResetZoom {
                     zoom::NORMAL
                 } else {
-                    zoom::step(current, command == Command::ZoomIn, 200).unwrap_or(current)
+                    zoom::step(current, command == Command::ZoomIn, zoom::PROGRAM_MOST)
+                        .unwrap_or(current)
                 };
                 self.fit_dock();
             }

@@ -232,7 +232,7 @@ fn a_program_part_scrolls_its_history_and_sends_keys_and_mouse_to_the_program() 
 }
 
 /// A drag selects the program's text by line number, Shift past a program taking the mouse,
-/// and Cmd+C copies it a line to a line; the program is told its size once each time its area
+/// and letting go copies it, as Cmd+C does, a line to a line; the program is told its size once each time its area
 /// changes.
 #[test]
 fn a_program_part_selects_and_copies_and_sizes_its_program() {
@@ -243,7 +243,8 @@ fn a_program_part_selects_and_copies_and_sizes_its_program() {
         (MouseKind::Up, 8, 3),
     ] {
         let said = part.input(&mut replica, &mouse(kind, x, y, true), AREA);
-        assert!(said.iter().all(|s| matches!(s, Said::Watch(_))), "{said:?}");
+        let copied = said.iter().any(|s| matches!(s, Said::Clipboard(_)));
+        assert_eq!(copied, kind == MouseKind::Up, "{said:?}");
     }
     let said = part.input(
         &mut replica,

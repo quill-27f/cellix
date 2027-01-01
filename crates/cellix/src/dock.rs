@@ -2527,6 +2527,15 @@ impl Session {
         self.selection = None;
     }
 
+    /// The command that printed line `line` of its numbering `epoch`, as a window counts lines
+    /// (`program_head`). None where they've been numbered anew since.
+    pub fn command_of(&self, epoch: u32, line: u32) -> Option<String> {
+        let head = self.program_head();
+        let first = i64::from(head.base) - i64::from(self.history());
+        let at = usize::try_from(i64::from(line) - first).ok()?;
+        (head.epoch == epoch).then(|| self.command_at(at))?
+    }
+
     /// The command entered at the shell's prompt that printed a line, counting from the top
     /// of the scrollback, when the shell was at its prompt as it was typed.
     fn command_at(&self, line: usize) -> Option<String> {
@@ -3046,20 +3055,7 @@ impl Session {
         // The match Find is on is ringed too where there are pixels, as in a file.
         let current = self.found_at.and_then(|at| self.found.get(at));
         if let Some(&(line, column, columns)) = current {
-            let row = line as i32 - top;
-            if (0..i32::from(area.h)).contains(&row) && column < area.w {
-                let wide = columns.min(area.w - column);
-                // On the last row the pane's border is drawn over the row's last pixel, and
-                // took the ring's foot with it (ui-expert, 108-terminal-find-first-short).
-                let last = row == i32::from(area.h) - 1;
-                let shape = Bounds::cells(
-                    f32::from(area.x + column),
-                    f32::from(area.y) + row as f32,
-                    f32::from(wide),
-                    if last { 15.0 / 16.0 } else { 1.0 },
-                );
-                grid.panel(shape, 4, None, Some(theme.focus));
-            }
+            terminal::ring_match(grid, area, (line as i32 - top, column, columns), theme);
         }
         self.draw_pictures(grid, area, theme);
     }

@@ -1104,6 +1104,35 @@ fn golden_program() -> Vec<Either> {
             serial: 33,
             target: 3,
             revision: 3,
+            action: Action::CommentOutput {
+                output: cellix_wire::ask::Output {
+                    text: "error: no such file".into(),
+                    line: 41,
+                    epoch: 2,
+                },
+                text: "Why?".into(),
+                kind: "Question".into(),
+            },
+        })),
+        Either::Client(ClientMsg::Act(Act {
+            epoch: 9,
+            serial: 33,
+            target: 3,
+            revision: 3,
+            action: Action::Ask(cellix_wire::ask::Ask::Output {
+                output: cellix_wire::ask::Output {
+                    text: "error: no such file".into(),
+                    line: 41,
+                    epoch: 2,
+                },
+                question: "Why?".into(),
+            }),
+        })),
+        Either::Client(ClientMsg::Act(Act {
+            epoch: 9,
+            serial: 33,
+            target: 3,
+            revision: 3,
             action: Action::Offer(cellix_wire::offer::Answer {
                 title: "Install Java support?".into(),
                 button: "Not Now".into(),

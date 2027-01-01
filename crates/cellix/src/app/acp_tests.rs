@@ -1835,19 +1835,13 @@ fn the_agents_icon_signals_a_waiting_question_without_covering_its_antenna() {
         send(&mut app, "edit notes");
         let cells = until_shown(&mut app, "Always Allow");
         let attention = app.view.theme.attention;
-        // A state window's stands in its views, over or beside the tree.
         let agents = Icon::Agents;
-        if app.route.enabled() {
-            let lit = (0..cells.height()).filter(|&y| cells.cell(1, y).style.fg == attention);
-            assert_eq!(lit.count(), 1, "one view asks: {}", cells.text());
-        } else {
-            let (button, ..) = app
-                .pane_actions()
-                .into_iter()
-                .find(|(_, icon, ..)| *icon == Icon::Agents)
-                .unwrap();
-            assert_eq!(cells.cell(button.x + 1, button.y).style.fg, attention);
-        }
+        let (button, ..) = app
+            .pane_actions()
+            .into_iter()
+            .find(|(_, icon, ..)| *icon == agents)
+            .unwrap();
+        assert_eq!(cells.cell(button.x + 1, button.y).style.fg, attention);
         app.set_measure(std::rc::Rc::new(cellix_render::FontMeasure::new(17, 36)));
         let question = screen(&app);
         let lit = |grid: &Grid| {

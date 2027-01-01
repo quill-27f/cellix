@@ -2369,6 +2369,18 @@ impl Link {
                 }
                 done.map_err(|why| (Outcome::Rejected, why))
             }
+            Action::CommentOutput { output, text, kind } => app
+                .state_comment_output(id, &output, text, kind)
+                .map(|()| {
+                    self.replies.push(Reply {
+                        serial: act.serial,
+                        revision: act.revision,
+                        outcome: Outcome::Done,
+                        correction: None,
+                        refused: None,
+                    });
+                })
+                .map_err(|why| (Outcome::Rejected, why)),
             Action::MoveTab(before) => app
                 .state_move_tab(id, before)
                 .map_err(|why| (Outcome::Rejected, why)),
@@ -2718,6 +2730,7 @@ impl Link {
                     Err((Outcome::Conflict, why.into()))
                 } else if !self.watched.contains_key(&id)
                     && previewed.is_none()
+                    && app.state_session(id).is_none()
                     && !matches!(ask, cellix_wire::ask::Ask::Follow { .. })
                 {
                     Err((Outcome::Rejected, "That file isn't in view".into()))
@@ -2742,6 +2755,21 @@ impl Link {
             Action::Cells(press) if self.notebooks => app
                 .state_cells(id, press)
                 .map_err(|why| (Outcome::Rejected, why)),
+            // The whole chat of the agent whose tab asked, in the window that did.
+            Action::Command(command)
+                if command == "open_transcript" && app.state_session(id).is_some() =>
+            {
+                let before = app.take_said();
+                if let Some(id) = app.state_open_transcript(id) {
+                    (self.programs.pending).push(Change::Opened { id, line: None });
+                }
+                let said = app.take_said();
+                app.say(before);
+                if !said.is_empty() {
+                    self.tell(said);
+                }
+                Ok(())
+            }
             // Nothing else in the window shows what these came to, so what App says is passed on.
             Action::Command(command)
                 if cellix_components::commands::by_id(&command).is_some_and(|command| {
@@ -3394,6 +3422,22 @@ impl Link {
                     ))
                 }
             }
+            // 1.107's Find in a program this window shows.
+            Action::Search {
+                query,
+                case,
+                whole,
+                regex,
+            } if self.programs.searches()
+                && app.state_session(id).is_some_and(|s| s.acp.is_none()) =>
+            {
+                let options = Options { case, whole, regex };
+                if self.programs.search(id, query, options) {
+                    Ok(())
+                } else {
+                    Err((Outcome::Rejected, "That program isn't shown here".into()))
+                }
+            }
             // 1.33's Find in a document this window watches.
             Action::Search {
                 query,
@@ -3468,7 +3512,7 @@ impl Link {
                 })
             }
             Action::Find(query) if self.programs.on() => app
-                .state_program_find(id, &query)
+                .state_program_find(id, &query, Options::default())
                 .map(|(epoch, found)| {
                     (self.programs.pending).push(Change::Found { id, epoch, found });
                 })
