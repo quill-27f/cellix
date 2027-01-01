@@ -73,7 +73,7 @@ const ORIGINS_KEPT: usize = 4096;
 const REVIEW_BEHIND: &str = "Review isn't in front in this window: nothing done";
 
 /// Whether a client's `Hello` opts into state and this server allows it: `CELLIX_STATE=off`
-/// keeps every client on frames, the switch back through 0.39.
+/// keeps every client on frames, the switch back.
 pub(super) fn offered(hello: &cellix_wire::Hello) -> bool {
     hello.minor >= 13
         && hello.caps.state >= VERSION

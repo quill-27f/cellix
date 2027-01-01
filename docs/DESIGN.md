@@ -6675,7 +6675,7 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
 
 - **Step 3, wire 1.13.** A client offers state with `Caps::state`, and a server answers a
   Hello of 1.13 or later that offers it with `StateStart` and a first snapshot, unless
-  `CELLIX_STATE=off` (the rollback switch through 0.39). From then on the connection carries
+  `CELLIX_STATE=off` (the way back, on either end). From then on the connection carries
   data, never frames: a `Shell` of the open documents and a `Document` per watched file, as
   chunks of whole lines with the byte offset of the first. A document's identity is a number
   for the server's lifetime (`Editor::object`), never its place among the tabs. Lines break
@@ -7173,8 +7173,8 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   answer known, a row too narrow shows no button at all.
 - Every client takes the state route through one `state::Client` (replica, window, and the
   messages they answer with): the terminal window, Desktop's `CellixView` (#111), and the
-  tests' state client. Both windows offer state with `CELLIX_STATE=on` until step 6 makes it
-  the default; once the server starts the route they draw the `Window`, send it the person's
+  tests' state client. Both windows offer state unless `CELLIX_STATE=off` (step 6, 0.42);
+  once the server starts the route they draw the `Window`, send it the person's
   keys, mouse and pasted text, and connect again on frames after a second unreadable
   snapshot. Desktop draws the window into a grid at its own cell size with its own font
   measure (`FontMeasure` for the family and cell it paints with), and `grid_paint` paints

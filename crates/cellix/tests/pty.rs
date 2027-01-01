@@ -4821,7 +4821,7 @@ fn agent_opens_file(shared: bool) {
     let opened = open();
     assert!(opened.status.success(), "{opened:?}");
     newer.wait_for("other contents");
-    if shared && std::env::var_os("CELLIX_STATE").is_some_and(|on| on == "on") {
+    if shared && std::env::var_os("CELLIX_STATE").is_none_or(|on| on != "off") {
         // Each window drawn from the workspace's state has its own file in front: the one used
         // last shows what the agent opened, and the other has its tab.
         older.wait_for("other.txt x");

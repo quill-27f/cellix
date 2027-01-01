@@ -100,8 +100,9 @@ Server** in the palette) moves a folder to the new Cellix and keeps its agents a
 `cellix server ls` shows what runs on the machine, and a hung server is replaced once you confirm.
 `cellix server stop` ends a folder's server and asks first; with `--yes` it ends everything in it,
 also where that can't be listed, and with `--expect=TOKEN` only what `ls --json` listed. In a script, wait until `ls` names an agent before you stop its server.
-The state route, where a window draws from the workspace's data, is opt-in in 0.41 with
-`CELLIX_STATE=on`.
+Each window draws from the workspace's data and keeps what you read and type on your own machine, so
+scrolling and typing don't wait for the connection. `CELLIX_STATE=off` goes back to windows the
+workspace's server draws.
 
 Use **Ctrl+Shift+P** to find commands. In supported graphical terminals,
 **Settings → Appearance → Interface size** scales text, icons and controls from 80% to 200%.

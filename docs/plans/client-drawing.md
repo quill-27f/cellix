@@ -381,7 +381,7 @@ frames, so a state client in this step sees one file's tabs and text only.
   A server answers with `StateStart` straight after Welcome and Display only
   when the Hello says minor 13 or later and a nonzero state version, and when
   `CELLIX_STATE=off` doesn't stand in its environment (the rollback switch).
-  Until step 6 a client offers state only with `CELLIX_STATE=on`.
+  Since step 6 (0.42) a client offers state unless `CELLIX_STATE=off` stands in its own.
 - Messages, all top-level so an older peer passes over them:
   `ServerMsg::{StateStart, Snapshot, Delta, Reply}` and
   `ClientMsg::{Watch, Act, Applied, Resync}`. A change, object or action the

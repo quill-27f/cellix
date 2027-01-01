@@ -276,7 +276,7 @@ fn the_state_plan_menu_sends_the_reviewed_text_and_opens_the_remote_terminal() {
 
 fn approve_on_box(machines: &Machines, env: &[(&str, &Path)], state: bool) -> Screen {
     // As the whole suite is run on that route.
-    let state = state || std::env::var_os("CELLIX_STATE").is_some_and(|on| on == "on");
+    let state = state || std::env::var_os("CELLIX_STATE").is_none_or(|on| on != "off");
     let root = machines.project();
     let mut screen = Screen::start_with(&root, &["hello.txt"], env);
     screen.wait_for("hello from a file");

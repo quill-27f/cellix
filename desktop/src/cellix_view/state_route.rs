@@ -1,5 +1,5 @@
-//! Desktop drawn from the workspace's data (#111, #115): with `CELLIX_STATE=on`, until state is
-//! the default, the view offers the state route, and once its server starts it the view
+//! Desktop drawn from the workspace's data (#111, #115): the view offers the state
+//! route unless `CELLIX_STATE=off`, and once its server starts it the view
 //! hosts `cellix_components::state::Client`, as the terminal client does. The window draws
 //! its own grid with Desktop's pixel measure, scrolls the lines it holds and shows typed
 //! letters at once; the server's next update confirms or corrects them. `grid_paint` paints
@@ -52,13 +52,13 @@ impl Route {
     }
 }
 
-/// The state version a view offers: none unless `CELLIX_STATE=on`, until the state route is
-/// the default (#115 step 6), as in the terminal.
+/// The state version a view offers: none with `CELLIX_STATE=off`, which has the server draw
+/// its frames, as in the terminal (#115 step 6).
 fn offered() -> u16 {
-    if std::env::var("CELLIX_STATE").as_deref() == Ok("on") {
-        cellix_wire::state::VERSION
-    } else {
+    if std::env::var("CELLIX_STATE").as_deref() == Ok("off") {
         0
+    } else {
+        cellix_wire::state::VERSION
     }
 }
 
@@ -278,7 +278,7 @@ impl CellixView {
                 .is_some_and(|client| client.started() && !client.window.compass.is_shown())
     }
 
-    /// Has it offer the state route, as `CELLIX_STATE=on` does.
+    /// Has it offer the state route, whatever `CELLIX_STATE` says.
     #[cfg(all(test, unix))]
     pub(crate) fn offer_state(&mut self) {
         self.route.offer = cellix_wire::state::VERSION;

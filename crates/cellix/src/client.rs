@@ -3670,18 +3670,15 @@ impl Remote {
     }
 }
 
-/// The state version this window offers: none unless `CELLIX_STATE=on`, until the state
-/// route draws every surface (#115 step 6).
+/// The state version this window offers: none with `CELLIX_STATE=off`, which has the server
+/// draw its frames, as one from before the state route does (#115 step 6). A unit test's
+/// windows take frames unless it asks for state.
 fn state_offered() -> u16 {
     #[cfg(test)]
-    if OFFER_STATE.with(Cell::get) {
-        return wire::state::VERSION;
-    }
-    if std::env::var("CELLIX_STATE").as_deref() == Ok("on") {
-        wire::state::VERSION
-    } else {
-        0
-    }
+    let on = OFFER_STATE.with(Cell::get) || std::env::var("CELLIX_STATE").as_deref() == Ok("on");
+    #[cfg(not(test))]
+    let on = std::env::var("CELLIX_STATE").as_deref() != Ok("off");
+    if on { wire::state::VERSION } else { 0 }
 }
 
 /// `drawn` in `grid`'s place at `grid`'s size, from its top left: what it lacks is `ground`.
@@ -3710,7 +3707,7 @@ fn fit(drawn: &Grid, grid: &mut Grid, ground: Style) {
 
 #[cfg(test)]
 thread_local! {
-    /// A test's windows on this thread offer state, as `CELLIX_STATE=on` would.
+    /// A test's windows on this thread offer state, as a real one does.
     pub(crate) static OFFER_STATE: Cell<bool> = const { Cell::new(false) };
 }
 

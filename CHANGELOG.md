@@ -4,7 +4,18 @@ All notable changes to Cellix. Versions follow semver; each one is on the [relea
 
 ## [Unreleased]
 
+Save your notebooks and let running cells finish before restarting your workspace servers to use the update. A window and its server both need this version for the new way of drawing; with an older one on either end the window works as before.
+
+### Changed
+- **Windows draw themselves.** A window now keeps the text it shows and draws it where you sit, in the terminal and in Desktop. What you type and scroll shows at once and doesn't wait for the connection, which you'll notice most over SSH and in a Vitrine box. The workspace's server still holds the files, agents and unsaved edits, and confirms each change. `CELLIX_STATE=off` goes back to windows the server draws.
+- **Each window has its own place.** Two windows on one workspace can show different files, scroll positions, side panes and pages.
+
 ### Fixed
+- **An agent's write to a file you have open changes only the lines it wrote.** Your caret, scroll position and comments stay on their words.
+- **A research to-do goes to the project on screen.** With several tracked projects, one could be added to the workspace's own instead.
+- **Outdent keeps the caret on its letter.**
+- **Hints and the right-click menu stand in the right column** on a line with emoji.
+- In Review, a comment on a removed line stands under that line, and long function names end in "…".
 - In PDF tabs, Ctrl+L goes to a page and PageUp and PageDown scroll by one view with two rows of overlap. Ctrl+L still goes to a line in text files. (#495)
 
 ## [0.41.9] - 2026-12-30
