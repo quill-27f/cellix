@@ -315,6 +315,7 @@ impl Window {
         self.project.target = None;
         self.tree_hidden = false;
         self.outline.shown = false;
+        self.agent_context.shown = false;
         self.todos.shown = true;
         self.todos.view.top = 0;
         self.lay_out();

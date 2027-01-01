@@ -200,6 +200,7 @@ impl Window {
         self.project.target = None;
         self.todos.shown = false;
         self.outline.shown = false;
+        self.agent_context.shown = false;
         self.side.focused = false;
         if history {
             self.source.view.show_graph();

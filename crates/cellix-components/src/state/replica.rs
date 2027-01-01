@@ -811,6 +811,7 @@ pub struct Applied {
     pub git: Option<cellix_wire::git::List>,
     pub review_name: Option<(u64, String)>,
     pub turns: Option<cellix_wire::turns::Told>,
+    pub context: Option<Box<cellix_wire::context::Page>>,
     pub task: Option<Box<cellix_wire::task::Page>>,
     pub quick_picked: Option<QuickPick>,
     pub words: Option<cellix_wire::state::Words>,
@@ -1508,6 +1509,7 @@ impl Replica {
                 Change::Git(list) => applied.git = Some(list),
                 Change::Explorer(facts) => self.explorer = facts,
                 Change::Turns(told) => applied.turns = Some(told),
+                Change::Context(page) => applied.context = Some(page),
                 Change::ReviewName { serial, name } => applied.review_name = Some((serial, name)),
                 Change::Task(page) => applied.task = Some(page),
                 Change::QuickPicked { serial, id, place } => {

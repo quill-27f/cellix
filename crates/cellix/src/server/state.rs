@@ -246,6 +246,8 @@ pub(super) struct Link {
     opened_workspace: Option<cellix_wire::WorkspaceAsk>,
     /// Every turn of a chat, being read or searched for this window.
     pub turns: crate::app::turns::Turns,
+    /// Agent Context while the window shows it, and whether what it holds was sent.
+    context: Option<(crate::context::ContextPanel, bool)>,
     /// What the window was last told its Explorer's menu offers.
     explorer_facts: cellix_wire::explorer::Facts,
     review_with: bool,
@@ -895,6 +897,7 @@ impl Link {
             worktree: None,
             opened_workspace: None,
             turns: Default::default(),
+            context: None,
             explorer_facts: Default::default(),
             review_with: false,
             reviewers: None,
@@ -1451,6 +1454,33 @@ impl Link {
         }
     }
 
+    fn context_press(
+        &mut self,
+        app: &mut App,
+        press: cellix_wire::context::Press,
+    ) -> Result<(), String> {
+        use cellix_wire::context::Press;
+        match press {
+            Press::Show => self.context = Some((app.state_context(), false)),
+            Press::Hide => self.context = None,
+            Press::Next => {
+                let (panel, sent) = self.context.as_mut().ok_or("Agent Context isn't open")?;
+                panel.next_agent(app.state_root());
+                *sent = false;
+            }
+            Press::Open { serial, row } => {
+                let (panel, _) = self.context.as_ref().ok_or("Agent Context isn't open")?;
+                if panel.view.page.serial != serial {
+                    return Err("Agent Context changed. Choose the row again".into());
+                }
+                let (id, line) = app.state_context_open(panel, row)?;
+                self.programs.pending.push(Change::Opened { id, line });
+            }
+            Press::Unknown => return Err("Update the server to do that here".into()),
+        }
+        Ok(())
+    }
+
     /// What's due for this client: a snapshot it asked for, or a delta of what changed since
     /// the last batch. Replies go after the batch they follow. With too many batches
     /// unapplied nothing goes, and it says it's still owed.
@@ -1494,6 +1524,9 @@ impl Link {
         let mut out = Vec::new();
         if self.resync {
             // What was lost with a batch is told again.
+            if let Some((_, sent)) = &mut self.context {
+                *sent = false;
+            }
             self.explorer_facts = Default::default();
             let shell = self.shell_of(app, app.state_shell());
             out.push(ServerMsg::Snapshot(self.snapshot(app, shared, shell)));
@@ -1800,6 +1833,13 @@ impl Link {
             &mut shared.asking,
             Instant::now(),
         ));
+        if let Some((panel, sent)) = &mut self.context {
+            let read = panel.poll();
+            if read || !*sent {
+                *sent = true;
+                changes.push(Change::Context(Box::new(panel.page_for_window())));
+            }
+        }
         let facts = app.state_explorer_facts();
         if self.agents && self.explorer_facts != facts {
             self.explorer_facts = facts;
@@ -2310,6 +2350,9 @@ impl Link {
                 done.map(|came| self.turns_came(came))
                     .map_err(|why| (Outcome::Rejected, why))
             }
+            Action::Context(press) if self.agents && id == SHELL => self
+                .context_press(app, press)
+                .map_err(|why| (Outcome::Rejected, why)),
             Action::Name(press) if self.agents && app.state_question().is_none() => {
                 use crate::app::report::Named;
                 let before = app.take_said();
@@ -3414,6 +3457,7 @@ impl Link {
             | Action::Name(_)
             | Action::Explorer(_)
             | Action::Turns(_)
+            | Action::Context(_)
             | Action::Problems(_)
             | Action::Task(_)
             | Action::Port { .. }

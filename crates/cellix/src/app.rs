@@ -55,7 +55,7 @@ mod browser_recovery;
 pub use agent_task::Act as TaskAct;
 
 use crate::agent_task::TaskPage;
-use crate::context::{ContextPanel, Hit as ContextHit};
+use crate::context::ContextPanel;
 use crate::dock::{ACTION_ICON, ACTION_PILL, BROWSER, CellPixels, Dock, Front, Session, TabHit};
 use crate::editor::{self, CellForm, Editor, Marks};
 use crate::explorer::Explorer;
@@ -5038,14 +5038,53 @@ impl App {
         self.view.sidebar_view = SidebarView::Context;
         self.view.show_sidebar = true;
         self.view.drawer = self.view_drawer();
+        let (agent, session) = self.context_agent();
+        let agent = agent.unwrap_or(self.context.agent);
+        self.context.session_file = session;
+        self.context.show(agent, self.workspace.root());
+    }
+
+    /// The agent running here that Agent Context can show, and the running Claude Code tab's own
+    /// transcript, as the transcript page finds it.
+    pub(crate) fn context_agent(&self) -> (Option<ContextAgent>, Option<PathBuf>) {
         let mut running = self.dock.sessions.iter().filter(|s| s.agent());
         let found = running.find_map(|s| Some((ContextAgent::named(&s.name)?, s)));
-        let agent = found.map_or(self.context.agent, |(agent, _)| agent);
-        // The running Claude Code tab's own transcript, as the transcript page finds it.
-        self.context.session_file = found
+        let session = found
             .filter(|(agent, _)| *agent == ContextAgent::Claude)
             .and_then(|(_, s)| s.transcript.as_ref().map(|(_, path)| path.clone()));
-        self.context.show(agent, self.workspace.root());
+        (found.map(|(agent, _)| agent), session)
+    }
+
+    pub(crate) fn state_root(&self) -> &Path {
+        self.workspace.root()
+    }
+
+    /// Where a test's agents keep their settings, in place of the person's own.
+    #[cfg(test)]
+    pub(crate) fn set_context_homes(&mut self, homes: cellix_agent::context::Homes) {
+        self.context = ContextPanel::new(homes);
+    }
+
+    /// A panel of Agent Context for a window drawn from data, which reads it for itself.
+    pub(crate) fn state_context(&self) -> ContextPanel {
+        let mut panel = ContextPanel::new(self.context.homes.clone());
+        let (agent, session) = self.context_agent();
+        panel.session_file = session;
+        panel.show(agent.unwrap_or(panel.agent), self.workspace.root());
+        panel
+    }
+
+    /// Opens the file a row of `panel` stands for, for a window drawn from data.
+    pub(crate) fn state_context_open(
+        &mut self,
+        panel: &ContextPanel,
+        row: cellix_wire::context::Row,
+    ) -> Result<(u64, Option<u32>), String> {
+        let (path, line) = panel.target(row)?;
+        self.open(&path)
+            .map_err(|e| format!("Could not open: {e}"))?;
+        let id = (self.state_id_of(&path)).ok_or("That file isn't text")?;
+        Ok((id, line.map(|line| line as u32)))
     }
 
     /// Shows the workspace's shared to-dos, as the rail's checklist or View: Show To-dos does.
@@ -5333,29 +5372,30 @@ impl App {
         self.todos.reload(&root);
     }
 
-    fn click_context(&mut self, x: u16, y: u16) {
+    fn click_context(&mut self, y: u16) {
         let Some(area) = self.sidebar_area() else {
             return;
         };
-        let Some(hit) = self.context.hit(area, x, y) else {
+        let Some(hit) = self.context.hit(area, y) else {
             return;
         };
         let root = self.workspace.root().to_path_buf();
-        match self.context.click(hit, &root) {
-            Some(ContextHit::Open(path, line, _)) => {
-                self.mark_jump();
-                if let Err(e) = self.open(&path) {
-                    self.say(format!("Could not open: {e}"));
-                    return;
-                }
-                self.view.drawer = false;
-                let text = self.focused_area();
-                if let (Some(line), Some(editor)) = (line, self.editor_mut()) {
-                    editor.go_to_line(line, text);
-                }
-            }
-            Some(ContextHit::Say(words)) => self.say(words),
-            _ => {}
+        let Some(row) = self.context.click(hit, &root) else {
+            return;
+        };
+        let (path, line) = match self.context.target(row) {
+            Ok(target) => target,
+            Err(why) => return self.say(why),
+        };
+        self.mark_jump();
+        if let Err(e) = self.open(&path) {
+            self.say(format!("Could not open: {e}"));
+            return;
+        }
+        self.view.drawer = false;
+        let text = self.focused_area();
+        if let (Some(line), Some(editor)) = (line, self.editor_mut()) {
+            editor.go_to_line(line, text);
         }
     }
 
@@ -28488,7 +28528,7 @@ impl App {
             }
             MouseKind::Right if in_sidebar && self.view.sidebar_view == SidebarView::Source => {}
             MouseKind::Left if in_sidebar && self.view.sidebar_view == SidebarView::Context => {
-                self.click_context(x, y);
+                self.click_context(y);
             }
             MouseKind::Right if in_sidebar && self.view.sidebar_view == SidebarView::Context => {}
             MouseKind::Left if in_sidebar && self.view.sidebar_view == SidebarView::Outline => {
@@ -31410,8 +31450,7 @@ impl App {
                     self.outline.draw(grid, area, here, self.view.hover, look);
                 }
                 SidebarView::Context => {
-                    let root = self.workspace.root();
-                    self.context.draw(grid, area, root, self.view.hover, theme);
+                    self.context.draw(grid, area, self.view.hover, theme);
                 }
                 SidebarView::Compass => self.draw_compass_side(grid, area, theme),
                 SidebarView::Todos => {
