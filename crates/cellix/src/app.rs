@@ -318,6 +318,9 @@ pub(crate) use cellix_components::measures::status_icon;
 /// more than between two of the details, so the words don't read as one of them.
 const STATUS_GAP: f32 = 2.0;
 
+/// Said where no agent has run, so none has a transcript.
+const NO_TRANSCRIPT: &str = "Start an agent in the side pane first, then open its transcript";
+
 /// `words` as they fit in `room` cells: whole, or cut after a whole word and ended with an
 /// ellipsis (a single long word is cut short of the room instead).
 fn cut_at_word(words: &str, room: usize) -> String {
@@ -2955,6 +2958,9 @@ pub struct App {
     #[cfg(unix)]
     terminal_driver: browser_actions::terminal::Driver,
     /// No browser would open and terminal-browser isn't here, so the corner card offers it.
+    /// Notebooks whose cells were run with a Python that has no Jupyter, and what installs it:
+    /// offered on a state window's card, as a menu is on frames.
+    jupyter_offers: Vec<(PathBuf, Vec<String>)>,
     browser_offer: bool,
     /// terminal-browser's installer, running, and what it said.
     browser_install: Option<BrowserInstall>,
@@ -3184,6 +3190,7 @@ impl App {
             browser_socket: None,
             #[cfg(unix)]
             terminal_driver: Default::default(),
+            jupyter_offers: Vec::new(),
             browser_offer: false,
             browser_install: None,
             browser_failure: None,
@@ -4406,6 +4413,7 @@ impl App {
     /// This notebook's kernel, started if it needs to be.
     fn kernel_for_notebook(&mut self) -> Option<PathBuf> {
         let file = self.active_file()?;
+        self.jupyter_offers.retain(|(path, _)| *path != file);
         if !self.kernels.contains_key(&file) {
             let folder = file.parent().map(Path::to_path_buf).unwrap_or_default();
             let editor = self.editors.get(self.active())?;
@@ -4840,6 +4848,9 @@ impl App {
             "ipykernel".to_string(),
             "jupyter_client".to_string(),
         ];
+        self.jupyter_offers.retain(|(path, _)| path != file);
+        self.jupyter_offers
+            .push((file.to_path_buf(), install.clone()));
         let items = vec![
             MenuItem::new(
                 "Install Jupyter in the Side Pane",
@@ -15784,7 +15795,7 @@ impl App {
             self.say(if running {
                 "The agent hasn't reported its session yet. Send it a prompt, then try again"
             } else {
-                "Start an agent in the side pane first, then open its transcript"
+                NO_TRANSCRIPT
             });
             return;
         };

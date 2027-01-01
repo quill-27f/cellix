@@ -12655,6 +12655,8 @@ The `71-state-track-*` scenes wait for the page rather than the source's marks, 
     `Link::follow` now. That showed two faults. A proposed change put aside, or behind Settings, was said nowhere in a state
     window while its agent waited: the bar says so in today's words, and a press shows it. And Ctrl+G over Settings, Compass
     or Project setup opened Review behind the page: it takes the page's place.
+  - Running a cell where Python has no Jupyter offered nothing in a state window: the corner card offers it now, naming the
+    command, over that notebook only. Opening a transcript with no agent says to start one first.
 - Tests changed for what the new window shows by design: a change accepted only once read to its end, a server's window that
   takes state and not frames, each window's own file in front, and Review plan before Approve.
 - Left: files copied on the person's computer and pasted over kitty's SSH aren't fetched there as on frames.

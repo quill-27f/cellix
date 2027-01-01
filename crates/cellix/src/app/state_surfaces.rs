@@ -180,7 +180,7 @@ impl App {
                     app.as_let_through(|app| app.run_here(command));
                     Ok(())
                 } else {
-                    Err(format!("{title} can't run here now"))
+                    Err(cant_run(command, title))
                 }
             });
         }
@@ -215,7 +215,7 @@ impl App {
                 app.as_let_through(|app| app.run(command));
                 Ok(())
             } else {
-                Err(format!("{title} can't run here now"))
+                Err(cant_run(command, title))
             }
         })
     }
@@ -380,5 +380,13 @@ impl App {
                 "{title} has unsaved changes: close it, and choose when you're asked"
             )),
         }
+    }
+}
+
+/// Why `command` can't run now, with what to do first where that's known.
+fn cant_run(command: Command, title: &str) -> String {
+    match command {
+        Command::OpenTranscript => super::NO_TRANSCRIPT.into(),
+        _ => format!("{title} can't run here now"),
     }
 }

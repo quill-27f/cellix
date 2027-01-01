@@ -30718,6 +30718,20 @@
     "passes": true
   },
   {
+    "id": "state-offers-jupyter",
+    "milestone": 17,
+    "title": "A state window offers to install Jupyter where running a cell needs it (#134)",
+    "test": "a_state_window_offers_jupyter_where_running_a_cell_needs_it",
+    "passes": true
+  },
+  {
+    "id": "state-transcript-first",
+    "milestone": 17,
+    "title": "A state window says to start an agent first where there's no transcript to open (#134)",
+    "test": "a_state_window_says_to_start_an_agent_before_its_transcript",
+    "passes": true
+  },
+  {
     "id": "state-pane-left",
     "milestone": 17,
     "title": "Settings' Side pane on Left puts a state window's side pane first, hidden from the window's corner (#134)",
