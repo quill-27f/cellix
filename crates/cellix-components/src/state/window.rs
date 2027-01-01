@@ -325,6 +325,8 @@ pub struct Window {
     copied: Option<String>,
     /// The act that asked what to offer as a saved review's name.
     naming_review: Option<u64>,
+    /// The server is reading or searching a chat's turns for this window: Esc stops it.
+    reading_turns: bool,
     page_picker: Option<page_tools::Picker>,
     /// The page the list of the project's pictures was opened for, from its bar.
     picture_for: Option<ObjectId>,
@@ -499,6 +501,7 @@ impl Window {
             prompt: None,
             copied: None,
             naming_review: None,
+            reading_turns: false,
             page_picker: None,
             picture_for: None,
             remote: Default::default(),
@@ -1063,6 +1066,7 @@ impl Window {
         }
         self.take_starters(replica, applied);
         self.take_offer(replica, applied);
+        self.take_turns(applied);
         self.outline.take(applied);
         self.take_source(replica, applied);
         self.todos.take(applied);
@@ -2563,6 +2567,9 @@ impl Window {
         now: std::time::Instant,
     ) -> Vec<Out> {
         self.input_at = now;
+        if let Some(out) = self.stop_turns(replica, input) {
+            return out;
+        }
         if let Input::Mouse {
             kind: MouseKind::Left | MouseKind::Up,
             ..

@@ -30263,6 +30263,34 @@
     "passes": true
   },
   {
+    "id": "state-all-turns",
+    "milestone": 17,
+    "title": "A state window reads and searches every turn of a big chat (#535)",
+    "test": "a_state_window_reads_and_searches_every_turn_of_a_big_chat",
+    "passes": true
+  },
+  {
+    "id": "state-all-turns-stop",
+    "milestone": 17,
+    "title": "Esc stops a read of a chat that a state window asked for (#535)",
+    "test": "esc_stops_the_read_of_a_chat_that_a_state_window_asked_for",
+    "passes": true
+  },
+  {
+    "id": "state-plan-versions",
+    "milestone": 17,
+    "title": "A state window compares a plan with its last version (#535)",
+    "test": "a_state_window_compares_a_plan_with_its_last_version",
+    "passes": true
+  },
+  {
+    "id": "state-exercise",
+    "milestone": 17,
+    "title": "A state window opens the review exercise as a workspace (#535)",
+    "test": "a_state_window_opens_the_review_exercise_as_a_workspace",
+    "passes": true
+  },
+  {
     "id": "state-rename",
     "milestone": 17,
     "title": "Rename Symbol changes open and closed files from a state window (#529)",

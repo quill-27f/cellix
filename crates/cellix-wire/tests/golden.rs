@@ -1087,6 +1087,13 @@ fn golden_program() -> Vec<Either> {
         })),
         Either::Client(ClientMsg::Act(Act {
             epoch: 9,
+            serial: 30,
+            target: 7,
+            revision: 3,
+            action: Action::Turns(cellix_wire::turns::Press::Find("refund".into())),
+        })),
+        Either::Client(ClientMsg::Act(Act {
+            epoch: 9,
             serial: 28,
             target: cellix_wire::state::TREE,
             revision: 0,
@@ -4094,6 +4101,22 @@ fn golden_quick() -> Vec<Either> {
             Change::Branches(cellix_wire::branches::List {
                 serial: 5,
                 rows: vec![("main".into(), "current".into())],
+            }),
+        ),
+        say(
+            24,
+            8,
+            Change::Turns(cellix_wire::turns::Told {
+                running: false,
+                list: Some(cellix_wire::git::List {
+                    serial: 30,
+                    hint: "Find in every turn".into(),
+                    rows: vec![cellix_wire::git::Row {
+                        label: "the refund flow".into(),
+                        note: "Ln 12".into(),
+                        apart: false,
+                    }],
+                }),
             }),
         ),
         say(

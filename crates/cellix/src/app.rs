@@ -132,6 +132,7 @@ mod state_ask;
 pub(crate) mod state_explorer;
 pub(crate) mod state_language;
 pub(crate) mod state_task;
+pub(crate) mod turns;
 pub(crate) use state::{Behalf, Over, Stand};
 pub(crate) use state_ask::StateAsk;
 pub(crate) mod state_agents;
@@ -3432,6 +3433,10 @@ impl App {
     /// Makes the document-review exercise fresh under the cache and opens it as a workspace:
     /// the methods section, its table, the comment on the changed sentence and the prepared
     /// reply. Choosing it again starts the exercise over.
+    pub(crate) fn take_workspace_request(&mut self) -> Option<WorkspaceRequest> {
+        self.workspace_request.take()
+    }
+
     fn try_review(&mut self) {
         let Some(folder) = crate::exercise::folder() else {
             self.say("Could not find a cache folder for the exercise");
@@ -16197,23 +16202,9 @@ impl App {
 
     /// The transcript page in front that holds only a big chat's last turns: its page, the
     /// chat's file, and the page's name. None on any other page, and on one of all the turns.
-    fn all_turns_page(&self) -> Option<(PathBuf, PathBuf, String)> {
-        let page = self
-            .editors
-            .get(self.active())?
-            .buffer
-            .path()?
-            .to_path_buf();
-        if !crate::transcript::is_page(self.workspace.root(), &page) {
-            return None;
-        }
-        let stem = page.file_stem()?.to_str()?.to_string();
-        if stem.ends_with("-all") {
-            return None;
-        }
-        let source = crate::transcript::source_of(&page)?;
-        let length = std::fs::metadata(&source).ok()?.len();
-        (length > crate::transcript::TAIL_BYTES).then_some((page, source, stem))
+    fn all_turns_page(&self) -> Option<(PathBuf, String)> {
+        let page = self.editors.get(self.active())?.buffer.path()?;
+        turns::chat_of(self.workspace.root(), page)
     }
 
     /// Reads every turn of the chat whose page in front holds only its last bytes, on a
@@ -16223,25 +16214,11 @@ impl App {
             self.say("Still reading the chat's turns");
             return;
         }
-        let Some((_, chat, name)) = self.all_turns_page() else {
+        let Some((chat, name)) = self.all_turns_page() else {
             self.say("Show All Turns reads a big chat's page. Open an agent's transcript first");
             return;
         };
-        let root = self.workspace.root().to_path_buf();
-        let (send, done) = crate::wake::channel();
-        let cancel = Arc::new(AtomicBool::new(false));
-        let stopping = cancel.clone();
-        std::thread::spawn(move || {
-            let result =
-                crate::transcript::write_all(&root, &format!("{name}-all"), &chat, &stopping)
-                    .and_then(|page| {
-                        Buffer::open(&page)
-                            .map(|buffer| (page, buffer))
-                            .map_err(|e| format!("Could not open all of the chat: {e}"))
-                    });
-            let _ = send.send(result);
-        });
-        self.all_turns = Some(AllTurns { cancel, done });
+        self.all_turns = Some(turns::read(self.workspace.root(), name, chat));
         self.say("Reading every turn of the chat… Esc stops");
     }
 
@@ -16302,38 +16279,12 @@ impl App {
             self.say("Still searching the chat's turns");
             return;
         }
-        let Some((_, source, _)) = self.all_turns_page() else {
+        let Some((source, _)) = self.all_turns_page() else {
             self.say("Find in All Turns searches a big chat's transcript. Open one first");
             return;
         };
-        let length = std::fs::metadata(&source).map_or(0, |m| m.len());
-        let (send, done) = crate::wake::channel();
-        let cancel = Arc::new(AtomicBool::new(false));
-        let read = Arc::new(std::sync::atomic::AtomicU64::new(0));
-        let (stopping, counted) = (cancel.clone(), read.clone());
-        let chat = source.clone();
-        let words = query.to_string();
-        std::thread::spawn(move || {
-            let mut ask = |bytes: u64| {
-                counted.store(bytes, Ordering::SeqCst);
-                !stopping.load(Ordering::SeqCst)
-            };
-            let result = crate::transcript::search_source(
-                &chat,
-                &words,
-                crate::transcript::MAX_SOURCE_MATCHES,
-                &mut ask,
-            )
-            .map_err(|e| format!("Could not search the chat: {e}"));
-            let _ = send.send(result);
-        });
         self.source_query = query.to_string();
-        self.source_search = Some(SourceSearch {
-            cancel,
-            read,
-            length,
-            done,
-        });
+        self.source_search = Some(turns::search(source, query));
         self.say("Searching every turn of the chat… Esc stops");
     }
 
@@ -16405,7 +16356,7 @@ impl App {
         let Some(found) = self.source_matches.get(index).cloned() else {
             return;
         };
-        let Some((_, source, name)) = self.all_turns_page() else {
+        let Some((source, name)) = self.all_turns_page() else {
             self.say("Open the big chat's transcript again, then find in its turns");
             return;
         };
@@ -34251,7 +34202,7 @@ impl App {
 
     /// What changed since a given earlier version of a plan, or the last one. The plan is the
     /// one given, else the one waiting, else the one in view.
-    fn compare_plan_with(&mut self, plan: Option<&Path>, version: Option<usize>) {
+    pub(super) fn compare_plan_with(&mut self, plan: Option<&Path>, version: Option<usize>) {
         let path = match (plan, &self.plan) {
             (Some(path), _) => path.to_path_buf(),
             (None, Some(plan)) => plan.path.clone(),

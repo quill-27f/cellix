@@ -184,6 +184,17 @@ impl App {
                 }
             });
         }
+        if command == Command::ComparePlanVersions {
+            let path = self.state_buffer(target).and_then(|b| b.path());
+            let path = path.ok_or("Save the file first")?.to_path_buf();
+            self.compare_plan_with(Some(&path), None);
+            if let Some(id) = (self.editors.get(self.active())).map(|e| e.object)
+                && id != target
+            {
+                self.view.brought = (self.view.brought.0 + 1, id, None);
+            }
+            return Ok(());
+        }
         let index = self.state_index(target).ok_or("That file was closed")?;
         // An older window sends the workspace's commands to the file in front.
         if !cellix_components::commands::on_workspace(command)

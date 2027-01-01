@@ -12381,3 +12381,11 @@ Reviewed 68 pictures in target/tour-askb-{frame,state}-{cells,pixels}. Both rout
 - Save to Local and Receive Files aren't in the menu: they go through the terminal the editor runs in, which a state
   window's server doesn't have. A file dropped on Desktop still lands in the project's own folder, not the one chosen.
 - Unverified: the Desktop rows in the packaged app, and real use over SSH.
+
+## 2027-01-01: Every turn of a chat, plan versions and the review exercise in a state window (#535)
+
+- Show All Turns and Find in All Turns work from a big chat's page in a state window. The server reads the chat on a
+  thread, Esc stops it, and the list of matches, the page a match opens and what it says go to the window that asked
+  (`Action::Turns`, 1.107). Each window has its own, where the editor has one.
+- Compare Plan Versions works on the plan in front, and Try a Document Review opens its exercise in that window.
+- Unverified: real use over SSH.

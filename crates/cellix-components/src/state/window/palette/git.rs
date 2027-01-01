@@ -95,7 +95,7 @@ impl Window {
         let Some(open) = self.palette.open.as_mut() else {
             return;
         };
-        let Some(asked) = open.git.as_ref() else {
+        let Some(asked) = open.git.as_ref().filter(|_| !open.turns) else {
             return;
         };
         if applied.snapshot {

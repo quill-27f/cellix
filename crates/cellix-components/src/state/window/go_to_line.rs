@@ -26,6 +26,8 @@ pub(super) enum Prompt {
     /// A new name for the task shown.
     Task,
     /// The name of a new file in the Explorer's folder, of a folder there, or a new name.
+    /// Words to find in every turn of the chat this page is of.
+    Turns(u64),
     NewFile,
     NewFolder,
     RenameFile,
@@ -137,6 +139,14 @@ impl Window {
                             let press = cellix_wire::names::Press::SaveReview(typed);
                             let action = cellix_wire::state::Action::Name(press);
                             return self.act_on(replica, cellix_wire::state::SHELL, action);
+                        }
+                        Prompt::Turns(id) => {
+                            let press = cellix_wire::turns::Press::Find(typed);
+                            return self.act_on(
+                                replica,
+                                id,
+                                cellix_wire::state::Action::Turns(press),
+                            );
                         }
                         Prompt::Symbol if typed.is_empty() => {}
                         Prompt::Symbol => {
@@ -276,6 +286,7 @@ impl Window {
             Prompt::RenameFile => "Rename",
             Prompt::Tab(_) => "Rename tab",
             Prompt::Review => "Save review as",
+            Prompt::Turns(_) => "Find in every turn",
             Prompt::Document => "New document, such as notes.md",
             Prompt::Remote if area.w >= 41 => "Link to the doc  ·  Enter to continue",
             Prompt::Remote => "Link to the doc",

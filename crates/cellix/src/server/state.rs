@@ -244,6 +244,8 @@ pub(super) struct Link {
     worktree: Option<(u64, crate::app::WorktreeOffer)>,
     // Send it with this link's answer. The active window can change before relay.
     opened_workspace: Option<cellix_wire::WorkspaceAsk>,
+    /// Every turn of a chat, being read or searched for this window.
+    pub turns: crate::app::turns::Turns,
     /// What the window was last told its Explorer's menu offers.
     explorer_facts: cellix_wire::explorer::Facts,
     review_with: bool,
@@ -892,6 +894,7 @@ impl Link {
             worktrees: false,
             worktree: None,
             opened_workspace: None,
+            turns: Default::default(),
             explorer_facts: Default::default(),
             review_with: false,
             reviewers: None,
@@ -1414,6 +1417,28 @@ impl Link {
             + pending[p..].iter().map(size).sum::<usize>();
         self.counted = (replies.len(), pending.len(), bytes + more);
         self.counted.2 + self.opened_workspace.as_ref().map_or(0, size)
+    }
+
+    /// Opens or lists what came of reading or searching a chat's turns for this window.
+    pub fn take_turns(&mut self, app: &mut App) {
+        if let Some(came) = app.state_turns_came(&mut self.turns) {
+            let list = came.list.clone();
+            let told = cellix_wire::turns::Told {
+                running: false,
+                list,
+            };
+            self.programs.pending.push(Change::Turns(told));
+            self.turns_came(came);
+        }
+    }
+
+    fn turns_came(&mut self, came: crate::app::turns::Came) {
+        if let Some((id, line)) = came.opened {
+            self.programs.pending.push(Change::Opened { id, line });
+        }
+        if !came.said.is_empty() {
+            self.tell(came.said);
+        }
     }
 
     /// Asks for the inlay hints in what's watched.
@@ -2271,6 +2296,20 @@ impl Link {
                 }
                 done.map_err(|why| (Outcome::Rejected, why))
             }
+            Action::Turns(press) if self.agents && app.state_question().is_none() => {
+                let running = self.turns.running();
+                let done = app.state_turns(&mut self.turns, (id, act.serial), press);
+                if running != self.turns.running() {
+                    self.programs
+                        .pending
+                        .push(Change::Turns(cellix_wire::turns::Told {
+                            running: self.turns.running(),
+                            list: None,
+                        }));
+                }
+                done.map(|came| self.turns_came(came))
+                    .map_err(|why| (Outcome::Rejected, why))
+            }
             Action::Name(press) if self.agents && app.state_question().is_none() => {
                 use crate::app::report::Named;
                 let before = app.take_said();
@@ -2611,6 +2650,10 @@ impl Link {
                 app.say(before);
                 if !said.is_empty() {
                     self.tell(said);
+                }
+                // Try a Document Review opens its exercise, in this window alone.
+                if let Some(request) = app.take_workspace_request() {
+                    self.opened_workspace = Some(App::workspace_ask(request));
                 }
                 done.map_err(|why| (Outcome::Rejected, why))
             }
@@ -3370,6 +3413,7 @@ impl Link {
             | Action::Git(_)
             | Action::Name(_)
             | Action::Explorer(_)
+            | Action::Turns(_)
             | Action::Problems(_)
             | Action::Task(_)
             | Action::Port { .. }
