@@ -914,7 +914,9 @@ fn state_review_lists_and_reaches_every_changed_file_in_the_window_that_asked() 
         "{}",
         wide.grid.text()
     );
-    assert!(text_of(&wide.grid).contains("1/27"));
+    // Beside the list the title needs no count, as on frames; the foot has it.
+    assert!(!text_of(&wide.grid).contains("1/27"));
+    assert!(text_of(&wide.grid).contains("Reviewing 27 files"));
     assert!(text_of(&narrow.grid).contains("1/27"));
     assert!(
         text_of(&narrow.grid).contains("since last commit"),
@@ -940,7 +942,7 @@ fn state_review_lists_and_reaches_every_changed_file_in_the_window_that_asked() 
     settle_until(&mut core, &mut [&mut wide, &mut narrow], |c| {
         text_of(&c[0].grid).contains("changed part 26")
     });
-    assert!(text_of(&wide.grid).contains("27/27"));
+    assert_eq!(page(&wide).head.path, "part-26.txt");
     assert_eq!(page(&narrow).head.path, "long.txt");
     let body = narrow.state.window.review.area;
     mouse(&mut narrow, MouseKind::Left, body.right() - 3, body.y, 1);

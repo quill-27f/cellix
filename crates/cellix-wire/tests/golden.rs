@@ -569,6 +569,7 @@ fn golden_tree() -> Vec<Either> {
                     problems: (0, 0),
                     plan: None,
                     ports: None,
+                    problem_list: None,
                     agents: None,
                     consent: None,
                     start: None,
@@ -1061,6 +1062,39 @@ fn golden_program() -> Vec<Either> {
         })),
         Either::Client(ClientMsg::Act(Act {
             epoch: 9,
+            serial: 28,
+            target: cellix_wire::state::SHELL,
+            revision: 0,
+            action: Action::Problems(cellix_wire::problems::Press::Ask {
+                file: "src/lib.rs".into(),
+                item: cellix_wire::problems::Item {
+                    error: true,
+                    line: 2,
+                    message: "expected `;`".into(),
+                },
+                draft: 3,
+            }),
+        })),
+        Either::Client(ClientMsg::Act(Act {
+            epoch: 9,
+            serial: 27,
+            target: cellix_wire::state::SHELL,
+            revision: 0,
+            action: Action::Branches(cellix_wire::branches::Press::New("topic".into())),
+        })),
+        Either::Client(ClientMsg::Act(Act {
+            epoch: 9,
+            serial: 28,
+            target: cellix_wire::state::SHELL,
+            revision: 0,
+            action: Action::Task(Box::new(cellix_wire::task::Press::Do {
+                task: "s1@5".into(),
+                step: cellix_wire::task::At { plan: false, at: 5 },
+                what: cellix_wire::task::Do::File("src/lib.rs".into()),
+            })),
+        })),
+        Either::Client(ClientMsg::Act(Act {
+            epoch: 9,
             serial: 26,
             target: cellix_wire::state::SHELL,
             revision: 0,
@@ -1141,6 +1175,17 @@ fn golden_program() -> Vec<Either> {
             through: 20,
             changes: vec![Change::Shell(Shell {
                 ports: Some(Box::new([port.clone()])),
+                problem_list: Some(Box::new(cellix_wire::problems::List {
+                    files: vec![cellix_wire::problems::File {
+                        name: "src/lib.rs".into(),
+                        items: vec![cellix_wire::problems::Item {
+                            error: true,
+                            line: 2,
+                            message: "expected `;`".into(),
+                        }],
+                    }],
+                    more: 1,
+                })),
                 ..Default::default()
             })],
         })),
@@ -2468,6 +2513,48 @@ fn golden_review() -> Vec<Either> {
         revision,
         rows,
         of: DiffHead {
+            around: Some(Box::new(cellix_wire::review::Around {
+                revision: 2,
+                turns: vec![cellix_wire::review::Turn {
+                    commit: "abc123".into(),
+                    number: 1,
+                    label: "Bound the queue".into(),
+                }],
+                base: Some("abc123".into()),
+                until: None,
+                waiting: vec![cellix_wire::review::Waiting {
+                    at: 5,
+                    agent: "Codex".into(),
+                    text: "Add a test".into(),
+                    commit: "abc123".into(),
+                    until: Some("def456".into()),
+                    files: 2,
+                }],
+                tests: vec![cellix_wire::review::Ran {
+                    command: "cargo test".into(),
+                    passed: true,
+                }],
+                evidence: vec![cellix_wire::review::Evidence {
+                    at: 6,
+                    agent: "Codex".into(),
+                    file: ".cellix/evidence/6-shot.png".into(),
+                    note: "The list".into(),
+                }],
+                agents: vec!["Codex".into(), "Claude Code".into()],
+                authors: vec![(0, vec![0, 1])],
+                stats: vec![(0, 3, 1)],
+                staged: 1,
+                worktrees: vec![cellix_wire::review::Worktree {
+                    agent: "Codex".into(),
+                    branch: "agent/codex".into(),
+                    changes: Vec::new(),
+                }],
+                work: Some(cellix_wire::review::Work {
+                    agent: "Codex".into(),
+                    into: "main".into(),
+                    unread: vec![1],
+                }),
+            })),
             asking: Some(cellix_wire::review::DiscardAsk {
                 number: 17,
                 with_reason: true,
@@ -3738,6 +3825,33 @@ fn golden_quick() -> Vec<Either> {
         say(
             21,
             8,
+            Change::Task(Box::new(cellix_wire::task::Page {
+                list: vec![cellix_wire::task::Listed {
+                    id: "s1@5".into(),
+                    name: "Add a route".into(),
+                    agent: "Claude Code".into(),
+                    turns: 1,
+                    waiting: false,
+                }],
+                plan: Some(cellix_wire::task::Plan {
+                    at: 4,
+                    text: Some("# Route".into()),
+                }),
+                in_git: true,
+                ..Default::default()
+            })),
+        ),
+        say(
+            21,
+            8,
+            Change::Branches(cellix_wire::branches::List {
+                serial: 5,
+                rows: vec![("main".into(), "current".into())],
+            }),
+        ),
+        say(
+            21,
+            8,
             Change::Folders(cellix_wire::folders::List {
                 search: 7,
                 rows: vec![
@@ -4428,6 +4542,7 @@ fn a_shell_reads_across_1_13_and_1_16_both_ways() {
         problems: (2, 5),
         plan: None,
         ports: None,
+        problem_list: None,
         consent: None,
         start: None,
         agents: None,

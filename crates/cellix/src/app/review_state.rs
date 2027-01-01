@@ -261,6 +261,14 @@ impl App {
         }
     }
 
+    /// Gives the state windows' Reviews the test runs there are now.
+    pub(super) fn tell_state_reviews_tests(&mut self) {
+        let runs = crate::review::test_runs(&self.tests);
+        for review in self.state_reviews() {
+            review.tests.clone_from(&runs);
+        }
+    }
+
     fn state_reviews(&mut self) -> impl Iterator<Item = &mut Review> {
         std::iter::once(&mut self.view)
             .chain(self.views.parked_views_mut())
@@ -328,6 +336,151 @@ impl App {
             .then_some((review.selected, &review.changes))
     }
 
+    /// What this window's Review lists beside its files, as frames list it. None while a
+    /// proposal shows, and for what has files alone: a commit, a stash or a comparison.
+    pub(crate) fn state_review_around(&self) -> Option<cellix_wire::review::Around> {
+        use cellix_components::review::{SHOWN_TESTS, SHOWN_TURNS};
+        use cellix_wire::review::{AROUND_MOST, Around, Ran, Work, Worktree, name_from};
+        let review = self.state_review_shown().filter(|r| !r.is_proposal())?;
+        let work = match &review.fixed {
+            Some(Fixed::Branch(work)) => Some(Work {
+                agent: work.record.agent.clone(),
+                into: work.into.clone(),
+                unread: (review.changes.iter().enumerate())
+                    .filter(|(_, c)| !review.seen.contains(&c.path))
+                    .map(|(i, _)| i as u32)
+                    .collect(),
+            }),
+            Some(_) => return None,
+            None => None,
+        };
+        let newest = |len: usize, most: usize| len.saturating_sub(most)..len;
+        let agents = review.agent_order.clone();
+        let mut named = agents.clone();
+        let mut authors = Vec::new();
+        for (index, change) in review.changes.iter().enumerate() {
+            let Some(by) = review.authors.get(&change.path) else {
+                continue;
+            };
+            let places = by.iter().map(|agent| {
+                let at = named.iter().position(|a| a == agent);
+                at.unwrap_or_else(|| {
+                    named.push(agent.clone());
+                    named.len() - 1
+                }) as u32
+            });
+            authors.push((index as u32, places.collect()));
+        }
+        Some(Around {
+            revision: 0,
+            turns: review.turns[newest(review.turns.len(), SHOWN_TURNS)].to_vec(),
+            base: review.base_commit(),
+            until: review.until.clone(),
+            waiting: (review.waiting.iter().take(AROUND_MOST))
+                .map(|turn| cellix_wire::review::Waiting {
+                    text: name_from(&turn.text),
+                    ..turn.clone()
+                })
+                .collect(),
+            tests: review.tests[newest(review.tests.len(), SHOWN_TESTS)]
+                .iter()
+                .map(|run| Ran {
+                    command: run.command.chars().take(256).collect(),
+                    passed: run.passed,
+                })
+                .collect(),
+            evidence: (review.evidence.iter().take(AROUND_MOST))
+                .map(|proof| cellix_wire::review::Evidence {
+                    file: proof.file.to_string_lossy().into_owned().into(),
+                    note: proof.note.chars().take(256).collect(),
+                    ..proof.clone()
+                })
+                .collect(),
+            agents: named,
+            authors,
+            stats: (review.changes.iter().enumerate())
+                .filter_map(|(index, change)| {
+                    let (added, gone) = review.stats.get(&change.path)?;
+                    Some((index as u32, *added as u32, *gone as u32))
+                })
+                .collect(),
+            staged: review.staged as u32,
+            worktrees: (review.branches.iter())
+                .map(|found| Worktree {
+                    agent: found.record.agent.clone(),
+                    branch: found.record.branch.clone(),
+                    changes: (found.changes.iter().take(AROUND_MOST))
+                        .map(|change| cellix_wire::review::Change {
+                            path: change.path.to_string_lossy().into_owned().into(),
+                            status: change.status,
+                            carried: change.carried && change.path.to_str().is_some(),
+                        })
+                        .collect(),
+                })
+                .collect(),
+            work,
+        })
+    }
+
+    /// A press on a row of that list, which the caller found as the window drew it. What opens
+    /// a file takes the window's Review away, as on frames.
+    pub(crate) fn state_review_list(
+        &mut self,
+        press: cellix_wire::review::ListPress,
+    ) -> Result<(), String> {
+        use cellix_components::review::{SHOWN_TESTS, SHOWN_TURNS};
+        use cellix_wire::review::ListPress;
+        let review = self.view.state_review.as_mut().ok_or(HUNK_CHANGED)?;
+        *self.view.state_index.borrow_mut() = None;
+        let older = |len: usize, most: usize| len.saturating_sub(most);
+        match press {
+            ListPress::Base(None) => review.set_base(None),
+            ListPress::Base(Some(index)) => {
+                let first = older(review.turns.len(), SHOWN_TURNS);
+                review.set_base(Some(first + index as usize));
+            }
+            ListPress::Waiting(index) => {
+                self.as_let_through(|app| app.open_waiting(index as usize));
+            }
+            ListPress::Test(index) => {
+                let first = older(review.tests.len(), SHOWN_TESTS);
+                self.as_let_through(|app| app.show_test_output(first + index as usize));
+                self.bring_what_opened();
+            }
+            ListPress::Evidence(index) => {
+                let proof = review.evidence.get(index as usize).ok_or(HUNK_CHANGED)?;
+                let path = self.workspace.root().join(&proof.file);
+                self.as_let_through(|app| app.open_evidence(index as usize));
+                if path.is_file() {
+                    self.bring_what_opened();
+                }
+            }
+            ListPress::Worktree(index, file) => {
+                self.as_let_through(|app| app.open_branch_work(index as usize, file as usize));
+            }
+            ListPress::Merge => {
+                self.as_let_through(|app| {
+                    app.merge_branch_work(false, super::agent_branch::Large::Unasked)
+                });
+            }
+            ListPress::Discard => self.as_let_through(Self::ask_discard_branch_work),
+            ListPress::Unknown(_) => return Err("Not something this server does".into()),
+        }
+        Ok(())
+    }
+
+    /// Shows the file that just opened in place of this window's Review.
+    fn bring_what_opened(&mut self) {
+        let id = match self.editors.get(self.active()) {
+            Some(editor) => editor.object,
+            None => return,
+        };
+        self.view.state_review = None;
+        if self.view.brought.1 != id || self.view.behalf.is_some() {
+            self.view.brought = (self.view.brought.0 + 1, id, None);
+        }
+    }
+
     pub(crate) fn state_review_select(&mut self, index: usize) {
         if let Some(review) = &mut self.view.state_review {
             review.select(index);
@@ -369,6 +522,7 @@ impl App {
         let Some(path) = review.current_path() else {
             let nothing = DiffHead {
                 files: None,
+                around: None,
                 asking: None,
                 undo: None,
                 carried: false,
@@ -410,6 +564,7 @@ impl App {
         Some((
             DiffHead {
                 files: None,
+                around: None,
                 asking: None,
                 undo: None,
                 carried,

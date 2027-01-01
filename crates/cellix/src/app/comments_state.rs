@@ -417,7 +417,12 @@ impl App {
         }
         let mut draft = Draft::on_file(String::new(), 0, String::new());
         draft.use_anchor(original);
-        draft.code = Dialect::of(Path::new(&original.file)).is_none();
+        // One about a problem asks the agent, as it does on frames.
+        draft.ask = matches!(
+            original.about,
+            Some(cellix_review::threads::About::Problem { .. })
+        );
+        draft.code = draft.ask || Dialect::of(Path::new(&original.file)).is_none();
         draft.kind = kind;
         draft.text.set(text);
         self.write_draft(draft, None, None);

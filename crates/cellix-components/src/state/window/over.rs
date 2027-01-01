@@ -22,6 +22,8 @@ pub enum Over {
     Compass,
     /// Review's, while the view's Review shows a file (#134).
     Review,
+    /// An agent's task (1.107): a tab among the files', under the pages opened over it.
+    Task,
 }
 
 impl Window {
@@ -35,9 +37,17 @@ impl Window {
             Some(Over::Compass)
         } else if self.review.id.is_some() {
             Some(Over::Review)
+        } else if self.task.as_ref().is_some_and(|task| task.front) {
+            Some(Over::Task)
         } else {
             None
         }
+    }
+
+    /// Whether a page covers the files' row too. An agent's task is a tab on it, so what else
+    /// stands there stays.
+    pub(super) fn covered(&self) -> bool {
+        self.over().is_some_and(|over| over != Over::Task)
     }
 
     /// The document input may act on: the one in the pane with the keyboard, while that pane
@@ -73,6 +83,8 @@ impl Window {
                 return Some(self.close_review(replica));
             }
             Over::Setup if command == Command::CloseTab => return Some(self.close_setup(replica)),
+            Over::Task if command == Command::CloseTab => return Some(self.close_task(replica)),
+            Over::Task => "The task",
             Over::Setup => "Project setup",
             Over::Settings => "Settings",
             Over::Compass => "Compass",

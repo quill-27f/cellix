@@ -3710,6 +3710,10 @@ mod state_agents_tests;
 #[cfg(test)]
 mod state_ask_tests;
 #[cfg(test)]
+mod state_branches_tests;
+#[cfg(test)]
+mod state_build_tests;
+#[cfg(test)]
 mod state_comments_tests;
 #[cfg(test)]
 mod state_compass_tests;
@@ -3734,9 +3738,13 @@ mod state_plan_tests;
 #[cfg(test)]
 mod state_ports_tests;
 #[cfg(test)]
+mod state_problems_tests;
+#[cfg(test)]
 mod state_program_tests;
 #[cfg(test)]
 mod state_question_tests;
+#[cfg(test)]
+mod state_review_list_tests;
 #[cfg(test)]
 mod state_review_tests;
 #[cfg(test)]
@@ -3751,6 +3759,8 @@ mod state_stacked_tests;
 mod state_start_tests;
 #[cfg(test)]
 mod state_tabs_tests;
+#[cfg(test)]
+mod state_task_page_tests;
 #[cfg(test)]
 mod state_task_tests;
 #[cfg(test)]

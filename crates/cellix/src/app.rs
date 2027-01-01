@@ -109,6 +109,7 @@ mod machine_totals;
 mod news_place;
 mod peek;
 mod port_list;
+pub(crate) mod problems;
 mod remote;
 pub(crate) use remote::RemoteRead;
 pub(crate) mod outline;
@@ -128,6 +129,7 @@ pub(crate) mod start;
 pub(crate) mod start_page;
 mod state;
 mod state_ask;
+pub(crate) mod state_task;
 pub(crate) use state::{Behalf, Over};
 pub(crate) use state_ask::StateAsk;
 pub(crate) mod state_agents;
@@ -861,12 +863,6 @@ enum PdfWhere {
     Tab(usize),
     /// The side pane's preview.
     Dock,
-}
-
-/// A row of the Problems tab.
-enum ProblemRow {
-    File(String),
-    Item(PathBuf, Diagnostic),
 }
 
 #[derive(Clone)]
@@ -2141,6 +2137,16 @@ struct AllTurns {
     done: std::sync::mpsc::Receiver<Result<(PathBuf, Buffer), String>>,
 }
 
+/// What a finished build has to show.
+struct BuildShown {
+    pdf: Option<PathBuf>,
+    /// Its first error, in a file of the project's.
+    first: Option<cellix_doc::latex::Problem>,
+    /// Its first error where that's in an export's own LaTeX, which is gone.
+    hidden: Option<String>,
+    warned: usize,
+}
+
 /// How a build of a paper went.
 struct Build {
     file: PathBuf,
@@ -2520,6 +2526,8 @@ pub struct App {
     build: Option<std::sync::mpsc::Receiver<Build>>,
     /// The file the build under way builds, as the status bar names it.
     building: String,
+    /// The state window the build under way is for, which shows what came of it.
+    build_for: Option<view::ViewId>,
     /// A file made only for a build, to remove once it's done.
     remove_after_build: Vec<PathBuf>,
     /// The comments on this project, kept with it.
@@ -3248,6 +3256,7 @@ impl App {
             windows_here: None,
             build: None,
             building: String::new(),
+            build_for: None,
             remove_after_build: Vec::new(),
             threads,
             threads_seen: None,
@@ -5829,7 +5838,8 @@ impl App {
         let searched = self.search.poll();
         let reviewed = self.review.as_mut().is_some_and(Review::poll)
             | self.poll_state_reviews()
-            | self.poll_task_page();
+            | self.poll_task_page()
+            | self.poll_state_tasks();
         let installed = self.poll_install()
             | self.poll_browser()
             | self.poll_browser_socket()
@@ -8925,6 +8935,7 @@ impl App {
             }
             self.refresh_state_reviews();
             self.refresh_task_page();
+            self.refresh_state_tasks();
         }
     }
 
@@ -10120,34 +10131,78 @@ impl App {
         });
     }
 
+    /// Every problem known, as the list has it.
+    fn problem_list(&self) -> problems::List {
+        problems::list(&self.all_problems(), usize::MAX, |file| self.relative(file))
+    }
+
+    /// The Problems list as this view shows it.
+    fn problems_view<'a>(&self, list: &'a problems::List) -> Option<problems::View<'a>> {
+        let screen = self.problems_screen()?;
+        Some(problems::View {
+            list,
+            top: self.problems_top(),
+            screen,
+            pane: self.dock_area().unwrap_or(screen),
+            edge: self.pane_edge(),
+            hover: self.view.hover,
+        })
+    }
+
     /// The Ask Agent button on the row of the Problems tab at `y`, when it's a problem, and
     /// that problem.
     fn problem_ask_at(&self, y: u16) -> Option<(Rect, PathBuf, Diagnostic)> {
         if self.dock.front != Front::Problems || !self.nothing_over() {
             return None;
         }
-        let screen = self.problems_screen()?;
-        let row = y.checked_sub(screen.y).filter(|_| y < screen.bottom())?;
-        let picked = self
-            .problem_rows()
+        let list = self.problem_list();
+        let view = self.problems_view(&list)?;
+        let chip = view.ask_at(y, &*self.view.measure)?;
+        let (file, item) = view.at(y)?;
+        let (file, problem) = self.problem_named(file, item)?;
+        Some((chip, file, problem))
+    }
+
+    /// The problem a row shows, while it's still there.
+    pub(crate) fn problem_named(
+        &self,
+        name: &str,
+        item: &problems::Item,
+    ) -> Option<(PathBuf, Diagnostic)> {
+        let all = self.all_problems().into_iter();
+        let (file, found) = all
             .into_iter()
-            .nth(self.problems_top() + row as usize)?;
-        let ProblemRow::Item(file, problem) = picked else {
-            return None;
-        };
-        // As far from the row's end as the dot is from its start, and as wide as any
-        // button with its words.
-        let width = measures::button_cells("Ask Agent", &*self.view.measure)
-            .chars()
-            .count() as u16;
-        let left = screen.right().saturating_sub(width + 2);
-        Some((Rect::new(left, y, width, 1), file, problem))
+            .find(|(file, _)| self.relative(file) == name)?;
+        let problem = found.into_iter().find(|d| problems::item(d) == *item)?;
+        Some((file, problem))
     }
 
     /// Asks the agent about a problem: what the checker said, where, and the code around it.
     fn ask_about_problem(&mut self, path: &Path, problem: &Diagnostic) {
+        let (first, about) = self.problem_thread(path, problem);
+        if self.view.in_pane {
+            let message = problem.message.trim();
+            let (file, line, code) = (&about.file, about.line, &about.selection);
+            let fill = problem_in_prompt(file, line, message, (first, code));
+            self.view.outgoing_fill = Some(fill);
+            let said = message.lines().next().unwrap_or_default();
+            self.say(asked_in_prompt(said, line));
+            return;
+        }
+        let mut draft = Draft::on_file(String::new(), 0, String::new());
+        draft.use_anchor(&about);
+        (draft.ask, draft.code) = (true, true);
+        self.write_comment(draft);
+    }
+
+    /// What a comment about a problem stands on: its line, and the code around it, with the
+    /// number of that code's first line.
+    pub(crate) fn problem_thread(
+        &self,
+        path: &Path,
+        problem: &Diagnostic,
+    ) -> (usize, cellix_review::threads::Thread) {
         let line = problem.line + 1;
-        let file = self.relative(path);
         let open = self.editors.iter().find(|e| e.buffer.path() == Some(path));
         let text = open
             .map(|e| e.buffer.text())
@@ -10156,38 +10211,18 @@ impl App {
         let lines: Vec<&str> = text.lines().collect();
         let first = line.saturating_sub(PROBLEM_AROUND).max(1);
         let last = (line + PROBLEM_AROUND).min(lines.len()).max(first);
-        let code = lines
-            .get(first - 1..last)
-            .map(|l| l.join("\n"))
-            .unwrap_or_default();
-        let quote = lines
-            .get(line - 1)
-            .map(|l| l.trim().to_string())
-            .unwrap_or_default();
+        let code = lines.get(first - 1..last).map(|l| l.join("\n"));
+        let quote = lines.get(line - 1).map(|l| l.trim().to_string());
         let message = problem.message.trim().to_string();
-        if self.view.in_pane {
-            self.view.outgoing_fill =
-                Some(problem_in_prompt(&file, line, &message, (first, &code)));
-            let said = message.lines().next().unwrap_or_default();
-            self.say(asked_in_prompt(said, line));
-            return;
-        }
-        self.write_comment(Draft {
-            basis: None,
-            copy: (0, 0),
-            thread: None,
-            file,
+        let thread = cellix_review::threads::Thread {
+            file: self.relative(path),
             line,
-            quote,
-            selection: code,
-            text: TextBox::default(),
-            ask: true,
-            code: true,
+            quote: quote.unwrap_or_default(),
+            selection: code.unwrap_or_default(),
             about: Some(About::Problem { message }),
-            editing: false,
-            reply: None,
-            kind: String::new(),
-        });
+            ..Default::default()
+        };
+        (first, thread)
     }
 
     /// The button on the picture under the pointer, and the line that picture is on.
@@ -12263,6 +12298,7 @@ impl App {
                     review.refresh();
                 }
                 self.refresh_task_page();
+                self.refresh_state_tasks();
             }
             Choice::Undo(commit, asked) => {
                 use cellix_review::tasks;
@@ -12282,6 +12318,7 @@ impl App {
                     review.refresh();
                 }
                 self.refresh_task_page();
+                self.refresh_state_tasks();
             }
         }
     }
@@ -14323,22 +14360,45 @@ impl App {
         }
     }
 
-    fn switch_branch_list(&mut self) {
-        let root = self.workspace.root();
-        let current = self.branch.clone();
-        let mut items: Vec<Item> = branches(root)
-            .into_iter()
-            .map(|b| {
-                let here = current.as_deref() == Some(b.name.as_str());
-                let when = if here { "current".to_string() } else { b.when };
-                Item::Branch(b.name, when)
+    /// The branches here, each with when it last moved: the one you're on comes first, so the
+    /// list opens on where you are.
+    pub(crate) fn branch_rows(&self) -> Vec<(String, String)> {
+        use cellix_wire::branches::HERE;
+        let current = self.branch.as_deref();
+        let mut rows: Vec<_> = (branches(self.workspace.root()).into_iter())
+            .map(|b| match current == Some(b.name.as_str()) {
+                true => (b.name, HERE.to_string()),
+                false => (b.name, b.when),
             })
             .collect();
-        // The branch you're on comes first, so the list opens on where you are.
-        items.sort_by_key(|i| !matches!(i, Item::Branch(_, when) if when == "current"));
+        rows.sort_by_key(|(name, _)| current != Some(name.as_str()));
+        rows
+    }
+
+    /// Moves to a branch a window drawn from data named, or starts one there. What git
+    /// refuses is said in the dialog frames have.
+    pub(crate) fn state_branch(&mut self, name: &str, new: bool) -> Result<(), String> {
+        let root = self.workspace.root();
+        let result = if new {
+            create_branch(root, name)
+        } else if branches(root).iter().any(|b| b.name == name) {
+            switch_branch(root, name)
+        } else {
+            return Err(format!("There's no branch {name} any more"));
+        };
+        self.branch_changed(name, result);
+        Ok(())
+    }
+
+    fn switch_branch_list(&mut self) {
+        let rows = self.branch_rows().into_iter();
+        let mut items: Vec<Item> = rows.map(|(name, when)| Item::Branch(name, when)).collect();
         items.push(Item::Gap);
         items.push(Item::NewBranch);
-        self.view.overlay = Overlay::Palette(Palette::asking(items, "Switch branch"));
+        self.view.overlay = Overlay::Palette(Palette::asking(
+            items,
+            cellix_components::palette::BRANCHES_HINT,
+        ));
     }
 
     fn finish_prompt(&mut self, prompt: Prompt) {
@@ -21092,7 +21152,7 @@ impl App {
         let root = self.workspace.root();
         let events = cellix_review::tasks::load(root);
         let history = cellix_review::tasks::identity(&events);
-        let target = match self.review.as_ref() {
+        let target = match self.review_here() {
             Some(review) => review.undo_target(),
             None => turns(root).last().cloned(),
         };
@@ -21379,6 +21439,21 @@ impl App {
     }
 
     /// Opens a test run's output in a tab of its own.
+    /// The Review of the window that acts: a state window's own, or the one frames share.
+    fn review_here(&self) -> Option<&Review> {
+        match self.view.behalf {
+            Some(_) => self.view.state_review.as_ref(),
+            None => self.review.as_ref(),
+        }
+    }
+
+    fn review_here_mut(&mut self) -> Option<&mut Review> {
+        match self.view.behalf {
+            Some(_) => self.view.state_review.as_mut(),
+            None => self.review.as_mut(),
+        }
+    }
+
     fn show_test_output(&mut self, index: usize) {
         let Some(run) = self.tests.get(index) else {
             return;
@@ -24330,6 +24405,7 @@ impl App {
                 if let Some(review) = self.review.as_mut() {
                     review.tests = crate::review::test_runs(&self.tests);
                 }
+                self.tell_state_reviews_tests();
             }
             // Another agent's plan waits its turn; a new version of the open one replaces it,
             // since its agent has stopped waiting on the old.
@@ -34182,6 +34258,11 @@ impl App {
         self.view.overlay = Overlay::Palette(Palette::asking(items, "Cite"));
     }
 
+    #[cfg(test)]
+    pub(crate) fn set_latex_engine(&mut self, engine: Vec<String>) {
+        self.settings.latex_engine = Some(engine);
+    }
+
     /// What builds papers here, ready to take a file.
     fn latex_engine(&self) -> Option<Vec<String>> {
         if let Some(engine) = &self.settings.latex_engine {
@@ -34295,11 +34376,17 @@ impl App {
                 bibliography,
             });
         });
+        self.build_for = self.view.behalf.is_some().then_some(self.views.current);
         self.build = Some(result);
     }
 
     fn rebuild_on_save(&mut self) {
-        let showing = self.dock.pdf.is_some() && self.build.is_none();
+        let shown = match &self.view.behalf {
+            Some(_) => (self.view.state_image.as_ref())
+                .is_some_and(|(_, path)| path.extension().is_some_and(|e| e == "pdf")),
+            None => self.dock.pdf.is_some(),
+        };
+        let showing = shown && self.build.is_none();
         let editor = self.editors.get(self.active());
         let Some(editor) = editor.filter(|e| showing && e.dialect() == Dialect::Latex) else {
             return;
@@ -34650,8 +34737,54 @@ impl App {
             }
             None => pdf,
         };
-        if build.worked && pdf.exists() {
-            self.show_pdf(&pdf);
+        let shows = BuildShown {
+            pdf: (build.worked && pdf.exists()).then_some(pdf),
+            first: problems.into_iter().next(),
+            hidden: hidden.into_iter().next(),
+            warned,
+        };
+        match self.build_for.take() {
+            Some(view) if !self.views_where(|_| true).contains(&view) => {}
+            Some(view) => {
+                // Its words are for the window that asked, not the bar frame windows share.
+                let before = self.take_said();
+                let was = self.stand_for(
+                    view,
+                    Some(state::Behalf {
+                        running: true,
+                        ..Default::default()
+                    }),
+                );
+                self.with_view(view, |app| {
+                    app.show_build(&build, shows, true);
+                    app.view.built = (app.view.built.0 + 1, app.take_said());
+                });
+                self.stand_for(view, was);
+                self.say(before);
+            }
+            None => self.show_build(&build, shows, false),
+        }
+        true
+    }
+
+    /// Shows what came of a build where it was asked for: in a `state` window its own side
+    /// pane, with the count of problems at its foot in place of the log.
+    fn show_build(&mut self, build: &Build, shows: BuildShown, state: bool) {
+        let BuildShown {
+            pdf,
+            first: problem,
+            hidden,
+            warned,
+        } = shows;
+        if let Some(pdf) = pdf {
+            if state {
+                self.state_show_image(&pdf);
+                if let Some(id) = self.state_image_id() {
+                    self.view.brought = (self.view.brought.0 + 1, id, None);
+                }
+            } else {
+                self.show_pdf(&pdf);
+            }
             let seconds = build.took.as_secs_f32();
             self.say(match (&build.bibliography, warned) {
                 (Some((tool, why)), _) => {
@@ -34661,20 +34794,26 @@ impl App {
                 (None, 1) => format!("Built in {seconds:.1} s, with a warning"),
                 (None, many) => format!("Built in {seconds:.1} s, with {many} warnings"),
             });
-        } else if let Some(first) = problems.first() {
+            return;
+        }
+        if !state {
             self.dock.open = true;
             self.dock.front = Front::Log;
             self.dock.focused = false;
-            self.go_to_problem(first);
-        } else if let Some(message) = hidden.first() {
-            self.dock.open = true;
-            self.dock.front = Front::Log;
-            self.dock.focused = false;
+        }
+        if let Some(first) = problem {
+            self.go_to_problem(&first);
+            if state {
+                let shown = (self.editors.get(self.active()))
+                    .filter(|e| e.buffer.path() == Some(first.file.as_path()));
+                if let Some(id) = shown.map(|e| e.object) {
+                    let line = Some(first.line.max(1) as u32);
+                    self.view.brought = (self.view.brought.0 + 1, id, line);
+                }
+            }
+        } else if let Some(message) = hidden {
             self.say(format!("The PDF wasn't made: {message}"));
         } else {
-            self.dock.open = true;
-            self.dock.front = Front::Log;
-            self.dock.focused = false;
             // The first error is the cause. What follows is the engine giving up.
             let first = build.said.lines().find(|l| l.starts_with("error:"));
             let last = build.said.lines().rfind(|l| !l.trim().is_empty());
@@ -34682,38 +34821,18 @@ impl App {
             let reason = reason.trim_start_matches("error: ");
             self.say(format!("The build failed: {reason}"));
         }
-        true
     }
 
-    /// Every problem known, file by file, as rows of the Problems tab.
-    fn problem_rows(&self) -> Vec<ProblemRow> {
-        let all = self.all_problems();
-        let mut files: Vec<&PathBuf> = all.keys().collect();
-        files.sort();
-        let mut rows = Vec::new();
-        for file in files {
-            let mut found = all[file].clone();
-            if found.is_empty() {
-                continue;
-            }
-            found.sort_by_key(|d| (d.severity, d.line));
-            rows.push(ProblemRow::File(self.relative(file)));
-            let items = found.into_iter().map(|d| ProblemRow::Item(file.clone(), d));
-            rows.extend(items);
-        }
-        rows
-    }
-
-    /// The furthest the problems scroll: the last of them at the bottom.
     /// Where the Problems list stands: a row under the pane's tabs, as the Inbox and the
     /// Agents list start, so its first file isn't 8 px under the strip.
     fn problems_screen(&self) -> Option<Rect> {
         self.dock_screen().map(under_strip)
     }
 
+    /// The furthest the problems scroll: the last of them at the bottom.
     fn problems_last(&self) -> usize {
-        let height = self.problems_screen().map_or(0, |s| s.h as usize);
-        self.problem_rows().len().saturating_sub(height)
+        let height = self.problems_screen().map_or(0, |s| s.h);
+        problems::last(&self.problem_list(), height)
     }
 
     fn problems_top(&self) -> usize {
@@ -34746,247 +34865,40 @@ impl App {
     }
 
     fn draw_problems(&self, grid: &mut Grid, screen: Rect) {
-        let theme = &self.view.theme;
-        grid.fill(screen, theme.sidebar);
-        let rows = self.problem_rows();
-        let quiet = Style {
-            fg: theme.gutter.fg,
-            ..theme.sidebar
-        };
-        if rows.is_empty() {
-            grid.label(
-                screen.x + 2,
-                screen.y + 1,
-                "No problems here",
-                quiet,
-                screen.right(),
-            );
+        let list = self.problem_list();
+        let Some(mut view) = self.problems_view(&list) else {
             return;
+        };
+        view.screen = screen;
+        if !self.nothing_over() {
+            view.hover = None;
         }
-        let shown = rows.iter().skip(self.problems_top());
-        let ask = self
-            .view
-            .hover
-            .filter(|h| screen.contains(h.0, h.1))
-            .and_then(|h| self.problem_ask_at(h.1))
-            .map(|(chip, ..)| chip);
-        for (index, row) in shown.take(screen.h as usize).enumerate() {
-            let y = screen.y + index as u16;
-            let line = Rect::new(screen.x, y, screen.w, 1);
-            // The message stops two columns short of the button on its row.
-            let end = ask
-                .filter(|chip| chip.y == y)
-                .map_or(screen.right(), |chip| chip.x.saturating_sub(2));
-            let pointed = self.view.hover.is_some_and(|h| line.contains(h.0, h.1));
-            let quiet = if pointed {
-                // The gutter's grey on the pointed row's wash read 4.63 to 1; the floor is
-                // five, as quiet words elsewhere have.
-                Style {
-                    fg: crate::theme::readable(theme.gutter.fg, theme.row_hover, 5.0),
-                    ..theme.sidebar
-                }
-            } else {
-                quiet
-            };
-            if pointed {
-                // From the pane's first column, where its sheet starts, to its last, and the
-                // row's whole height, as a row of a list that holds a button is washed (a
-                // server's row in Settings too): its button keeps 8 px and more from the
-                // band's edges. Set in from the row, the band stood a pixel under Ask Agent
-                // once the button went down onto the row's baseline.
-                let pane = self.dock_area().unwrap_or(screen);
-                let whole = Rect::new(pane.x, y, pane.right().saturating_sub(pane.x), 1);
-                let band = measures::band(whole, self.pane_edge(), 0.0, &*self.view.measure);
-                grid.panel(band, 12, Some(theme.row_hover), None);
-            }
-            match row {
-                ProblemRow::File(name) => {
-                    let bold = Style {
-                        bold: true,
-                        ..theme.sidebar
-                    };
-                    grid.label(screen.x + 1, y, name, bold, screen.right());
-                }
-                ProblemRow::Item(_, problem) => {
-                    let colour = if problem.severity == 1 {
-                        theme.deleted()
-                    } else {
-                        theme.warning()
-                    };
-                    let mark = Style {
-                        fg: colour,
-                        ..theme.sidebar
-                    };
-                    // Severity by shape as well as colour: a circle with an × for an error,
-                    // a triangle with a ! for a warning.
-                    let glyph = if problem.severity == 1 { "⊗" } else { "⚠" };
-                    grid.label(screen.x + 2, y, glyph, mark, screen.x + 4);
-                    // The line named as the status bar names it: a bare number read as a
-                    // count beside the dot (the ui-expert, 28 November).
-                    let at = format!("Ln {}  ", problem.line + 1);
-                    // In pixel mode the painted severity icon fills both columns.
-                    let inset = if self.view.measure.in_cells() { 4 } else { 5 };
-                    let text = grid.label(screen.x + inset, y, &at, quiet, end);
-                    // Cut with an ellipsis where it doesn't fit: cut at a letter, a column
-                    // from the button, what was left read as a word of its own.
-                    let room = f32::from(end.saturating_sub(text));
-                    let said = crate::context::elide(&problem.message, room, &*self.view.measure);
-                    grid.label(text, y, &said, theme.sidebar, end);
-                }
-            }
-        }
-        if let Some(chip) = ask {
-            // A quiet button on the row's wash, lighter under the pointer, as every button
-            // at the end of a row is, and shorter than the wash where a row has room.
-            let ground = theme.row_hover;
-            let quiet = theme.quiet_button(ground);
-            let on_it = self.view.hover.is_some_and(|h| chip.contains(h.0, h.1));
-            let fill = if on_it {
-                theme.quiet_button(quiet)
-            } else {
-                quiet
-            };
-            let cells = measures::button_cells("Ask Agent", &*self.view.measure);
-            // Painted, the cells keep the row's own ground and the chip alone is filled. Given
-            // the wash's colour, the button's cells stood a whole row tall behind it, taller
-            // than the wash they're on.
-            let style = Style {
-                fg: theme.text.fg,
-                bg: if self.view.measure.in_cells() {
-                    fill
-                } else {
-                    theme.sidebar.bg
-                },
-                ..theme.sidebar
-            };
-            // On the row's baseline as far as keeps `LINE_AIR` from the band's foot.
-            let from = grid.painted_so_far();
-            grid.row_button((chip.x, chip.y), &cells, "Ask Agent", fill, style);
-            grid.lift_since(from, measures::row_button_foot_lift(&*self.view.measure));
-        }
+        view.draw(grid, &self.view.theme, &*self.view.measure);
     }
 
-    /// The full words of a pointed problem, in a card beside the Problems panel, drawn over
-    /// everything else as a tip is. Its row is cut short of the Ask button, so this is where
-    /// the whole message is read; the card never covers the pointed row or its button. True
-    /// when there was a pointed problem, so no other tip stands over it.
+    /// The full words of a pointed problem, in a card beside the list. True when there was
+    /// one, so no other tip stands over it.
     fn problem_tip(&self, grid: &mut Grid) -> bool {
-        if self.dock.front != Front::Problems || !self.dock.showing(Front::Problems) {
+        if self.dock.front != Front::Problems
+            || !self.dock.showing(Front::Problems)
+            || !self.nothing_over()
+        {
             return false;
         }
-        let Some(screen) = self.problems_screen() else {
-            return false;
-        };
-        let Some((chip, file, problem)) = self
-            .view
-            .hover
-            .filter(|h| screen.contains(h.0, h.1))
-            .and_then(|h| self.problem_ask_at(h.1))
-        else {
-            return false;
-        };
-        self.draw_problem_tip(grid, screen, chip, &file, &problem);
-        true
-    }
-
-    fn draw_problem_tip(
-        &self,
-        grid: &mut Grid,
-        screen: Rect,
-        chip: Rect,
-        file: &Path,
-        problem: &Diagnostic,
-    ) {
-        let theme = &self.view.theme;
-        let measure = &*self.view.measure;
-        let window = self.size();
-        // As wide as the message needs, not a fixed 72 cells that left 300 px of empty card
-        // and covered the panel it was meant to stand beside.
-        let most = 72.min(window.0.saturating_sub(4));
-        let first = crate::threads::wrap(&problem.message, f32::from(most - 3), measure);
-        let longest = first
-            .iter()
-            .map(|line| measure.width(line, Font::default()))
-            .fold(0.0, f32::max);
-        let cells = if measure.in_cells() {
-            first.iter().map(|l| l.chars().count()).max().unwrap_or(0) as u16 + 4
-        } else {
-            let cell = measure.cell_pixels().map_or(1, |(cell, _)| cell.max(1)) as f32;
-            (longest / cell).ceil() as u16 + 4
-        };
-        let wide = cells.clamp(18, most);
-        // Beside the panel: over the file where the panel is on the left, and to its left
-        // where it's on the right; inside only where neither has room.
-        let left = if screen.right() + 2 + wide <= window.0 {
-            screen.right() + 2
-        } else if screen.x > wide + 1 {
-            screen.x - wide - 1
-        } else {
-            (screen.x + 1).min(window.0.saturating_sub(wide + 1))
-        };
-        let mut body = Vec::new();
-        for line in crate::threads::wrap(&problem.message, f32::from(wide - 3), measure) {
-            body.push(line);
-        }
-        if body.is_empty() {
-            return;
-        }
-        let tall = (body.len() as u16 + 2).min(window.1);
-        // Under the row where it fits, else over it: never over the pointed row.
-        let mut top = chip.y + 1;
-        if top + tall > window.1 {
-            top = chip.y.saturating_sub(tall);
-        }
-        let area = Rect::new(left, top, wide, tall);
-        let bounds = Bounds::cells(
-            f32::from(area.x),
-            f32::from(area.y),
-            f32::from(area.w),
-            f32::from(area.h),
-        );
-        // On cells a panel is a ground, not a cover: the words under it are cleared first,
-        // or they stand between the message's.
-        let ground = Style {
-            fg: theme.text.fg,
-            bg: theme.popup,
-            ..theme.sidebar
-        };
-        grid.fill(area, ground);
-        grid.popup(bounds, 22, theme.popup, theme.popup_border);
-        let dim = Style {
-            fg: theme.popup_dim,
-            bg: theme.popup,
-            ..theme.sidebar
-        };
-        let said = Style {
-            fg: theme.text.fg,
-            bg: theme.popup,
-            ..theme.sidebar
-        };
-        let where_ = format!("{}:{}", self.relative(file), problem.line + 1);
-        grid.label(area.x + 1, area.y + 1, &where_, dim, area.right());
-        for (n, line) in body.iter().enumerate() {
-            let y = area.y + 2 + n as u16;
-            if y >= area.bottom() {
-                break;
-            }
-            grid.label(area.x + 2, y, line, said, area.right());
-        }
+        let list = self.problem_list();
+        self.problems_view(&list).is_some_and(|view| {
+            view.draw_tip(grid, self.size(), &self.view.theme, &*self.view.measure)
+        })
     }
 
     /// A problem goes to its place.
     fn click_problem(&mut self, y: u16) {
-        let Some(screen) = self.problems_screen() else {
-            return;
-        };
-        let Some(row) = y.checked_sub(screen.y) else {
-            return;
-        };
-        let rows = self.problem_rows();
-        let picked = rows.get(self.problems_top() + row as usize);
-        if let Some(ProblemRow::Item(file, problem)) = picked {
+        let list = self.problem_list();
+        let picked = self.problems_view(&list).and_then(|view| view.at(y));
+        let picked = picked.and_then(|(file, item)| self.problem_named(file, item));
+        if let Some((file, problem)) = picked {
             let line = problem.line + 1;
-            if self.open(file).is_ok() {
+            if self.open(&file).is_ok() {
                 let area = self.focused_area();
                 if let Some(editor) = self.editor_mut() {
                     editor.go_to_line(line, area);
@@ -72625,7 +72537,7 @@ def held():
             "only the note and the paper are open"
         );
         assert!(
-            app.problem_rows().is_empty(),
+            app.problem_list().files.is_empty(),
             "no problem in a missing file"
         );
     }

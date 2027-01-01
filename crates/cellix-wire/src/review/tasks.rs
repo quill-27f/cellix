@@ -129,7 +129,7 @@ impl Event {
 }
 
 /// How a plan's review ended, or that it hasn't.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Outcome {
     Waiting,
     SentBack(String),
@@ -138,7 +138,7 @@ pub enum Outcome {
 }
 
 /// One version of a plan.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PlanStep {
     pub at: u64,
     /// Counting from one, within the task.
@@ -150,7 +150,7 @@ pub struct PlanStep {
 }
 
 /// A test run during a turn.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TestStep {
     pub at: u64,
     pub command: String,
@@ -159,7 +159,7 @@ pub struct TestStep {
 }
 
 /// One prompt and what the agent did with it.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TurnStep {
     pub at: u64,
     /// Counting from one, within the task.
@@ -181,7 +181,7 @@ pub struct TurnStep {
 }
 
 /// The reviewer's answer to a rewrite an agent proposed.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DecisionStep {
     pub at: u64,
     /// The comment whose reply proposed the rewrite.
@@ -214,7 +214,7 @@ impl TurnStep {
 }
 
 /// Something in a task's timeline.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Step {
     Plan(PlanStep),
     Turn(TurnStep),
@@ -230,7 +230,7 @@ impl Step {
 }
 
 /// One piece of agent work.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Task {
     /// The session and when the task began, which no later event changes.
     pub id: String,

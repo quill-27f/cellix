@@ -28,6 +28,7 @@ fn put_over(f: &mut Fixture, over: Over, through: u64) {
             rows: 0,
             of: DiffHead {
                 files: None,
+                around: None,
                 asking: None,
                 undo: None,
                 carried: true,

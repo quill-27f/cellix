@@ -709,6 +709,9 @@ pub struct Shell {
     /// Present only while this window has the Ports tab (1.57).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ports: Option<Box<[crate::ports::PortRow]>>,
+    /// Present only while this window has the Problems tab (1.107).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub problem_list: Option<Box<crate::problems::List>>,
     /// Present only while this window has the Agents tab (1.107).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agents: Option<Box<crate::agents_list::Panel>>,
@@ -1046,6 +1049,9 @@ pub enum Change {
     QuickList(QuickList),
     /// What the folder finder lists, for the window that searched (1.107).
     Folders(crate::folders::List),
+    /// This window's Task page (1.107).
+    Task(Box<crate::task::Page>),
+    Branches(crate::branches::List),
     QuickPicked {
         serial: u64,
         id: ObjectId,
@@ -1320,6 +1326,11 @@ pub enum Action {
         list: u64,
         index: u32,
     },
+    /// A row of Review's list, in the `Around` of this revision, on the page (1.107).
+    ReviewList {
+        list: u64,
+        press: crate::review::ListPress,
+    },
     /// A press on Review's page that decides something, on the page (1.52).
     Review(crate::review::Press),
     /// Follow the word count of a watched document. None selects the entire file,
@@ -1342,6 +1353,10 @@ pub enum Action {
     },
     Quick(Quick),
     Folders(crate::folders::Press),
+    /// A press on this window's Task page (1.107).
+    Task(Box<crate::task::Press>),
+    Branches(crate::branches::Press),
+    Problems(crate::problems::Press),
     ReviewWith(ReviewWith),
     Worktree(WorktreePress),
     /// As Edit, for a typed character. Only a preceding character from

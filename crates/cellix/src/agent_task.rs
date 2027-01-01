@@ -27,6 +27,8 @@ pub struct TaskPage {
     reading: Option<Receiver<HashMap<String, Vec<Changed>>>>,
     /// A session's prompts with how full its context was, read off the main thread.
     reading_context: Option<Receiver<(String, Prompts)>>,
+    /// Goes up as what the page reads changes.
+    version: u64,
 }
 
 impl std::ops::Deref for TaskPage {
@@ -52,6 +54,7 @@ impl TaskPage {
             history: 0,
             reading: None,
             reading_context: None,
+            version: 0,
         };
         page.reload();
         page.show_latest();
@@ -60,6 +63,9 @@ impl TaskPage {
     pub fn root(&self) -> &Path {
         &self.root
     }
+    pub fn version(&self) -> u64 {
+        self.version
+    }
     /// Which prompts the history on the page has, to know another at a question's yes.
     pub fn history(&self) -> u64 {
         self.history
@@ -67,6 +73,7 @@ impl TaskPage {
     /// Reads the log again, keeping the task and step in view where they still are.
     pub fn reload(&mut self) {
         let keep = self.task().map(|t| (t.id.clone(), self.step));
+        self.version += 1;
         self.seen = Some(tasks::changed(&self.root));
         self.in_git = (self.root.ancestors()).any(|folder| folder.join(".git").exists());
         self.log_behind = tasks::behind(&self.root);
@@ -123,6 +130,7 @@ impl TaskPage {
             self.contexts.insert(session, prompts);
             changed = true;
         }
+        self.version += u64::from(changed);
         changed | self.catch_up()
     }
     /// Reads the log again if it changed since, and says whether it had.

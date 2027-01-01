@@ -10,6 +10,7 @@
 //! The rest open surfaces of the server's own view, which a state window doesn't draw yet, or
 //! act on the server's process, as Quit would.
 
+mod branches;
 mod folders;
 mod quick;
 
@@ -140,6 +141,8 @@ enum Entry {
     Todo(usize),
     Folder(usize),
     FolderNote(usize),
+    Branch(usize),
+    NewBranch,
 }
 
 impl Entry {
@@ -156,6 +159,7 @@ impl Entry {
 #[derive(Debug, Default)]
 struct Open {
     folders: Option<Box<folders::Folders>>,
+    branches: Option<cellix_wire::branches::List>,
     files: Option<Box<quick::Files>>,
     tasks: Option<TaskList>,
     recent: Option<RecentList>,
@@ -193,6 +197,13 @@ pub struct Palette {
     /// A terminal's window: Desktop opens folders itself.
     framed: bool,
     recent: bool,
+    branches: bool,
+    /// The bar's own pages open over the workspaces: Desktop has them in its window.
+    layer: bool,
+    task: bool,
+    /// The file in front is a LaTeX one, or one written as Markdown.
+    latex: bool,
+    markdown: bool,
     walking: bool,
     preview: Option<quick::Origin>,
     pub(super) loading: Option<(cellix_wire::state::ObjectId, super::Place)>,
@@ -299,6 +310,10 @@ impl Palette {
                     ))
                 || (self.start && super::start_page::command(command))
                 || (self.start && self.framed && command == Command::OpenWorkspace)
+                || (self.branches && command == Command::SwitchBranch)
+                || (self.task && matches!(command, Command::ShowAgentTask | Command::UndoTurn))
+                || (self.latex && matches!(command, Command::BuildPdf | Command::ExportPdf))
+                || (self.markdown && matches!(command, Command::ExportPdf | Command::ExportWord))
                 || (self.recent && command == Command::OpenRecent)
                 || (self.tasks
                     && matches!(
@@ -309,6 +324,7 @@ impl Palette {
                 || (self.compass_side && super::compass::command(command))
                 || (self.outline && command == Command::ShowOutline)
                 || (self.machine && command == Command::ShowMachine)
+                || (self.layer && matches!(command, Command::ShowInbox | Command::ShowWorkspaces))
                 || (self.source
                     && matches!(
                         command,
@@ -352,6 +368,7 @@ impl Palette {
         let keys = keys.filter_map(|s| Some((s.command, s.keys.first()?.clone())));
         let mut open = Open {
             folders: None,
+            branches: None,
             files: None,
             quick_commands: false,
             agents: None,
@@ -381,6 +398,7 @@ impl Palette {
     pub(super) fn browse_pictures(&mut self, serial: u64) {
         self.open = Some(Open {
             folders: None,
+            branches: None,
             files: None,
             quick_commands: false,
             agents: None,
@@ -451,6 +469,11 @@ impl Palette {
                 Entry::Folder(index) | Entry::FolderNote(index) => {
                     open.folders.as_ref().unwrap().row(index, typed, theme)
                 }
+                Entry::Branch(index) => {
+                    let (name, when) = &open.branches.as_ref().unwrap().rows[index];
+                    Row::Pick(command_parts(name, typed, Some(when)))
+                }
+                Entry::NewBranch => Row::Pick(command_parts(palette::NEW_BRANCH, typed, None)),
                 Entry::File(index) => open.files.as_ref().unwrap().row(index, _picked, theme),
                 Entry::Todo(index) => {
                     let row = &open.todo_choices.as_ref().unwrap()[index];
@@ -517,6 +540,8 @@ impl Open {
                 palette::QUICK_HINT
             } else if self.folders.is_some() {
                 palette::FOLDERS_HINT
+            } else if self.branches.is_some() {
+                palette::BRANCHES_HINT
             } else if self.todo_choices.is_some() {
                 "Open a to-do"
             } else if self.recent.is_some() {
@@ -555,6 +580,7 @@ impl Open {
                 _ if self.folders.as_ref().is_some_and(|f| f.list.is_none()) => {
                     "Looking for folders…"
                 }
+                _ if self.branches.is_some() && self.items.is_empty() => "Looking for branches…",
                 _ if self.tasks.as_ref().is_some_and(|t| t.rows.is_empty()) => {
                     "Looking for project commands…"
                 }
@@ -624,6 +650,13 @@ impl Open {
                     | Entry::Folder(_)
                     | Entry::FolderNote(_)
                     | Entry::TaskHeader(_) => None,
+                    Entry::Branch(index) => Some((
+                        palette::fuzzy_score(&typed, &self.branches.as_ref()?.rows[*index].0)?,
+                        i,
+                    )),
+                    Entry::NewBranch => {
+                        Some((palette::fuzzy_score(&typed, palette::NEW_BRANCH)?, i))
+                    }
                     Entry::Todo(index) => Some((
                         palette::fuzzy_score(&typed, &self.todo_choices.as_ref()?[*index].label)?,
                         i,
@@ -754,6 +787,7 @@ impl Window {
             }
             return;
         }
+        self.take_branches(replica, applied);
         let Some(open) = self.palette.open.as_mut() else {
             return;
         };
@@ -808,6 +842,17 @@ impl Window {
 
     pub(super) fn open_commands(&mut self, replica: &Replica) {
         self.palette.recent = replica.minor >= RECENT_SINCE;
+        self.palette.layer = self.foot.framed && replica.minor >= cellix_wire::LAYER_SINCE;
+        let facts = self.file().and_then(|id| {
+            let tab = replica.shell.tabs.iter().find(|tab| tab.id == id)?;
+            tab.facts.as_ref()
+        });
+        // An older server builds for the windows it draws alone.
+        let builds = replica.minor >= cellix_wire::task::SINCE;
+        let is = |language| builds && facts.is_some_and(|facts| facts.language == language);
+        (self.palette.latex, self.palette.markdown) = (is("LaTeX"), is("Markdown"));
+        self.palette.task = replica.minor >= cellix_wire::task::SINCE;
+        self.palette.branches = replica.minor >= cellix_wire::branches::SINCE;
         self.palette.framed = self.foot.framed;
         self.palette.start = replica.minor >= cellix_wire::start_page::SINCE;
         self.palette.tasks = replica.minor >= PROJECT_TASKS_SINCE;
@@ -976,6 +1021,9 @@ impl Window {
             folders.enter = true;
             return Vec::new();
         }
+        if let Some(out) = self.pick_branch(replica) {
+            return out;
+        }
         if let Some(open) = self.palette.open.as_ref() {
             if open.waiting.is_some() {
                 return Vec::new();
@@ -1102,14 +1150,27 @@ impl Window {
         if command == Command::GoToLine {
             return self.key_command(replica, command);
         }
+        if command == Command::ShowAgentTask {
+            return Some(self.show_task(replica));
+        }
         if command == Command::ShowMachine
             && self.foot.framed
             && replica.minor >= cellix_wire::state::MACHINE_SINCE
         {
             return Some(self.show_machine(replica));
         }
+        if matches!(command, Command::ShowInbox | Command::ShowWorkspaces)
+            && self.foot.framed
+            && replica.minor >= cellix_wire::LAYER_SINCE
+        {
+            let name = crate::commands::id_of(command).unwrap_or_default();
+            let action = Action::Command(name.into());
+            return Some(self.act_on(replica, SHELL, action));
+        }
+        let mut beside = Vec::new();
         if command == Command::OpenDiff {
             self.source.beside = false;
+            beside = self.source_beside_review(replica);
         }
         if command == Command::Commit && replica.minor >= cellix_wire::source::SINCE {
             if self.review.id.is_some() {
@@ -1178,6 +1239,9 @@ impl Window {
             return Some(self.watch_todos(replica));
         }
         if let Some(out) = self.folder_command(replica, command) {
+            return Some(out);
+        }
+        if let Some(out) = self.branch_command(replica, command) {
             return Some(out);
         }
         if let Some(out) = self.start_command(replica, command) {
@@ -1308,6 +1372,21 @@ impl Window {
         {
             return Some(self.plan_command(replica, command == Command::ApprovePlan));
         }
+        if command == Command::UndoTurn && replica.minor >= cellix_wire::task::SINCE {
+            let act = Action::Command(id_of(command)?.into());
+            return Some(self.act_on(replica, SHELL, act));
+        }
+        if matches!(
+            command,
+            Command::BuildPdf | Command::ExportPdf | Command::ExportWord
+        ) && replica.minor >= cellix_wire::task::SINCE
+        {
+            if let Some(out) = self.kept_from_file(replica, command) {
+                return Some(out);
+            }
+            let file = self.file()?;
+            return Some(self.act_on(replica, file, Action::Command(id_of(command)?.into())));
+        }
         if on_layout(command) && replica.minor < cellix_wire::state::WRAP_SINCE {
             return None;
         }
@@ -1337,6 +1416,9 @@ impl Window {
             }
             Command::NextTab | Command::PreviousTab => {
                 let by = if command == Command::NextTab { 1 } else { -1 };
+                if self.step_past_task(by).is_some() {
+                    return Some(Vec::new());
+                }
                 let next = self.chrome.step(self.active(), by);
                 self.pick(next.or(self.active()));
                 Vec::new()
@@ -1349,7 +1431,8 @@ impl Window {
                         } else {
                             self.file().unwrap_or(SHELL)
                         };
-                    let out = self.act_on(replica, target, Action::Command(id.into()));
+                    let mut out = beside;
+                    out.extend(self.act_on(replica, target, Action::Command(id.into())));
                     if crate::commands::on_setup(command) {
                         self.opening_setup = Some((self.serial, String::new()));
                         self.side.focused = false;

@@ -771,6 +771,11 @@ pub fn runs(
 /// the hint has Tab going into a folder, and it's gone with the first letter, which is when
 /// someone sees the folder they meant and wants to carry on into it.
 pub const FOLDERS_HINT: &str = "Folder or path to open or create · Tab goes into it";
+
+/// The list of branches, and its row that makes one.
+pub const BRANCHES_HINT: &str = "Switch branch";
+pub const NEW_BRANCH: &str = "New branch…";
+
 pub const GOES_IN: &str = "Tab goes into it · Enter opens it";
 
 /// What a new folder may start with, and what each is for.

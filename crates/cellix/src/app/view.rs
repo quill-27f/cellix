@@ -62,6 +62,8 @@ pub struct View {
     /// The last file opened here other than by a state window's own act: how many there have
     /// been, the document and the line pointed at, for that window to show.
     pub(super) brought: (u64, cellix_wire::state::ObjectId, Option<u32>),
+    /// What a build it asked for came to, in words, counted so a state window is told once.
+    pub(super) built: (u64, String),
     // The display.
     appearance: Appearance,
     keyboard: Keyboard,
@@ -125,6 +127,8 @@ pub struct View {
     /// which frame windows share and a proposal waits in (codex-review, 8 on #134).
     pub(super) state_review: Option<Review>,
     pub(super) state_setup: Option<crate::setup_page::Page>,
+    /// A state window's Task page.
+    pub(super) state_task: Option<crate::agent_task::TaskPage>,
     pub(crate) draws_setup: bool,
     pub(crate) draws_previews: bool,
     /// The one picture explicitly opened beside the file in this window.
@@ -299,6 +303,7 @@ pub struct View {
     /// there (`ClientMsg::Forwards`).
     pub(crate) forwards: Vec<(u16, u16)>,
     pub(crate) state_ports: bool,
+    pub(crate) state_problems: bool,
     pub(crate) state_agents: bool,
     /// A remote port the person stopped forwarding, for the window to cancel.
     pub(super) stop_forward: Option<u16>,
@@ -395,6 +400,7 @@ impl View {
     pub(super) fn new(size: (u16, u16), theme: Theme) -> View {
         View {
             stop_refused: None,
+            built: (0, String::new()),
             brought: (0, 0, None),
             size,
             measure: Rc::new(CellMeasure),
@@ -429,6 +435,7 @@ impl View {
             behalf: None,
             state_review: None,
             state_setup: None,
+            state_task: None,
             draws_setup: false,
             draws_previews: false,
             state_image: None,
@@ -501,6 +508,7 @@ impl View {
             page_request: None,
             forwards: Vec::new(),
             state_ports: false,
+            state_problems: false,
             state_agents: false,
             stop_forward: None,
             files_to_client: false,

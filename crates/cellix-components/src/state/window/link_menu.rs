@@ -16,6 +16,7 @@ use crate::state::replica::Replica;
 #[derive(Clone, Debug, PartialEq)]
 pub enum LinkPick {
     PageLink(super::page::menu::Follow, bool),
+    Task(super::task::Pick),
     Page(super::page::menu::Target),
     Source(u64, cellix_input::Command),
     EndReview(cellix_wire::remote::Doc, u64),
@@ -420,6 +421,7 @@ impl Window {
                 Vec::new()
             }
             LinkPick::Machine { serial, index } => self.choose_machine(replica, serial, index),
+            LinkPick::Task(pick) => self.pick_task(replica, pick),
             LinkPick::Setup { revision, row } => self.choose_setup(replica, revision, row),
             LinkPick::Open(named) => self.open_from(replica, named),
             LinkPick::CardCopy(_, words, copied) | LinkPick::Copy(words, copied) => {

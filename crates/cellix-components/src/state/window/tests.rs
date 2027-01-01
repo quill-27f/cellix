@@ -6027,19 +6027,32 @@ fn the_foots_bell_says_where_what_waits_is_and_the_rest_say_what_they_lack() {
         said.starts_with("Claude asks to run a command: in demo, on the workspaces' bar"),
         "{said:?}"
     );
+    // An older server sends no branches and no list of problems.
+    f.replica.minor = cellix_wire::branches::SINCE - 1;
     let branch = spot_of(&f, FootItem::Branch);
     f.press(branch, 7);
     assert_eq!(
-        f.window.said.as_deref(),
-        Some("Switching branches isn't in this window yet")
+        f.window.said.take().as_deref(),
+        Some("Update the server to switch branches from here")
     );
     let problems = spot_of(&f, FootItem::Problems);
     f.press(problems, 7);
     assert_eq!(
-        f.window.said.as_deref(),
-        Some("The list of problems isn't in this window yet")
+        f.window.said.take().as_deref(),
+        Some("Update the server to list problems here")
     );
+    assert!(f.acts().is_empty(), "an older server is asked nothing");
+    f.replica.minor = cellix_wire::branches::SINCE;
+    f.press(branch, 7);
+    assert!(f.window.palette.is_open(), "the list of branches");
+    f.window.palette.close();
+    let problems = spot_of(&f, FootItem::Problems);
+    f.press(problems, 7);
+    assert!(f.window.side.shows(side::Panel::Problems));
+    assert_eq!(f.window.said.as_deref(), None,);
+    let acts = f.acts().len();
     // A server before the Settings page has none to send.
+    f.replica.minor = cellix_wire::settings::SETTINGS_MINOR - 1;
     let settings = spot_of(&f, FootItem::Settings);
     f.press(settings, 7);
     assert_eq!(
@@ -6053,7 +6066,7 @@ fn the_foots_bell_says_where_what_waits_is_and_the_rest_say_what_they_lack() {
         f.press(x, 7);
     }
     assert_eq!(f.sent.len(), sent, "{:?}", &f.sent[sent..]);
-    assert!(f.acts().is_empty());
+    assert_eq!(f.acts().len(), acts);
     // Nothing waiting, it says so.
     f.window.foot.first = None;
     f.press(bell, 7);

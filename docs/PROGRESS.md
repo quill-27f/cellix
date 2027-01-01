@@ -12176,3 +12176,60 @@ Reviewed 68 pictures in target/tour-askb-{frame,state}-{cells,pixels}. Both rout
   now, once that word has gone.
 - Code keeps a column clear of the scrollbar on the state route, which frames don't: that stays, for the 8 px rule (#509).
 - Not checked: importing VS Code's settings from a state window over a real SSH connection.
+
+## 2027-01-01: a state window switches branches (#516)
+
+- The branch at the foot, over the Explorer and over Source Control opens the list frames have, and so does Git: Switch
+  Branch. The workspace lists its branches and moves only to one it still has; New branch… asks for a name. What git
+  refuses is said in the dialog frames have.
+
+## 2027-01-01: a state window lists problems (#517)
+
+- The count of problems at the foot opens the Problems tab. `cellix_components::problems` draws it on both routes; the
+  workspace sends the list while a window has it open, up to 1,000 problems, with how many more there are. A press names
+  the problem as it was shown, so one that has gone opens nothing else.
+- Ask Agent holds where the problem is and the code round it on the server, as Compass's Discuss does, and the comment
+  written on it asks the agent.
+- Still different: on frames a project command that ends with problems also puts the Problems tab in the pane, behind the
+  one in front. A state window has the count at the foot alone.
+
+## 2027-01-01: Notifications and Workspaces from a state window's palette (#518)
+
+- View: Show Notifications and Show Workspaces open their pages over the workspaces from a state window, as Show Machine
+  does. Desktop has them in its own window, so its palette doesn't list them.
+
+## 2027-01-01: An agent's task in a state window (#519)
+
+- Show Agent Task opens the Task page in a state window: a tab after the files', drawn by the same
+  `cellix_components::agent_task`. The workspace sends the task (`cellix_wire::task::Page`), and the window steps through
+  it and scrolls by itself, so only a press that does something waits for the connection.
+- Each window has a task page of its own; a frame window's is still the workspace's. A press names the task and the step
+  it was drawn with. Undo asks the question frames ask.
+- Prompts, notes and plans are cut to what the page can show, and a turn lists its first 1,000 files with how many more
+  there are. A plan's text is sent once its version is chosen.
+- The project tasks' tests were overwritten by mistake while this was written and restored from the last commit before
+  anything was committed.
+
+## 2027-01-01: Building a PDF, exports and Undo Agent Turn from a state window (#520)
+
+- Document: Build PDF, Export to PDF, Export to Word and Undo Agent Turn are in a state window's palette. The PDF opens
+  in the side pane of the window that asked and in no other, and saving the paper builds it again while it shows.
+- A build that fails goes to its first error's line, which the foot says. Frames open a Log tab too; a state window has
+  no log yet.
+- A narrow window keeps the side pane's button and the key hints over an agent's task, which is a tab among the files.
+- The foot's test asked for Problems and Settings of a server too old for one of them; it now sets a version for each.
+
+## 2027-01-01: Review's whole list in a state window (#521)
+
+- Review's list in a state window had its files alone. It now has what frames have: turns waiting to be read, what to
+  compare with, test runs, evidence, files under the agents that changed them, lines added and taken out, Commit, and
+  agents' worktrees with Merge and Discard. `cellix_wire::review::Around` carries it on the page's head, and the rows are
+  drawn by the same code.
+- A press names a row of the list as the window drew it, so one on a list that has changed since does nothing and says
+  so. Each window compares with a turn of its own.
+- On frames a list taller than the window is cut; in a state window the files scroll under what stands over them.
+- It opens Source Control beside it where there's room, keeps the buttons at the top right, and says what frames say: no
+  file count in the title beside the list, which file is next after the last change, and "Reviewing 4 files" at the foot.
+  The test that wanted the count in a wide window's title now wants it at the foot.
+- The Compass test for Stop across another reading changed a number each poll reads again from Settings, so it could wait
+  for a reading that never came. It changes the setting now.

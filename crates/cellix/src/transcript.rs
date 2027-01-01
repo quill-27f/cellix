@@ -965,7 +965,7 @@ pub fn write_page_with_text(
     if !ignore.exists() {
         std::fs::write(&ignore, "*\n")?;
     }
-    let path = folder.join(format!("{name}.md"));
+    let path = page_file(root, name);
     let (text, anchors) = page(transcript);
     // Unchanged, it's left alone, so an open page isn't read again for nothing.
     if std::fs::read_to_string(&path).ok().as_deref() != Some(text.as_str()) {
@@ -973,6 +973,11 @@ pub fn write_page_with_text(
         std::fs::write(anchors_file(&path), serde_json::to_vec(&anchors)?)?;
     }
     Ok((path, text))
+}
+
+/// Where the page called `name` (`page_name`) is written.
+pub fn page_file(root: &Path, name: &str) -> PathBuf {
+    root.join(PAGES).join(format!("{name}.md"))
 }
 
 /// Whether a file is one of these pages.

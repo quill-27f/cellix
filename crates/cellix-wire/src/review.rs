@@ -318,10 +318,98 @@ pub struct DiffHead {
     /// Optional on single-file pages and absent before 1.51. Rows are still sent only for this file.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub files: Option<Files>,
+    /// What the list has beside the files (1.107).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub around: Option<Box<Around>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub asking: Option<DiscardAsk>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub undo: Option<Undo>,
+}
+
+/// The server sends `Around` and takes `ListPress`.
+pub const AROUND_SINCE: u16 = 107;
+/// The most turns waiting, the most things attached and the most files of one worktree sent.
+pub const AROUND_MOST: usize = 200;
+
+/// What Review's list has beside the files that differ: what they can be compared with, what
+/// waits to be read, what agents ran and attached, who changed each file, and the work in
+/// worktrees of their own. Its revision moves whenever any of it does.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Around {
+    pub revision: u64,
+    /// The newest turns, oldest first.
+    pub turns: Vec<Turn>,
+    /// The commit compared with, for anything but the last commit. It may be of a turn older
+    /// than those sent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base: Option<String>,
+    /// Where a past turn ended, when only what it changed is shown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub until: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub waiting: Vec<Waiting>,
+    /// The newest test runs, oldest first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tests: Vec<Ran>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub evidence: Vec<Evidence>,
+    /// The agents that prompted since the last commit, in the order they came.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub agents: Vec<String>,
+    /// A file's place in the list, and the places in `agents` of those that changed it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub authors: Vec<(u32, Vec<u32>)>,
+    /// A file's place, and the lines added and taken out.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub stats: Vec<(u32, u32, u32)>,
+    pub staged: u32,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub worktrees: Vec<Worktree>,
+    /// Set while what's shown is an agent's work in its worktree.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub work: Option<Work>,
+}
+
+/// A test command an agent ran.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Ran {
+    pub command: String,
+    pub passed: bool,
+}
+
+/// What an agent changed in a worktree of its own.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Worktree {
+    pub agent: String,
+    pub branch: String,
+    pub changes: Vec<Change>,
+}
+
+/// An agent's work being read, to merge or throw away.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Work {
+    pub agent: String,
+    /// The branch it's merged into.
+    pub into: String,
+    /// The files not shown yet, by their place in the list: it can be merged once none are.
+    pub unread: Vec<u32>,
+}
+
+/// A row of Review's list, by its place in the `Around` the window drew.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum ListPress {
+    /// A turn to compare with, or the last commit.
+    Base(Option<u32>),
+    Waiting(u32),
+    Test(u32),
+    Evidence(u32),
+    /// A worktree, and the file of it.
+    Worktree(u32, u32),
+    Merge,
+    Discard,
+    #[serde(untagged)]
+    Unknown(rmpv::Value),
 }
 
 /// A question only this window can answer. A program waiting for a file

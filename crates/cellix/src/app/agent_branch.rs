@@ -127,8 +127,7 @@ impl App {
     /// `file`: its whole branch against where it left the project's.
     pub(super) fn open_branch_work(&mut self, index: usize, file: usize) {
         let Some(found) = self
-            .review
-            .as_ref()
+            .review_here()
             .and_then(|r| r.branches.get(index))
             .cloned()
         else {
@@ -177,7 +176,7 @@ impl App {
 
     /// The agent's work Review shows, if it shows one.
     fn shown_branch_work(&self) -> Option<BranchWork> {
-        match self.review.as_ref()?.fixed.as_ref()? {
+        match self.review_here()?.fixed.as_ref()? {
             Fixed::Branch(work) => Some((**work).clone()),
             _ => None,
         }
@@ -194,8 +193,7 @@ impl App {
         let record = work.record.clone();
         if !through && agent_branch::snapshot(&record.path) != work.snapshot {
             let path = self
-                .review
-                .as_ref()
+                .review_here()
                 .and_then(|r| r.current_path().map(Path::to_path_buf));
             self.show_branch_work(record.clone(), path.as_deref());
             self.say(format!(
@@ -273,7 +271,10 @@ impl App {
                 if !self.source_showing() {
                     self.run_here(Command::ShowSourceControl);
                 }
-                self.leave_review(super::Until::Page);
+                match self.view.behalf {
+                    Some(_) => self.view.state_review = None,
+                    None => self.leave_review(super::Until::Page),
+                }
                 if let Some(first) = files.first() {
                     let _ = self.open(&root.join(first));
                 }

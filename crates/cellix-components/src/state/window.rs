@@ -35,6 +35,7 @@ mod plan;
 mod ports;
 mod prediction;
 mod preview;
+mod problem_list;
 mod problems;
 mod program;
 mod project;
@@ -54,6 +55,7 @@ mod start;
 mod start_page;
 mod stopped;
 mod suggesting;
+pub mod task;
 mod todos;
 mod tree;
 mod typing;
@@ -180,6 +182,11 @@ pub enum Hit {
     AgentsClose,
     Ports,
     PortsClose,
+    Problems,
+    ProblemsClose,
+    /// The Task page's tab among the files', and its ×.
+    TaskTab,
+    TaskClose,
     Comments,
     CommentsClose,
     Preview(ObjectId),
@@ -315,6 +322,7 @@ pub struct Window {
     multiple: Option<carets::Multiple>,
     definition: Option<definition::Jump>,
     project: project::Project,
+    task: Option<Box<task::Part>>,
     outline: outline::Panel,
     source: source::Panel,
     todos: todos::Panel,
@@ -342,6 +350,7 @@ pub struct Window {
     setting_up_reviewers: Option<u64>,
     reviewers: Option<cellix_wire::state::Reviewers>,
     ports: ports::Part,
+    problem_list: problem_list::Part,
     comments: comments::Part,
     setup: Option<Box<setup::Part>>,
     opening_setup: Option<(u64, String)>,
@@ -482,6 +491,7 @@ impl Window {
             multiple: None,
             definition: None,
             project: project::Project::default(),
+            task: None,
             outline: outline::Panel::default(),
             source: source::Panel::default(),
             todos: todos::Panel::default(),
@@ -503,6 +513,7 @@ impl Window {
             setting_up_reviewers: None,
             reviewers: None,
             ports: Default::default(),
+            problem_list: Default::default(),
             comments: Default::default(),
             setup: None,
             opening_setup: None,
@@ -685,6 +696,9 @@ impl Window {
         self.clear_carets();
         self.opening = None;
         self.going = None;
+        if id.is_some() {
+            self.task_behind();
+        }
         self.set_active(id);
     }
 
@@ -933,6 +947,7 @@ impl Window {
             {
                 self.set_active(Some(tab.id));
                 self.opening = None;
+                self.task_behind();
             }
             self.resume(replica);
             if self.bound != replica.shell.keybindings {
@@ -1051,6 +1066,7 @@ impl Window {
         }
         self.clamp(replica);
         let mut out: Vec<Out> = self.copied(replica).into_iter().collect();
+        out.extend(self.take_task(replica, applied));
         if applied.brought.is_some() {
             // Out from behind a page, as on frames. The server settles whether Review goes: a
             // proposal an agent waits on stays.
@@ -1058,7 +1074,7 @@ impl Window {
                 Some(Over::Compass) => self.close_compass(replica),
                 Some(Over::Setup) => self.close_setup(replica),
                 Some(Over::Settings) => self.close_settings(replica),
-                Some(Over::Review) | None => Vec::new(),
+                Some(Over::Review | Over::Task) | None => Vec::new(),
             });
         }
         // What a program copied after this window's key or press (1.30).
@@ -1555,6 +1571,7 @@ impl Window {
             Some(Over::Settings) => _ = self.draw_settings(look, replica, layout.tabs, grid),
             Some(Over::Compass) => _ = self.draw_compass(look, replica, &layout, grid),
             Some(Over::Review) => _ = self.draw_review(look, replica, &layout, grid),
+            Some(Over::Task) => self.draw_task(look, grid),
             None => {}
         }
         // Nothing of Review is read while it's behind another page, or something floats over it.
@@ -1573,6 +1590,10 @@ impl Window {
         if !page {
             self.draw_remote(grid, layout.tabs, measure);
             self.draw_path(replica, grid, layout.tabs, measure);
+        }
+        if !page || over == Some(Over::Task) {
+            self.chrome.task =
+                (self.task.as_ref()).map(|task| (task.title(measure), over == Some(Over::Task)));
             chrome::Chrome::draw_tab_row(look, layout.tabs, grid);
             let mut strip = self.file_strip(replica, measure);
             // Desktop has the button in its own bar.
@@ -1690,6 +1711,9 @@ impl Window {
                     measure,
                     !floats && self.plan.feedback.is_none(),
                 );
+            } else if self.side.shows(side::Panel::Problems) {
+                let clear = !floats && self.plan.feedback.is_none();
+                self.draw_problems(replica, area, grid, (measure, clear));
             } else if self.side.shows_ports() {
                 self.draw_ports(
                     replica,
@@ -1868,8 +1892,12 @@ impl Window {
         if attention {
             said = format!("An agent needs you ({})", self.foot.waiting);
         }
+        if said.is_empty() && !inspecting && over == Some(Over::Review) {
+            said = self.reviewing_said();
+        }
         // Hints only help a window with nothing in it yet.
-        if said.is_empty() && !inspecting && !page && replica.shell.start.is_some() {
+        let empty = replica.shell.start.is_some() && !agents && !self.covered();
+        if said.is_empty() && !inspecting && empty {
             said = self.start_hints();
         }
         // As the frame route's foot: the branch and the count of problems at its start, and
@@ -1998,6 +2026,7 @@ impl Window {
             self.memory_tip(grid, look, replica);
             self.corner_tip(grid, look);
             self.side_tab_tip(grid, look, replica);
+            self.problem_tip(replica, grid, measure);
         }
         self.machine_menu(measure, !floats);
         self.reviewer_menu(measure, !floats);
@@ -2197,6 +2226,15 @@ impl Window {
                     Pointer::Pointer
                 } else {
                     Pointer::Default
+                }
+            }
+            None if self.side.shows(side::Panel::Problems)
+                && layout.side.is_some_and(|s| over(s.body)) =>
+            {
+                let area = layout.side.unwrap();
+                match self.problems_points(replica, area, y) {
+                    true => Pointer::Pointer,
+                    false => Pointer::Default,
                 }
             }
             None if self.side.shows_ports() && layout.side.is_some_and(|s| over(s.body)) => {
@@ -2745,6 +2783,10 @@ impl Window {
             out.extend(self.watch(replica));
             return out;
         }
+        if let Some(mut out) = self.task_input(replica, input, measure) {
+            out.extend(self.watch(replica));
+            return out;
+        }
         // Review's page's: the wheel over it (#134).
         if let Some(mut out) = self.review_input(replica, input) {
             out.extend(self.watch(replica));
@@ -3007,6 +3049,7 @@ impl Window {
             if self.side.active.is_none()
                 && self.side.focused
                 && (self.side.shows_ports()
+                    || self.side.shows(side::Panel::Problems)
                     || self.side.shows(side::Panel::Agents)
                     || self.side.shows(side::Panel::Comments)
                     || self.visible_image().is_some())
@@ -3067,6 +3110,13 @@ impl Window {
             && !self.side.dragging
             && let Some(area) = area
             && let Some(out) = self.agents_input(replica, input, area)
+        {
+            return Some(out);
+        }
+        if self.side.has(side::Panel::Problems)
+            && !self.side.dragging
+            && let Some(area) = area
+            && let Some(out) = self.problems_input(replica, input, area, measure)
         {
             return Some(out);
         }
@@ -3500,6 +3550,9 @@ impl Window {
                 Vec::new()
             }
             Command::ShowTab(n) => {
+                if self.show_task_tab(n).is_some() {
+                    return Some(Vec::new());
+                }
                 if let Some(id) = self.chrome.nth(n) {
                     self.pick(Some(id));
                 }
@@ -3798,6 +3851,10 @@ impl Window {
                     | Hit::AgentsClose
                     | Hit::Ports
                     | Hit::PortsClose
+                    | Hit::Problems
+                    | Hit::ProblemsClose
+                    | Hit::TaskTab
+                    | Hit::TaskClose
                     | Hit::Comments
                     | Hit::CommentsClose
                     | Hit::Preview(_)
@@ -4090,6 +4147,7 @@ impl Window {
         } else {
             self.side.focused = false;
         }
+        self.task_behind();
         self.set_active(Some(id));
         let Some(line) = line else {
             return;

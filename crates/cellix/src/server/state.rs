@@ -173,6 +173,8 @@ pub(super) struct Link {
     pub comments: CommentsLink,
     pub ask: Box<crate::app::StateAsk>,
     setup: super::state_setup::SetupLink,
+    /// What the Task page last sent was made of.
+    task: Option<crate::app::state_task::Made>,
     /// The diff page of the file its view's Review shows (#134).
     pub review: ReviewLink,
     /// The pages the window shows over its files.
@@ -243,6 +245,8 @@ pub(super) struct Link {
     /// The window shows what an agent opens (1.107), and how many it was told of.
     brings: bool,
     brought: u64,
+    /// The last build it was told of (`App::state_built`).
+    built: u64,
     /// Its client finds in a document here (1.33).
     pub searches: bool,
     /// Its client asks what completes a word (1.33).
@@ -777,6 +781,7 @@ impl Link {
         new.setup.on = minor >= cellix_wire::state::SETUP_SINCE;
         new.review = ReviewLink::new(minor >= cellix_wire::state::REVIEW_SINCE);
         new.review.lists = minor >= cellix_wire::state::REVIEW_FILES_SINCE;
+        new.review.around = minor >= cellix_wire::review::AROUND_SINCE;
         new.review.presses = minor >= cellix_wire::state::REVIEW_PRESS_SINCE;
         new.review.discards = minor >= cellix_wire::state::REVIEW_DISCARD_SINCE;
         new.review.decisions = minor >= cellix_wire::state::REVIEW_DECIDE_SINCE;
@@ -807,6 +812,7 @@ impl Link {
             shows: Shows::default(),
             settings: SettingsLink::default(),
             comments: CommentsLink::default(),
+            task: None,
             setup: Default::default(),
             review: ReviewLink::default(),
             bindings: false,
@@ -861,6 +867,7 @@ impl Link {
             opens_from: false,
             brings: false,
             brought: 0,
+            built: 0,
             searches: false,
             suggests: false,
             compass_opens: false,
@@ -911,6 +918,7 @@ impl Link {
     pub fn first(&mut self, app: &App, shared: &mut Shared, rows: u16) -> Snapshot {
         let shell = self.shell_of(app, app.state_shell());
         self.brought = app.state_brought().0;
+        self.built = app.state_built().0;
         if let Some(id) = shell.active
             && !shell.tabs.iter().any(|t| t.id == id && t.preview.is_some())
             && let Some(buffer) = app.state_buffer(id)
@@ -992,6 +1000,7 @@ impl Link {
         if !self.agents {
             shell.agents = None;
             shell.consent = None;
+            shell.problem_list = None;
             shell.start = None;
         }
         if !self.plans {
@@ -1378,6 +1387,11 @@ impl Link {
                 self.programs.pending.push(Change::Brought { id, line });
             }
         }
+        let (count, words) = app.state_built();
+        if count > self.built {
+            self.built = count;
+            self.tell(words.to_string());
+        }
         let mut out = Vec::new();
         if self.resync {
             let shell = self.shell_of(app, app.state_shell());
@@ -1748,6 +1762,12 @@ impl Link {
             pages.setup = Some(matches!(change, Change::Setup(_)));
             changes.push(change);
         }
+        if self.agents
+            && let Some((made, page)) = app.state_task(self.task.as_ref())
+        {
+            self.task = Some(made);
+            changes.push(Change::Task(Box::new(page)));
+        }
         if let Some(change) = self.settings.change(app) {
             pages.settings = Some(matches!(change, Change::Settings(_)));
             changes.push(change);
@@ -1922,6 +1942,20 @@ impl Link {
                     .select(app, id, act.revision, list, index)
                     .map_err(|why| (Outcome::Conflict, why))
             }
+            Action::ReviewList { list, press }
+                if self.review.around && matches!(self.shows.over(), Some(Over::Review)) =>
+            {
+                let before = app.take_said();
+                let done = (self.review.listed(app, id, list))
+                    .and_then(|()| app.state_review_list(press))
+                    .map_err(|why| (Outcome::Conflict, why));
+                let said = app.take_said();
+                app.say(before);
+                if !said.is_empty() {
+                    self.tell(said);
+                }
+                done
+            }
             Action::Comment {
                 thread,
                 press: cellix_wire::comments::Press::Deliver { to, what },
@@ -2029,6 +2063,65 @@ impl Link {
                     }
                 })
                 .map_err(|why| (Outcome::Rejected, why))
+            }
+            Action::Task(press) if self.agents && id == SHELL => {
+                use cellix_wire::task::Press;
+                if matches!(*press, Press::Open(_) | Press::Close) {
+                    self.task = None;
+                }
+                let before = app.take_said();
+                let done = app.state_task_press(*press);
+                // Why a turn can't be undone or reviewed is said, not refused.
+                let said = app.take_said();
+                app.say(before);
+                if !said.is_empty() {
+                    self.tell(said);
+                }
+                done.map(|opened| {
+                    if let Some((id, line)) = opened {
+                        self.programs.pending.push(Change::Opened { id, line });
+                    }
+                })
+                .map_err(|why| (Outcome::Rejected, why))
+            }
+            Action::Problems(press) if self.agents && id == SHELL => {
+                use crate::app::problems::Pressed;
+                let done = app.state_problem_press(press);
+                done.and_then(|done| match done {
+                    Pressed::Nothing => Ok(()),
+                    Pressed::Opened(id, line) => {
+                        let line = Some(line.saturating_add(1));
+                        self.programs.pending.push(Change::Opened { id, line });
+                        Ok(())
+                    }
+                    Pressed::Asked(draft, about) => self.comments.hold(app, draft, about),
+                })
+                .map_err(|why| (Outcome::Rejected, why))
+            }
+            Action::Branches(press)
+                if self.agents && id == SHELL && app.state_question().is_none() =>
+            {
+                use cellix_wire::branches::{List, Press};
+                let before = app.take_said();
+                let done = match press {
+                    Press::List => {
+                        let list = List {
+                            serial: act.serial,
+                            rows: app.branch_rows(),
+                        };
+                        self.programs.pending.push(Change::Branches(list));
+                        Ok(())
+                    }
+                    Press::Switch(name) => app.state_branch(&name, false),
+                    Press::New(name) => app.state_branch(name.trim(), true),
+                    Press::Unknown => Err("Update the server to do that with branches".into()),
+                };
+                let said = app.take_said();
+                app.say(before);
+                if !said.is_empty() {
+                    self.tell(said);
+                }
+                done.map_err(|why| (Outcome::Rejected, why))
             }
             Action::StartPage(press)
                 if self.agents
@@ -2219,20 +2312,30 @@ impl Link {
                     ))
                 }
             }
-            Action::Command(command) if command == "show_machine" => {
-                if self.machine.is_some()
+            Action::Command(command)
+                if matches!(
+                    command.as_str(),
+                    "show_machine" | "show_inbox" | "show_workspaces"
+                ) =>
+            {
+                use cellix_input::Command;
+                use cellix_wire::AboveTab;
+                let (does, tab, name) = match command.as_str() {
+                    "show_machine" => (Command::ShowMachine, AboveTab::Machine, "Machine"),
+                    "show_inbox" => (Command::ShowInbox, AboveTab::Notifications, "Notifications"),
+                    _ => (Command::ShowWorkspaces, AboveTab::Workspaces, "Workspaces"),
+                };
+                if (does != Command::ShowMachine || self.machine.is_some())
                     && id == SHELL
-                    && app.can_run(cellix_input::Command::ShowMachine)
+                    && app.can_run(does)
                     && self.opened_workspace.is_none()
                 {
-                    self.opened_workspace = Some(cellix_wire::WorkspaceAsk::Above(
-                        cellix_wire::AboveTab::Machine,
-                    ));
+                    self.opened_workspace = Some(cellix_wire::WorkspaceAsk::Above(tab));
                     Ok(())
                 } else {
                     Err((
                         Outcome::Rejected,
-                        "Machine isn't available in this window".into(),
+                        format!("{name} isn't available in this window"),
                     ))
                 }
             }
@@ -2946,6 +3049,7 @@ impl Link {
             | Action::Search { .. }
             | Action::Suggest { .. }
             | Action::ReviewFile { .. }
+            | Action::ReviewList { .. }
             | Action::Comment { .. }
             | Action::WatchPorts(_)
             | Action::WatchAgents(_)
@@ -2954,6 +3058,9 @@ impl Link {
             | Action::Consent { .. }
             | Action::StartPage(_)
             | Action::Folders(_)
+            | Action::Branches(_)
+            | Action::Problems(_)
+            | Action::Task(_)
             | Action::Port { .. }
             | Action::Plan { .. }
             | Action::Setup(_)

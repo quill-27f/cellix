@@ -12,6 +12,7 @@ use super::Hit;
 pub enum Panel {
     Agents,
     Ports,
+    Problems,
     Comments,
     Preview(ObjectId),
 }
@@ -22,6 +23,7 @@ impl Panel {
         match self {
             Self::Agents => ("Agents", Icon::Agents, Hit::Agents, Hit::AgentsClose),
             Self::Ports => ("Ports", Icon::Ports, Hit::Ports, Hit::PortsClose),
+            Self::Problems => ("Problems", Icon::CircleX, Hit::Problems, Hit::ProblemsClose),
             Self::Comments => ("Comments", Icon::Comment, Hit::Comments, Hit::CommentsClose),
             Self::Preview(id) => (
                 "Preview",
@@ -232,7 +234,8 @@ impl Side {
                 Panel::Comments => 0,
                 Panel::Agents => 1,
                 Panel::Preview(_) => 2,
-                Panel::Ports => 3,
+                Panel::Problems => 3,
+                Panel::Ports => 4,
             });
         }
         self.panel = Some(panel);
@@ -579,6 +582,7 @@ impl Side {
                 Panel::Preview(_) => 13,
                 Panel::Agents => 12,
                 Panel::Ports => 11,
+                Panel::Problems => 14,
             };
             Face {
                 text,

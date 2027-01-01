@@ -8,7 +8,7 @@ use std::collections::HashSet;
 use cellix_render::{Grid, Rect, region};
 use cellix_wire::state::{ObjectId, TREE, Watch};
 
-use super::Hit;
+use super::{FootItem, Hit};
 use crate::look::Look;
 use crate::start_page::Do;
 use crate::state::replica::Replica;
@@ -175,6 +175,12 @@ impl Tree {
         let shell = &replica.shell;
         let header = (shell.root.as_str(), shell.branch.as_deref());
         drawn::draw_header(look, area, header, (hover, false), grid);
+        let shown = drawn::header_layout(area, header.0, header.1, look.measure);
+        hits.extend(
+            shown
+                .branch_cells(area.y)
+                .map(|at| (at, Hit::Foot(FootItem::Branch))),
+        );
         let items = self.items(replica);
         let offers = replica.minor >= cellix_wire::start_page::SINCE;
         if items.is_empty() && replica.folder(TREE).is_some() && offers {

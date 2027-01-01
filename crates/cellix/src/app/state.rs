@@ -52,6 +52,11 @@ impl App {
         self.views.current
     }
 
+    /// What the last build this view asked for came to (`View::built`).
+    pub(crate) fn state_built(&self) -> (u64, &str) {
+        (self.view.built.0, &self.view.built.1)
+    }
+
     /// The last file opened in this view from outside its window (`View::brought`).
     pub(crate) fn state_brought(&self) -> (u64, ObjectId, Option<u32>) {
         self.view.brought
@@ -321,7 +326,14 @@ impl App {
             preview: self.view.state_image.as_ref().map(|(id, path)| {
                 Box::new(cellix_wire::preview::Side {
                     id: *id,
-                    kind: cellix_wire::preview::Kind::Image,
+                    kind: if path
+                        .extension()
+                        .is_some_and(|e| e.eq_ignore_ascii_case("pdf"))
+                    {
+                        cellix_wire::preview::Kind::Pdf
+                    } else {
+                        cellix_wire::preview::Kind::Image
+                    },
                     label: path
                         .file_name()
                         .unwrap_or_default()
@@ -347,6 +359,7 @@ impl App {
                 .view
                 .state_ports
                 .then(|| self.port_rows().into_boxed_slice()),
+            problem_list: self.state_problems(problems),
             agents: self.state_agents(),
             remote: None,
             disabled_starters: Default::default(),

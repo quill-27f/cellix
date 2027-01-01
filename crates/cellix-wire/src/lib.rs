@@ -14,6 +14,10 @@ use serde::de::DeserializeOwned;
 pub mod agent;
 pub mod agents_list;
 pub mod ask;
+/// The first window whose server opens Notifications and Workspaces for it, as Machine (1.107).
+pub const LAYER_SINCE: u16 = 107;
+
+pub mod branches;
 pub mod browser;
 pub mod comments;
 pub mod compass;
@@ -33,6 +37,7 @@ pub mod notebook;
 pub mod page;
 pub mod ports;
 pub mod preview;
+pub mod problems;
 pub mod profile;
 pub mod remote;
 pub mod review;
@@ -42,6 +47,7 @@ pub mod source;
 pub mod staging;
 pub mod start_page;
 pub mod state;
+pub mod task;
 mod writer;
 
 /// The MessagePack value an unknown state change carries.
