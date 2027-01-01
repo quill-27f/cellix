@@ -230,6 +230,18 @@ pub fn page_preview(file: &str, quote: &str, width: f32, measure: &dyn Measure) 
     rows
 }
 
+/// The same about output: whose it is, and all of it.
+pub fn output_preview(tab: &str, text: &str, width: f32, measure: &dyn Measure) -> Vec<Row> {
+    let mut rows = vec![
+        Row::Head("What Ask will send".into(), String::new()),
+        Row::Words(format!("{tab}'s output")),
+    ];
+    for line in threads::wrap(text.trim(), width, measure) {
+        rows.push(Row::Words(line));
+    }
+    rows
+}
+
 /// What a question about a PDF is on, in words: the passage picked, the region, or how the page
 /// begins.
 pub fn page_quote(name: &str, page: usize, picked: &str, region: bool, words: &str) -> String {

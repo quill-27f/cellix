@@ -30389,6 +30389,20 @@
     "passes": true
   },
   {
+    "id": "state-output-ask",
+    "milestone": 17,
+    "title": "Output selected in a program's tab of a state window can be asked about, with the places it names (#546)",
+    "test": "ask_on_output_in_a_state_window_sends_all_of_it_and_the_places_it_names",
+    "passes": true
+  },
+  {
+    "id": "state-output-comment",
+    "milestone": 17,
+    "title": "Output selected in a program's tab of a state window takes a comment (#546)",
+    "test": "a_comment_on_output_in_a_state_window_keeps_it_and_the_places_it_names",
+    "passes": true
+  },
+  {
     "id": "state-rename",
     "milestone": 17,
     "title": "Rename Symbol changes open and closed files from a state window (#529)",

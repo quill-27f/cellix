@@ -1554,7 +1554,7 @@ impl Window {
     ) {
         self.page.drawn.clear();
         self.page.painting.clear();
-        self.selection_bar.drawn = None;
+        self.selection_bar.begin();
         if let Some(q) = self.ask.as_mut() {
             q.drawn = None;
         }

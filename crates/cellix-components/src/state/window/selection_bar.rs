@@ -25,8 +25,21 @@ pub(super) struct Offer {
     bar: Bar,
 }
 
+/// The pair by output selected in the side pane's program.
+#[derive(Clone, Debug)]
+pub(super) struct OutputOffer {
+    program: ObjectId,
+    output: cellix_wire::ask::Output,
+    /// Its rows and first column on the screen, for Ask's card to stand by.
+    rows: (u16, u16),
+    column: u16,
+    bar: Bar,
+}
+
 #[derive(Default, Debug)]
 pub(super) struct Part {
+    output: Option<OutputOffer>,
+    visible_output: Option<OutputOffer>,
     pub drawn: Option<Offer>,
     visible: Option<Offer>,
     pub dragging: bool,
@@ -38,16 +51,70 @@ pub(super) struct Part {
 impl Part {
     pub fn present(&mut self) {
         self.visible.clone_from(&self.drawn);
+        self.visible_output.clone_from(&self.output);
+    }
+
+    /// Before the window is drawn again.
+    pub fn begin(&mut self) {
+        self.drawn = None;
+        self.output = None;
     }
 
     pub fn points(&self, x: u16, y: f32) -> bool {
-        self.drawn
-            .as_ref()
-            .is_some_and(|o| o.bar.hit(x, y).is_some())
+        let bars = [
+            self.drawn.as_ref().map(|o| &o.bar),
+            self.output.as_ref().map(|o| &o.bar),
+        ];
+        bars.into_iter().flatten().any(|b| b.hit(x, y).is_some())
     }
 }
 
 impl Window {
+    /// What's selected in the program in front of the side pane, and where its pair stands. It
+    /// goes with the pane's focus, so it isn't over the pane while the file is worked on.
+    fn output_target(&self, replica: &Replica, look: Look<'_>) -> Option<OutputOffer> {
+        if self.ask.is_some()
+            || self.comments.writing.is_some()
+            || !self.side.focused
+            || replica.minor < cellix_wire::ask::SINCE
+        {
+            return None;
+        }
+        let area = self.layout().side?.body;
+        let part = (self.programs.iter()).find(|p| Some(p.id) == self.side.active)?;
+        let (output, [from, to]) = part.selected_output(replica, area)?;
+        let rows = part.shown_rows(replica, area);
+        Some(OutputOffer {
+            program: part.id,
+            bar: Layout(look.measure).output_bar((area, &rows), (from, to), true),
+            output,
+            rows: (area.y + from.1, area.y + to.1),
+            column: area.x + from.0,
+        })
+    }
+
+    fn press_output_bar(&mut self, replica: &Replica, x: u16, y: f32) -> Option<Vec<Out>> {
+        let shown = self.selection_bar.visible_output.as_ref()?;
+        let command = shown.bar.hit(x, y)?;
+        let shown = shown.clone();
+        let part = (self.programs.iter_mut())
+            .find(|p| Some(p.id) == self.side.active && p.id == shown.program)?;
+        // The buttons go, so the press shows it was taken.
+        part.clear_selection();
+        let tab = replica
+            .shell
+            .programs
+            .iter()
+            .find(|t| t.id == shown.program);
+        let tab = tab.map(|t| t.label.clone()).unwrap_or_default();
+        Some(if command == Command::AskAgent {
+            let on = (shown.rows, shown.column);
+            self.ask_on_output(replica, (shown.program, tab), shown.output, on)
+        } else {
+            self.comment_on_output((shown.program, tab), shown.output)
+        })
+    }
+
     fn selection_target(&self, replica: &Replica) -> Option<Target> {
         let file = self.file()?;
         let pane = &self.panes[self.focus];
@@ -123,6 +190,11 @@ impl Window {
         grid: &mut Grid,
         look: Look<'_>,
     ) {
+        if let Some(offer) = self.output_target(replica, look) {
+            let hover = self.hover;
+            offer.bar.draw(grid, Chips { look, hover });
+            self.selection_bar.output = Some(offer);
+        }
         let found = self.selection_target(replica);
         let Some(target) = found.or_else(|| self.pick_target(replica)) else {
             return;
@@ -170,6 +242,9 @@ impl Window {
         x: u16,
         y: f32,
     ) -> Option<Vec<Out>> {
+        if let Some(out) = self.press_output_bar(replica, x, y) {
+            return Some(out);
+        }
         let shown = self.selection_bar.visible.as_ref()?;
         let command = shown.bar.hit(x, y)?;
         let now = self.selection_target(replica);

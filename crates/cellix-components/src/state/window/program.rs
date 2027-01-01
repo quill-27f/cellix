@@ -595,6 +595,54 @@ impl ProgramPart {
         self.selected(replica)
     }
 
+    /// Lets go of what's selected, as its buttons do once pressed.
+    pub(super) fn clear_selection(&mut self) {
+        self.selection = None;
+        self.selecting = false;
+    }
+
+    /// What's selected, once the button is up, where some of it shows in `area`: its words,
+    /// and its ends on the screen, held to its edges where it runs past them.
+    pub(super) fn selected_output(
+        &self,
+        replica: &Replica,
+        area: Rect,
+    ) -> Option<(cellix_wire::ask::Output, [(u16, u16); 2])> {
+        let prog = replica.program(self.id)?;
+        let (from, to) = self.ordered().filter(|_| !self.selecting)?;
+        let (top, rows) = (self.top(prog), u32::from(area.h));
+        if prog.head.conversation.is_some() || from.1 >= top + rows || to.1 < top {
+            return None;
+        }
+        let text = self.selected(replica).filter(|t| !t.trim().is_empty())?;
+        let right = prog.head.columns.min(area.w).saturating_sub(1);
+        let shown = |(x, line): Place| match line.checked_sub(top) {
+            None => (0, 0),
+            Some(y) if y >= rows => (right, area.h.saturating_sub(1)),
+            Some(y) => (x, y as u16),
+        };
+        let output = cellix_wire::ask::Output {
+            text,
+            line: from.1,
+            epoch: prog.head.epoch,
+        };
+        Some((output, [shown(from), shown(to)]))
+    }
+
+    /// The rows it shows in `area`, as words.
+    pub(super) fn shown_rows(&self, replica: &Replica, area: Rect) -> Vec<String> {
+        let Some(prog) = replica.program(self.id) else {
+            return Vec::new();
+        };
+        let top = self.top(prog);
+        (0..u32::from(area.h))
+            .map(|y| {
+                let text = prog.line(top + y).map(|r| r.text()).unwrap_or_default();
+                text.trim_end().to_string()
+            })
+            .collect()
+    }
+
     /// The text selected, as far as it's held: one line to a line, each without what its
     /// last cell leaves blank.
     pub fn selected(&self, replica: &Replica) -> Option<String> {

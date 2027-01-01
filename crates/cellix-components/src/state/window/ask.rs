@@ -21,6 +21,8 @@ pub(super) struct Question {
     path: String,
     /// On a PDF, the page it's about.
     page: Option<OnPage>,
+    /// On output: what was selected, and its rows and first column on the screen.
+    output: Option<(wire::Output, (u16, u16), u16)>,
     preview: bool,
     choice: Option<bool>,
     comment: Option<u64>,
@@ -169,7 +171,9 @@ impl Question {
 impl Window {
     pub(super) fn take_answers(&mut self, replica: &Replica, applied: &Applied) {
         if let Some(q) = &mut self.ask {
-            if applied.snapshot || !replica.shell.tabs.iter().any(|t| t.id == q.file) {
+            let open = replica.shell.tabs.iter().any(|t| t.id == q.file)
+                || replica.shell.programs.iter().any(|t| t.id == q.file);
+            if applied.snapshot || !open {
                 self.ask = None;
                 return;
             }
@@ -302,6 +306,34 @@ impl Window {
         self.ask_on(replica, (file, revision, path), (from, to), quote, None)
     }
 
+    /// Asks about output selected in a program's tab.
+    pub(super) fn ask_on_output(
+        &mut self,
+        replica: &Replica,
+        (program, tab): (ObjectId, String),
+        output: wire::Output,
+        (rows, column): ((u16, u16), u16),
+    ) -> Vec<Out> {
+        if output.text.len() as u64 > wire::SELECTION {
+            self.said = Some("Select at most 1 MiB to ask about".into());
+            return vec![];
+        }
+        let quote = output.text.split_whitespace().collect::<Vec<_>>().join(" ");
+        let out = self.ask_on(replica, (program, 0, tab), (0, 0), quote, None);
+        if let Some(q) = &mut self.ask {
+            q.output = Some((output, rows, column));
+        }
+        out
+    }
+
+    /// Whether what the open question is on is in front.
+    fn ask_in_front(&self) -> bool {
+        (self.ask.as_ref()).is_some_and(|q| match q.output {
+            Some(_) => self.side.active == Some(q.file) && self.layout().side.is_some(),
+            None => Some(q.file) == self.file(),
+        })
+    }
+
     fn ask_on(
         &mut self,
         replica: &Replica,
@@ -317,6 +349,7 @@ impl Window {
             revision,
             path,
             page,
+            output: None,
             preview: false,
             choice: None,
             comment: None,
@@ -353,13 +386,17 @@ impl Window {
     }
 
     pub(super) fn draw_ask(&mut self, grid: &mut Grid, look: Look<'_>) {
-        let Some(q) = self.ask.as_ref().filter(|q| Some(q.file) == self.file()) else {
+        let Some(q) = self.ask.as_ref().filter(|_| self.ask_in_front()) else {
             return;
         };
         let pane = &self.panes[self.focus];
-        let area = pane.area();
+        let output = (q.output.as_ref()).zip(self.layout().side.map(|side| side.body));
+        let area = output.map_or_else(|| pane.area(), |(_, body)| body);
         let (a, b) = q.range;
-        let (first, last) = if q.page.is_some() {
+        let (first, last) = if let Some(((_, rows, column), _)) = output {
+            let x = f32::from(*column);
+            (Some((x, rows.0)), Some((x, rows.1)))
+        } else if q.page.is_some() {
             // Over the reader, under its bar: the page in front is what's asked about.
             let at = (f32::from(area.x + ask::INSET), area.y + 1);
             (Some(at), Some(at))
@@ -380,6 +417,9 @@ impl Window {
         let end = last.map_or(top, |p| p.1).max(top);
         let surface = self.surface(look);
         let preview = |width| match &q.page {
+            _ if let Some((output, ..)) = &q.output => {
+                ask::output_preview(&q.path, &output.text, width, look.measure)
+            }
             Some(on) => ask::PageSent {
                 file: &q.path,
                 page: on.page,
@@ -439,6 +479,10 @@ impl Window {
                 page: on.page as u32,
                 quote: on.picked.clone(),
                 region: on.region,
+                question: question.clone(),
+            },
+            _ if let Some((output, ..)) = &q.output => Ask::Output {
+                output: output.clone(),
                 question: question.clone(),
             },
             _ => Ask::Start {
@@ -520,12 +564,8 @@ impl Window {
     }
 
     pub(super) fn ask_paste(&mut self, text: &str) -> bool {
-        let file = self.file();
-        let Some(q) = self
-            .ask
-            .as_mut()
-            .filter(|q| Some(q.file) == file && q.field.is_some())
-        else {
+        let front = self.ask_in_front();
+        let Some(q) = self.ask.as_mut().filter(|q| front && q.field.is_some()) else {
             return false;
         };
         if !q.preview && q.pending.is_none() {
@@ -540,11 +580,10 @@ impl Window {
         input: &Input,
         measure: &dyn Measure,
     ) -> Option<Vec<Out>> {
-        let file = self.file();
         let q = self
             .ask
             .as_ref()
-            .filter(|q| Some(q.file) == file && self.over().is_none())?;
+            .filter(|_| self.ask_in_front() && self.over().is_none())?;
         if let Input::Mouse {
             kind, x, y, steps, ..
         } = input
