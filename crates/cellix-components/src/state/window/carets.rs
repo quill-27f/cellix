@@ -169,7 +169,8 @@ impl Window {
 
     pub(super) fn caret_input(&mut self, replica: &Replica, input: &Input) -> Option<Vec<Out>> {
         let multiple = self.multiple.is_some();
-        if !multiple && !self.tracking(replica) {
+        // A page writes its own suggestions.
+        if !multiple && (!self.tracking(replica) || self.page_marks(replica)) {
             return None;
         }
         let step = match input {

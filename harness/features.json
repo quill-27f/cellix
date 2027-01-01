@@ -30522,6 +30522,27 @@
     "passes": true
   },
   {
+    "id": "state-page-tracking",
+    "milestone": 17,
+    "title": "Track Changes keeps a page in front in a state window, and its edits are suggestions (#555)",
+    "test": "a_state_page_writes_its_changes_in_as_suggestions",
+    "passes": true
+  },
+  {
+    "id": "state-page-hidden-mark",
+    "milestone": 17,
+    "title": "Typing at the top of a page in a state window goes after the mark it hides (#555)",
+    "test": "typing_on_a_state_page_starts_after_a_hidden_mark",
+    "passes": true
+  },
+  {
+    "id": "state-undo-in-flight",
+    "milestone": 17,
+    "title": "Undo pressed again before the server answers takes back another step in a state window (#556)",
+    "test": "undo_pressed_again_before_the_server_answers_takes_another_step",
+    "passes": true
+  },
+  {
     "id": "state-rename",
     "milestone": 17,
     "title": "Rename Symbol changes open and closed files from a state window (#529)",

@@ -3180,3 +3180,35 @@ fn enter_at_several_state_carets_keeps_each_lines_indent() {
         "  if a {\n      x\n  }\n  if b {\n      x\n  }\n\tc\n"
     );
 }
+
+/// Ctrl+Z pressed again, or right behind a letter, before the server has answered takes back
+/// another step: over a slow connection each press but the first was refused.
+#[test]
+fn undo_pressed_again_before_the_server_answers_takes_another_step() {
+    for name in ["a.rs", "a.md"] {
+        let (_dir, mut core) = core_with(&[(name, "one\n")]);
+        let mut a = StateClient::attach(&mut core, (100, 30));
+        let mut b = StateClient::attach(&mut core, (100, 30));
+        settle(&mut core, &mut [&mut a, &mut b]);
+        a.typed("ab cd ef ");
+        for _ in 0..20 {
+            tracked_command(&mut a, Command::Undo);
+        }
+        settle(&mut core, &mut [&mut a, &mut b]);
+        assert_eq!(buffer_text(&core, name), "one\n", "{name}");
+        for _ in 0..20 {
+            tracked_command(&mut a, Command::Redo);
+        }
+        settle(&mut core, &mut [&mut a, &mut b]);
+        assert_eq!(buffer_text(&core, name), "ab cd ef one\n", "{name}");
+        // Both windows show it, and the next letter goes in where the caret is shown.
+        assert!(a.grid.text().contains("ab cd ef one"), "{}", a.grid.text());
+        assert!(b.grid.text().contains("ab cd ef one"), "{}", b.grid.text());
+        // Someone else's change in between is never taken back unseen.
+        b.typed("Z");
+        settle(&mut core, &mut [&mut b]);
+        tracked_command(&mut a, Command::Undo);
+        settle(&mut core, &mut [&mut a, &mut b]);
+        assert!(buffer_text(&core, name).contains('Z'), "{name}");
+    }
+}

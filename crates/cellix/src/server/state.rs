@@ -464,9 +464,28 @@ struct SymbolsOwed {
 pub(super) struct Origins {
     by: HashMap<(ObjectId, u64), (u64, u64)>,
     order: VecDeque<(ObjectId, u64)>,
+    /// What a client's other acts came to, as Undo's change is: its own doing as well, but the
+    /// client is told of it as of anyone's, since its window hasn't shown it yet.
+    came: VecDeque<((ObjectId, u64), (u64, u64))>,
 }
 
 impl Origins {
+    /// Takes what changed in document `id` after `revision`, and isn't an edit noted already,
+    /// as the doing of the client's act.
+    fn note_came(&mut self, app: &App, id: ObjectId, revision: u64, by: (u64, u64)) {
+        let since = app.state_buffer(id).and_then(|b| b.splices_since(revision));
+        let mut came: Vec<u64> = (since.into_iter().flatten()).map(|s| s.revision).collect();
+        came.dedup();
+        for revision in came {
+            if self.of(id, revision).is_none() {
+                self.came.push_back(((id, revision), by));
+            }
+        }
+        while self.came.len() > ORIGINS_KEPT {
+            self.came.pop_front();
+        }
+    }
+
     fn note(&mut self, id: ObjectId, revision: u64, key: u64, serial: u64) {
         self.by.insert((id, revision), (key, serial));
         self.order.push_back((id, revision));
@@ -483,8 +502,11 @@ impl Origins {
         let since = app.state_buffer(id).and_then(|b| b.splices_since(revision));
         since.is_some_and(|mut since| {
             since.all(|s| {
-                self.of(id, s.revision)
-                    .is_some_and(|(k, n)| k == key && n < serial)
+                let came = || {
+                    let came = self.came.iter().rev().find(|c| c.0 == (id, s.revision));
+                    came.map(|c| c.1)
+                };
+                (self.of(id, s.revision).or_else(came)).is_some_and(|(k, n)| k == key && n < serial)
             })
         })
     }
@@ -2086,7 +2108,10 @@ impl Link {
             return;
         }
         self.through = act.serial;
-        let edited = matches!(act.action, Action::Edit { .. } | Action::Typed { .. });
+        let edited = matches!(
+            act.action,
+            Action::Edit { .. } | Action::Typed { .. } | Action::Marked { .. }
+        );
         let id = act.target;
         // The person's own act in this window: a question it puts stands in front of one up.
         let bidden = app.bid(true);
@@ -2095,6 +2120,7 @@ impl Link {
             Ok(stood) => (stood, None),
             Err(why) => (None, Some(why)),
         };
+        let was = app.state_buffer(id).map(|b| b.revision());
         let result = match act.action.clone() {
             _ if misplaced.is_some() => Err((Outcome::Conflict, misplaced.unwrap_or_default())),
             Action::CountWords(spans) if self.facts => {
@@ -2122,7 +2148,7 @@ impl Link {
                 Outcome::Conflict,
                 "Track Changes is on. Check the document and try again".into(),
             )),
-            Action::Edit { .. } | Action::Typed { .. }
+            Action::Edit { .. } | Action::Typed { .. } | Action::Marked { .. }
                 if self
                     .watched
                     .get(&id)
@@ -2134,6 +2160,7 @@ impl Link {
                 ))
             }
             Action::Edit { at, remove, insert }
+            | Action::Marked { at, remove, insert }
             | Action::Typed {
                 at, remove, insert, ..
             } => {
@@ -3657,6 +3684,9 @@ impl Link {
         if let Some(stood) = stood {
             app.stand_back(stood);
         }
+        if let Some(was) = was {
+            origins.note_came(app, id, was, (self.key, act.serial));
+        }
         if let Err((outcome, why)) = result {
             let revision = app.state_buffer(id).map_or(0, Buffer::revision);
             if outcome == Outcome::Conflict
@@ -3782,6 +3812,9 @@ fn stand_at(
     else {
         return (act, Ok(None));
     };
+    // Undo goes by what was done, wherever the caret is: pressed again before the first has
+    // come back, its place may be in what that one took out.
+    let anywhere = matches!(command.as_str(), "undo" | "redo");
     let (anchor, head) = (*anchor, *head);
     let from = anchor.min(head);
     let command = Action::Command(command.clone());
@@ -3796,7 +3829,10 @@ fn stand_at(
     {
         act.revision = now;
     }
-    (act, stood.map(Some))
+    match stood {
+        Err(_) if anywhere => (act, Ok(None)),
+        stood => (act, stood.map(Some)),
+    }
 }
 
 fn rebase(

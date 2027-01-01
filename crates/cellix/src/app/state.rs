@@ -1173,7 +1173,7 @@ impl App {
                     return Err("File changed on disk. Reload before changing tracking".into());
                 }
                 let message = self.toggle_tracking_at(index);
-                Ok((!*on).then(|| message.into()))
+                Ok(Some(message.into()))
             }
             CaretStep::StepChange { forward } => {
                 let found =

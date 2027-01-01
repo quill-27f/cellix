@@ -7,6 +7,7 @@ use std::ops::Range;
 use cellix_input::{Command, Direction};
 
 use super::{Out, Window};
+use crate::document::Insert;
 use crate::state::replica::{Doc, Replica};
 use cellix_wire::state::CaretStep;
 
@@ -53,16 +54,12 @@ impl Window {
         let on_page = self.page_in_use(replica).is_some();
         if let Some(direction) = toward
             && self.tracking(replica)
+            && !on_page
         {
             // What's deleted stays as a suggestion, which the server writes: it's chosen here
             // and deleted as Backspace deletes a selection.
             if self.panes[self.focus].selection().is_none() {
-                let reach = Command::Move(direction, true);
-                if on_page {
-                    self.page_command(replica, reach);
-                } else {
-                    self.reach(replica, direction);
-                }
+                self.reach(replica, direction);
             }
             if self.blocked || self.panes[self.focus].selection().is_none() {
                 return Some(Vec::new());
@@ -122,7 +119,9 @@ impl Window {
             return Vec::new();
         };
         let mut out = vec![copied];
-        out.extend(if self.tracking(replica) {
+        out.extend(if self.page_marks(replica) {
+            self.page_insert(replica, Insert::Nothing)
+        } else if self.tracking(replica) {
             self.caret_step(replica, CaretStep::Delete { forward: false })
         } else {
             self.edit(replica, false, |_, from, to| {

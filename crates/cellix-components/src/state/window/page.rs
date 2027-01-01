@@ -143,7 +143,7 @@ impl Window {
     }
 
     /// Whether `id` is shown as its page here: a file the server has as one, short enough, in
-    /// a client that can. Its suggestions and Vim's keys are its source's for now.
+    /// a client that can. Vim's keys are its source's for now.
     pub(super) fn as_page(&self, replica: &Replica, id: ObjectId) -> bool {
         self.page_or_source(replica, id) == Some(true)
     }
@@ -157,7 +157,7 @@ impl Window {
             && !self.remote.wraps(id)
             && plan.is_none_or(|p| p.document != id)
             && (self.page.documents).is_some_and(|with| with.opens(&tab.path))
-            && !facts.tracking
+            && (!facts.tracking || replica.minor >= cellix_wire::state::MARKED_SINCE)
             && (replica.doc(id)).is_some_and(|d| {
                 // Without its cells a notebook's hidden lines would show among its words.
                 let book = tab.path.to_ascii_lowercase().ends_with(".ipynb");
@@ -318,6 +318,7 @@ impl Window {
         );
         let open = self.page.open.get_mut(&key).expect("opened above");
         open.page.set_indentation(level.tabs, level.size);
+        (open.page).set_tracking(replica.shell.tracked.iter().any(|t| t.0 == id));
         let moved = open.at != at && open.doc.head.revision == doc.head.revision;
         open.page.set(&text, anchor, head);
         // In the batch of the text that numbered them, so they're under the right cells.
@@ -384,6 +385,11 @@ impl Window {
     /// The first row in view of the page in the pane in use, where it shows one.
     pub fn page_top(&self) -> Option<usize> {
         self.page_shown().map(|page| page.top())
+    }
+
+    /// Whether the page the keyboard is on writes what's changed in as suggestions.
+    pub(super) fn page_marks(&self, replica: &Replica) -> bool {
+        self.tracking(replica) && self.page_in_use(replica).is_some()
     }
 
     /// The page the keyboard is on.

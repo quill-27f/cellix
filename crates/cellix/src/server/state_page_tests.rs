@@ -637,7 +637,7 @@ fn a_state_pages_menu_never_edits_a_replacement() {
     settle(&mut core, &mut [&mut a, &mut b]);
     assert_eq!(
         buffer_text(&core, "README.md"),
-        format!("Replaced {README}")
+        README.replacen("# ", "# Replaced ", 1)
     );
     assert!(a.grid.text().contains("page changed"), "{}", a.grid.text());
 }
@@ -1262,4 +1262,72 @@ fn cite_says_when_the_project_has_no_bibliography() {
     a.typed("x");
     settle(&mut core, &mut [&mut a]);
     assert_eq!(buffer_text(&core, "main.tex"), "xSee\n");
+}
+
+/// Track Changes keeps the page in front. What's typed, pasted and taken out there is written
+/// in as suggestions, as on frames, and another window gets the same text.
+#[test]
+fn a_state_page_writes_its_changes_in_as_suggestions() {
+    use cellix_input::Command;
+    let (_dir, mut core, mut a) = opened("# Title\n\none two three\n", (120, 40));
+    let mut b = StateClient::attach(&mut core, (120, 40));
+    settle(&mut core, &mut [&mut a, &mut b]);
+    let now = |core: &Core| buffer_text(core, "README.md");
+    press_word(&mut a, "two");
+    command(&mut a, Command::ToggleTracking);
+    settle(&mut core, &mut [&mut a, &mut b]);
+    assert!(a.state.window.page_top().is_some(), "still its page");
+    command(
+        &mut a,
+        Command::Move(cellix_input::Direction::LineEnd, false),
+    );
+    a.typed("!");
+    assert!(
+        a.state.window.page_top().is_some() && drawn(&a, "three!").is_some(),
+        "before the server answers: {}",
+        a.grid.text()
+    );
+    a.typed("?");
+    settle(&mut core, &mut [&mut a, &mut b]);
+    assert_eq!(now(&core), "# Title\n\none two three{++!?++}\n");
+    // A letter a suggestion added simply goes; one of the page's own is crossed out.
+    a.key(Key::Backspace, false);
+    a.key(Key::Backspace, false);
+    settle(&mut core, &mut [&mut a, &mut b]);
+    assert_eq!(now(&core), "# Title\n\none two three\n");
+    a.key(Key::Backspace, false);
+    settle(&mut core, &mut [&mut a, &mut b]);
+    assert_eq!(now(&core), "# Title\n\none two thre{--e--}\n");
+    command(&mut a, Command::Undo);
+    settle(&mut core, &mut [&mut a, &mut b]);
+    assert_eq!(now(&core), "# Title\n\none two three\n");
+    press_word(&mut a, "two");
+    command(&mut a, Command::DeleteWordLeft);
+    settle(&mut core, &mut [&mut a, &mut b]);
+    assert!(now(&core).contains("{--"), "{}", now(&core));
+    assert!(
+        now(&core)
+            .replace("{--", "")
+            .replace("--}", "")
+            .contains("one two three")
+    );
+    // Neither window goes to the source for it.
+    assert!(b.state.window.page_top().is_some());
+    command(&mut a, Command::RejectAllChanges);
+    settle(&mut core, &mut [&mut a, &mut b]);
+    assert_eq!(now(&core), "# Title\n\none two three\n");
+}
+
+/// Typing at the top of a page just opened goes after the mark it hides, as on frames.
+#[test]
+fn typing_on_a_state_page_starts_after_a_hidden_mark() {
+    let (_dir, mut core, mut a) = opened("# Title\n", (120, 40));
+    a.typed("My ");
+    settle(&mut core, &mut [&mut a]);
+    assert_eq!(buffer_text(&core, "README.md"), "# My Title\n");
+    // The word is one step to undo, as typing is anywhere.
+    command(&mut a, cellix_input::Command::Undo);
+    command(&mut a, cellix_input::Command::Undo);
+    settle(&mut core, &mut [&mut a]);
+    assert_eq!(buffer_text(&core, "README.md"), "# Title\n");
 }
