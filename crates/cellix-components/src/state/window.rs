@@ -2086,6 +2086,7 @@ impl Window {
         }
         if !floats && !self.palette.is_open() {
             self.draw_hover(grid);
+            self.draw_call(grid, measure);
         }
         self.caret_menu(replica, measure, !floats);
         self.fixes_menu(measure, !floats);
@@ -3415,6 +3416,7 @@ impl Window {
         // Input that waits for lines is followed once it's taken.
         if !self.blocked {
             out.extend(self.follow_typing(replica, input));
+            out.extend(self.follow_call(replica, input));
         }
         out
     }

@@ -123,6 +123,8 @@ pub struct Doc {
     edited: BTreeMap<u32, Edited>,
     /// Where its code folds, by where each region starts (1.107).
     pub folds: Rc<[cellix_wire::state::Fold]>,
+    /// The notes its language server shows in its lines, by where they stand (1.107).
+    pub hints: Rc<[cellix_wire::state::Hint]>,
     /// Where Find found its words, as the server last said (1.33).
     pub searched: Option<Searched>,
     /// A notebook's kernel, and what its cells printed (1.107). None for any other file.
@@ -152,6 +154,7 @@ impl Doc {
             diagnostics: Vec::new(),
             problem_words: Vec::new(),
             folds: Rc::new([]),
+            hints: Rc::new([]),
             edited: BTreeMap::new(),
             searched: None,
             notebook: None,
@@ -268,6 +271,44 @@ impl Doc {
             })
         });
         self.folds = folds.collect();
+    }
+
+    /// Carries the hints along with an edit until the server's new ones come, and lets go those
+    /// in what it took away.
+    fn move_hints(&mut self, at: u64, remove: u64, insert: u64) {
+        if self.hints.last().is_none_or(|h| h.at < at) {
+            return;
+        }
+        let end = at + remove;
+        let hints = (self.hints.iter()).filter_map(|hint| {
+            let place = match hint.at {
+                place if place < at => place,
+                place if place >= end => place - remove + insert,
+                _ => return None,
+            };
+            Some(cellix_wire::state::Hint {
+                at: place,
+                label: hint.label.clone(),
+            })
+        });
+        self.hints = hints.collect();
+    }
+
+    /// The hints on a line held here, each by its byte in the line.
+    pub fn hints_on(&self, line: u32) -> impl Iterator<Item = (usize, &str)> {
+        let span = (!self.hints.is_empty())
+            .then(|| Some((self.byte_at(line, 0)?, self.line(line)?.len() as u64)))
+            .flatten();
+        let (start, length) = span.unwrap_or((0, 0));
+        let from = self.hints.partition_point(|h| h.at < start);
+        let rest = if span.is_some() {
+            &self.hints[from..]
+        } else {
+            &[]
+        };
+        (rest.iter())
+            .take_while(move |h| h.at <= start + length)
+            .map(move |h| ((h.at - start) as usize, h.label.as_str()))
     }
 
     /// Takes the colours of lines read at `revision`; ones of another revision are of lines
@@ -584,6 +625,7 @@ impl Doc {
         self.problem_words.clear();
         self.move_edited(at, lines, insert);
         self.move_folds(at, lines, insert);
+        self.move_hints(at, remove, insert.len() as u64);
         self.move_colours(at, remove, lines, insert);
         if at == 0 && end == self.head.bytes {
             // The whole document replaced: all of it is known again, as what was put in.
@@ -1535,6 +1577,21 @@ impl Replica {
                         && doc.head.revision == revision
                     {
                         doc.problem_words = words;
+                        if !applied.docs.contains(&id) {
+                            applied.docs.push(id);
+                        }
+                    }
+                }
+                Change::Hints {
+                    id,
+                    revision,
+                    mut hints,
+                } => {
+                    if let Some(doc) = staged(&mut work, &self.docs, id)
+                        && doc.head.revision == revision
+                    {
+                        hints.sort_by_key(|h| h.at);
+                        doc.hints = hints.into();
                         if !applied.docs.contains(&id) {
                             applied.docs.push(id);
                         }

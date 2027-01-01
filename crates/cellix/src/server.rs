@@ -3469,6 +3469,7 @@ impl Core {
                     .push(cellix_wire::state::Change::Copy { id, text });
             }
             link.request_outline(app);
+            link.request_hints(app);
             link.due(app, shared)
         });
         app.stand_for(view, was);

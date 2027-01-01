@@ -3199,6 +3199,27 @@ fn golden_paper() -> Vec<Either> {
                         key: 77,
                     }],
                 },
+                Change::Hints {
+                    id: 33,
+                    revision: 6,
+                    hints: vec![cellix_wire::state::Hint {
+                        at: 12,
+                        label: ": u8".into(),
+                    }],
+                },
+                Change::Language {
+                    serial: 34,
+                    result: Ok(cellix_wire::state::LanguageAnswer::Signature(Some(
+                        cellix_wire::state::Signature {
+                            label: "fn add(a: u8)".into(),
+                            active: Some((7, 12)),
+                            parameter_doc: "The first.".into(),
+                            documentation: "Adds.".into(),
+                            index: 0,
+                            count: 1,
+                        },
+                    ))),
+                },
                 Change::Language {
                     serial: 32,
                     result: Ok(cellix_wire::state::LanguageAnswer::References {

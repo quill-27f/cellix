@@ -17,6 +17,7 @@ use super::token_colour;
 use super::wrapped::{Row, TAB, Wrapped};
 use crate::code_rows::{is_closer, width_of};
 use crate::diagnostics;
+use crate::inlay;
 use crate::look::Look;
 use crate::margin;
 use crate::state::replica::Doc;
@@ -843,6 +844,15 @@ impl Pane {
             let width = usize::from(right.saturating_sub(self.text_left));
             if let Some(text) = doc.line(view.caret.0) {
                 let col = cell_column(text, view.caret.1, tab);
+                // A hint at the caret's own place stands after it.
+                let hinted: usize = (doc.hints_on(view.caret.0))
+                    .take_while(|(at, _)| {
+                        text.get(..*at)
+                            .is_some_and(|s| s.chars().count() < view.caret.1)
+                    })
+                    .map(|(_, label)| inlay::cells(label, look.measure).2)
+                    .sum();
+                let col = col + hinted;
                 // Leave room for the insertion bar and a little context.
                 let margin = 4.min(width / 4);
                 if col < view.left {
@@ -1005,12 +1015,34 @@ impl Pane {
                     // How far the line's words are indented, for the guides before them.
                     let mut blank = Some(0);
                     let mut level = 0;
+                    let mut hints = doc
+                        .hints_on(line)
+                        .skip_while(|(at, _)| *at < byte)
+                        .peekable();
+                    let mut chips = Vec::new();
                     for (at, glyph) in text[byte..].grapheme_indices(true) {
                         if after >= end {
                             break;
                         }
                         let column = after;
                         let at = byte + at;
+                        while let Some((_, label)) = hints.next_if(|(place, _)| *place <= at) {
+                            if x < right && skip == 0 && view.caret == (line, column) {
+                                self.caret.get_or_insert((x, y));
+                            }
+                            let cells = inlay::cells(label, look.measure).2;
+                            let letters = inlay::letters(label, cells, look.measure);
+                            let cut = skip.min(cells);
+                            skip -= cut;
+                            let shown: String = letters.chars().skip(cut).collect();
+                            if cut == 0 {
+                                chips.push((x, label.to_string()));
+                            } else if look.measure.in_cells() {
+                                chips.push((x, label.chars().skip(cut).collect()));
+                            }
+                            x = grid.put_str(x, y, &shown, line_style, right);
+                            hits.resize(usize::from(x - self.text_left), column);
+                        }
                         after += glyph.chars().count();
                         let cells = glyph_width(glyph, display, tab);
                         if matches!(glyph, " " | "\t") {
@@ -1063,7 +1095,10 @@ impl Pane {
                             s.bg = theme.accent;
                             s.fg = theme.text.bg;
                         }
-                        if view.caret.0 == line && (column..after).contains(&view.caret.1) {
+                        if view.caret.0 == line
+                            && (column..after).contains(&view.caret.1)
+                            && self.caret.is_none()
+                        {
                             self.caret = Some((x, y));
                         }
                         if glyph == "\t" {
@@ -1102,6 +1137,24 @@ impl Pane {
                     }
                     if view.caret == (line, after) && end == usize::MAX {
                         self.caret = Some((x, y));
+                    }
+                    for (_, label) in hints {
+                        if end != usize::MAX || x >= right {
+                            break;
+                        }
+                        let cells = inlay::cells(label, look.measure).2;
+                        if skip > 0 {
+                            skip = skip.saturating_sub(cells);
+                            continue;
+                        }
+                        let letters = inlay::letters(label, cells, look.measure);
+                        chips.push((x, label.to_string()));
+                        x = grid.put_str(x, y, &letters, line_style, right);
+                        hits.resize(usize::from(x - self.text_left), after);
+                    }
+                    for (x, label) in chips {
+                        let ours = (look.measure, theme);
+                        inlay::draw(grid, (x, y), right, &label, line_style.bg, ours);
                     }
                     if !problems.is_empty() {
                         // Each hit is the logical character at a visible cell. Reuse it for
@@ -1258,6 +1311,19 @@ impl Pane {
                 break;
             }
         }
+    }
+
+    /// Where a place in view was last drawn.
+    pub(super) fn cell_of(&self, place: Place) -> Option<(u16, u16)> {
+        let area = self.area();
+        (area.y..area.bottom()).find_map(|y| {
+            let (line, _) = self.place_at(self.code_column(), y)?;
+            let hits = self.hits.get(usize::from(y - area.y))?;
+            let at =
+                (hits.iter().position(|column| *column == place.1)).filter(|_| line == place.0)?;
+            let x = self.on_screen(self.text_left + at as u16);
+            Some((x as u16, y))
+        })
     }
 
     /// The column its code starts at, as last drawn.

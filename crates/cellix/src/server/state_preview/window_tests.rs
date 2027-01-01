@@ -662,7 +662,9 @@ fn a_scans_page_is_answered_without_an_agent_in_a_state_window() {
     a.typed("What is it?");
     a.key(Key::Enter, false);
     settle_until(&mut core, &mut [&mut a], |c| {
-        c[0].grid.text().contains("no text layer")
+        // Its words come before its end does, which names who answered.
+        let text = c[0].grid.text();
+        text.contains("no text layer") && text.contains("Cellix") && !text.contains("Stop")
     });
     a.draw();
     let text = a.grid.text();

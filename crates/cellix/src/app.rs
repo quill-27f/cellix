@@ -2472,6 +2472,8 @@ pub struct App {
     /// still to come, each with the document and the revision it was asked of.
     pub(crate) state_language: VecDeque<state_language::Reply>,
     state_renames: Vec<(u64, u64, u64)>,
+    /// The same of the hints still to come.
+    state_hinted: Vec<(u64, u64, u64)>,
     /// Set when suggestions were asked for, so an empty prefix still gets them.
     suggest_asked: bool,
     /// While memory is short, the bytes free where the system says (#381).
@@ -3250,6 +3252,7 @@ impl App {
             state_definitions: VecDeque::new(),
             state_language: VecDeque::new(),
             state_renames: Vec::new(),
+            state_hinted: Vec::new(),
             suggest_asked: false,
             ide: None,
             queued_plans: VecDeque::new(),
@@ -6750,7 +6753,11 @@ impl App {
                 if let Some(editor) = editor.filter(|e| on && e.buffer.revision() == revision) {
                     let found = found
                         .into_iter()
-                        .map(|h| (h.line, h.column, h.label))
+                        .map(|h| {
+                            let text = editor.hinted_line(h.line);
+                            let column = cellix_lang::lsp::char_column(&text, h.column, h.utf16);
+                            (h.line, column, h.label)
+                        })
                         .collect();
                     editor.set_hints(found);
                 }
@@ -11186,13 +11193,8 @@ impl App {
         self.view.signature_at = None;
     }
 
-    /// The call being typed, over the line, as VS Code shows it: the signature with the
-    /// parameter being typed picked out, a rule, what that parameter is, and then what the
-    /// function does, quieter.
+    /// The call being typed, over the line (`cellix_components::signature`).
     fn draw_signature(&self, grid: &mut Grid) {
-        // As wide as VS Code's, about 900 pixels; longer docs wrap.
-        const WIDTH: usize = 52;
-        const ABOUT: usize = 3;
         let (Some(signature), Some((path, anchor))) =
             (&self.view.signature, &self.view.signature_at)
         else {
@@ -11210,159 +11212,9 @@ impl App {
         else {
             return;
         };
-        let theme = &self.view.theme;
-        let (width, height) = self.view.size;
-        let room = (width as usize).saturating_sub(4).min(WIDTH);
-        let overloads = (signature.count > 1)
-            .then(|| format!("{} of {}", signature.index + 1, signature.count));
-        let label_room = room.saturating_sub(overloads.as_ref().map_or(0, |o| o.len() + 2));
-        let label: String = signature.label.chars().take(label_room).collect();
-        // What the parameter is: its name, then the server's words about it.
-        let mut about: Vec<(String, bool)> = Vec::new();
-        let mut parameter = String::new();
-        if let Some((start, end)) = signature.active
-            && !signature.parameter_doc.is_empty()
-        {
-            let name: String = signature
-                .label
-                .chars()
-                .skip(start)
-                .take(end - start)
-                .collect();
-            parameter = name.split(':').next().unwrap_or("").trim().to_string();
-            let text = format!("{parameter} — {}", signature.parameter_doc);
-            let lines = crate::threads::wrap(&text, room as f32, &*self.view.measure);
-            about.extend(lines.into_iter().map(|line| (line, true)));
-        }
-        let mut quiet = if signature.documentation.is_empty() {
-            Vec::new()
-        } else {
-            crate::threads::wrap(&signature.documentation, room as f32, &*self.view.measure)
-        };
-        quiet.truncate(ABOUT);
-        about.extend(quiet.into_iter().map(|line| (line, false)));
-        // Measured, since on the pixel tiers text is narrower than its cells.
-        let measure = &*self.view.measure;
-        let mono = Font {
-            mono: true,
-            ..Font::default()
-        };
-        let small = Font {
-            size: 85,
-            ..Font::default()
-        };
-        let tag = overloads
-            .as_ref()
-            .map_or(0.0, |o| measure.width(o, small) + 2.0);
-        let widest = about
-            .iter()
-            .map(|(line, _)| measure.width(line, Font::default()))
-            .fold(measure.width(&label, mono) + tag, f32::max);
-        let wide = (widest.ceil() as u16 + 2).min(room as u16 + 2);
-        let high = 1 + about.len() as u16;
-        let left = (x.max(1.0) as u16 - 1).min(width.saturating_sub(wide + 1));
-        // Over the line being typed, so it never hides it, or under it near the top.
-        let top = if y >= high + 2 {
-            y - high - 1
-        } else if y + 2 + high < height {
-            y + 2
-        } else {
-            return;
-        };
-        let panel = Rect::new(left, top, wide, high);
-        crate::palette::raised(grid, panel, theme);
-        let base = Style {
-            fg: theme.text.fg,
-            bg: theme.popup,
-            ..theme.bar
-        };
-        // The signature is code, so it's in the code's font.
-        let chars: Vec<char> = label.chars().collect();
-        let (start, end) = signature.active.unwrap_or((0, 0));
-        let runs = [
-            (0, start.min(chars.len()), false),
-            (start.min(chars.len()), end.min(chars.len()), true),
-            (end.min(chars.len()), chars.len(), false),
-        ];
-        let right = panel.right().saturating_sub(1);
-        for (from, to, active) in runs {
-            if from >= to {
-                continue;
-            }
-            let text: String = chars[from..to].iter().collect();
-            let before: String = chars[..from].iter().collect();
-            let x = panel.x + 1 + from as u16;
-            let style = Style {
-                fg: if active { theme.accent } else { theme.text.fg },
-                bold: active,
-                underline: active,
-                painted: true,
-                ..base
-            };
-            grid.put_str(x, top, &text, style, right);
-            let font = cellix_render::Font {
-                mono: true,
-                bold: active,
-                ..cellix_render::Font::default()
-            };
-            grid.text_run(
-                (
-                    panel.x as f32 + 1.0 + measure.width(&before, mono),
-                    top as f32,
-                ),
-                right as f32,
-                &text,
-                (style.fg, active),
-                font,
-            );
-        }
-        if let Some(overloads) = overloads {
-            let quiet = Style {
-                fg: theme.popup_dim,
-                ..base
-            };
-            grid.label_right(right, top, &overloads, quiet, 85);
-        }
-        if !about.is_empty() {
-            let rule = Bounds::cells(
-                panel.x as f32 + 1.0,
-                top as f32 + 1.0,
-                wide as f32 - 2.0,
-                0.0,
-            );
-            grid.hairline(rule, theme.popup_border);
-        }
-        for (n, (line, strong)) in about.iter().enumerate() {
-            let style = Style {
-                fg: if *strong {
-                    theme.text.fg
-                } else {
-                    theme.popup_dim
-                },
-                ..base
-            };
-            let y = top + 1 + n as u16;
-            // The parameter's name stands out from what's said about it.
-            let rest = (n == 0 && *strong && !parameter.is_empty())
-                .then(|| line.strip_prefix(parameter.as_str()))
-                .flatten();
-            let Some(rest) = rest else {
-                grid.label(panel.x + 1, y, line, style, right);
-                continue;
-            };
-            let bold = Style {
-                bold: true,
-                ..style
-            };
-            grid.label(panel.x + 1, y, &parameter, bold, right);
-            let font = Font {
-                bold: true,
-                ..Font::default()
-            };
-            let after = panel.x as f32 + 1.0 + measure.width(&parameter, font);
-            let cell = panel.x + 1 + parameter.chars().count() as u16;
-            grid.label_at(after, cell, y, rest, style, right, 100);
-        }
+        let look = (&*self.view.measure, &self.view.theme);
+        let signature = state_language::signature(signature.clone());
+        cellix_components::signature::draw(grid, &signature, (x, y), self.view.size, look);
     }
 
     /// Sends a key to Neovim. Returns false if Cellix should handle it instead.

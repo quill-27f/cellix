@@ -795,8 +795,33 @@ pub enum LanguageAsk {
     References,
     Fixes,
     Rename(String),
+    /// The call being typed at the caret.
+    Signature,
     #[serde(untagged)]
     Unknown(rmpv::Value),
+}
+
+/// A call as it's being typed.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Signature {
+    pub label: String,
+    /// The parameter being typed, as a range of chars in `label`.
+    pub active: Option<(u32, u32)>,
+    pub parameter_doc: String,
+    pub documentation: String,
+    /// Which of the overloads this is, and how many there are.
+    pub index: u32,
+    pub count: u32,
+}
+
+/// A note a language server shows in a line, before byte `at` of the document. It's never
+/// part of the text.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Hint {
+    pub at: u64,
+    /// With the space it asks for on either side.
+    pub label: String,
 }
 
 /// What came of it.
@@ -814,6 +839,8 @@ pub enum LanguageAnswer {
     Fixes(Vec<String>),
     /// The rename is done, in these words.
     Renamed(String),
+    /// None where the caret is in no call.
+    Signature(Option<Signature>),
     #[serde(untagged)]
     Unknown(rmpv::Value),
 }
@@ -1217,6 +1244,12 @@ pub enum Change {
     PreviewBitmap(crate::preview::Bitmap),
     Figures(crate::figures::Shown),
     Ask(crate::ask::Answer),
+    /// The hints in the code this window watches, whole (1.107).
+    Hints {
+        id: ObjectId,
+        revision: u64,
+        hints: Vec<Hint>,
+    },
     /// What the language server said to the act with this serial (1.107).
     Language {
         serial: u64,

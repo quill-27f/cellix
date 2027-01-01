@@ -12330,3 +12330,18 @@ Reviewed 68 pictures in target/tour-askb-{frame,state}-{cells,pixels}. Both rout
   signature help is missing there too: next.
 - `a_command_a_state_window_lacks_fails_an_app_test_on_the_state_route` runs File History now, since Rename works.
 - Unverified: real use over SSH, and with a real language server.
+
+## 2027-01-01: Inlay hints and signature help in a state window (#530)
+
+- A language server's hints show in a state window's lines, and a hint stays by its word while you type: the window
+  moves the ones it holds with each edit until the server's new ones come (`Change::Hints`, 1.107). The caret, presses
+  and sideways scrolling count them, and the text never holds them.
+- The server asks for the hints of the lines each window watches, one ask at a time, and again once the language server
+  has finished starting, since it has more to say of the same text then.
+- Signature help follows typing as in the editor, in the window that types alone. Both routes draw it and the hints'
+  chips with the same code now (`cellix_components::signature`, `inlay`).
+- In a wrapped line, Up and Down count letters and not the hints before them, so the caret can land a few cells aside.
+- Hints past an emoji on their line stood too far right in the editor as well: they're placed by UTF-16 columns now.
+- Unverified: real use over SSH, and with a real language server.
+- `a_scans_page_is_answered_without_an_agent_in_a_state_window` read the answer before it had ended, and failed once in
+  a full run under load. It waits for the end now, and checks the same things.

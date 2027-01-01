@@ -104,6 +104,7 @@ struct Watched {
     /// Where it holds that its code folds, and whether an edit has since moved those lines
     /// there, which it only guesses at (1.107).
     folds: (Rc<[cellix_wire::state::Fold]>, bool),
+    hints: language::Hinted,
     /// What the client looks for in it (1.33).
     search: Option<Searching>,
     /// What it holds of a notebook's cells (1.107).
@@ -979,6 +980,7 @@ impl Link {
                     problem_words: None,
                     edited: None,
                     folds: Default::default(),
+                    hints: language::Hinted::default(),
                     search: None,
                     cells: None,
                     paper: None,
@@ -1202,6 +1204,7 @@ impl Link {
             problem_words: None,
             edited: None,
             folds: Default::default(),
+            hints: language::Hinted::default(),
             search: None,
             cells: None,
             paper: None,
@@ -1405,6 +1408,16 @@ impl Link {
             + pending[p..].iter().map(size).sum::<usize>();
         self.counted = (replies.len(), pending.len(), bytes + more);
         self.counted.2 + self.opened_workspace.as_ref().map_or(0, size)
+    }
+
+    /// Asks for the inlay hints in what's watched.
+    pub fn request_hints(&mut self, app: &mut App) {
+        if !self.language.on {
+            return;
+        }
+        for (id, watched) in &mut self.watched {
+            watched.hints.ask(app, *id, &watched.interest);
+        }
     }
 
     /// What's due for this client: a snapshot it asked for, or a delta of what changed since
@@ -1766,6 +1779,9 @@ impl Link {
         changes.extend(self.programs.changes(app, &mut budget));
         changes.extend(self.symbols_came(app));
         changes.extend(self.language.changes(app));
+        for (id, watched) in &mut self.watched {
+            changes.extend(watched.hints.change(app, *id, watched.revision));
+        }
         if let Some(owed) = &self.definition_owed
             && let Some(reply) = app.state_definitions.iter().find(|r| r.tag == owed.tag)
         {
@@ -3090,7 +3106,11 @@ impl Link {
             Action::Language { at, ask } if self.language.on => {
                 let now = app.state_buffer(id).map(Buffer::revision);
                 let seen = self.watched.get(&id).and_then(|w| w.revision);
-                if self.shows.over().is_some()
+                if ask == cellix_wire::state::LanguageAsk::Signature {
+                    // Asked with each letter, just behind its edit, and never by the person.
+                    let _ = (self.language).ask(app, (id, act.revision, act.serial), at, &ask);
+                    Ok(())
+                } else if self.shows.over().is_some()
                     || seen != Some(act.revision)
                     || now != Some(act.revision)
                 {

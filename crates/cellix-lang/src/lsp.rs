@@ -60,6 +60,9 @@ pub enum Ask {
     Rename(String),
     /// The fixes for these problems there, each its line, column, words and severity.
     Fixes(Vec<(usize, usize, String, u64)>),
+    Signature,
+    /// The inlay hints from the start of the place's line to here, as `inlay_hints` takes it.
+    Hints((usize, usize)),
 }
 
 /// A symbol a server knows, in one file or anywhere in the workspace.
@@ -104,6 +107,8 @@ pub struct InlayHint {
     pub label: String,
     /// 1 a type, 2 a parameter's name.
     pub kind: u64,
+    /// Its column counts UTF-16 units.
+    pub utf16: bool,
 }
 
 /// One tagged definition lookup. The editor converts the destination
@@ -488,7 +493,7 @@ fn parse_signature(result: &Value) -> Option<Signature> {
     })
 }
 
-fn parse_inlay_hints(result: &Value) -> Vec<InlayHint> {
+fn parse_inlay_hints(result: &Value, utf16: bool) -> Vec<InlayHint> {
     result
         .as_array()
         .into_iter()
@@ -514,6 +519,7 @@ fn parse_inlay_hints(result: &Value) -> Vec<InlayHint> {
                     pad("paddingRight")
                 ),
                 kind: hint["kind"].as_u64().unwrap_or(0),
+                utf16,
             }
         })
         .filter(|hint| !hint.label.trim().is_empty())
@@ -803,9 +809,11 @@ fn read_loop(
                 parse_workspace_symbols(result),
             )),
             Some(Pending::Signature) => Some(LspEvent::Signature(parse_signature(result))),
-            Some(Pending::InlayHints(path, tag)) => {
-                Some(LspEvent::InlayHints(path, tag, parse_inlay_hints(result)))
-            }
+            Some(Pending::InlayHints(path, tag)) => Some(LspEvent::InlayHints(
+                path,
+                tag,
+                parse_inlay_hints(result, utf16()),
+            )),
             Some(Pending::Completion(None)) => Some(LspEvent::Completion(parse_completion(result))),
             Some(Pending::Completion(Some(tag))) => {
                 Some(LspEvent::CompletionFor(tag, parse_completion(result)))
@@ -931,6 +939,7 @@ impl Client {
         let id = self.next_id;
         self.next_id += 1;
         let alternate = match &kind {
+            Pending::For { what, .. } if matches!(**what, Pending::InlayHints(..)) => None,
             Pending::DefinitionFor { utf16, .. } | Pending::For { utf16, .. } => Some(*utf16),
             _ => None,
         };
@@ -1048,6 +1057,8 @@ impl Client {
             Ask::Hover => ("textDocument/hover", Self::at(path, line, column)),
             Ask::References => ("textDocument/references", Self::at(path, line, column)),
             Ask::Rename(_) => ("textDocument/rename", Self::at(path, line, column)),
+            Ask::Signature => ("textDocument/signatureHelp", Self::at(path, line, column)),
+            Ask::Hints(end) => ("textDocument/inlayHint", Self::hints_to(path, line, *end)),
         };
         let what = Box::new(match ask {
             Ask::Hover => Pending::Hover,
@@ -1060,6 +1071,13 @@ impl Client {
                 Pending::Rename
             }
             Ask::Fixes(_) => Pending::Actions,
+            Ask::Signature => Pending::Signature,
+            Ask::Hints(_) => {
+                // Its range is the lines', in no column of the caret's to correct.
+                let what = Box::new(Pending::InlayHints(path.to_path_buf(), tag));
+                let utf16 = 0;
+                return self.request(method, params, Pending::For { tag, utf16, what });
+            }
         });
         self.request(method, params, Pending::For { tag, utf16, what });
     }
@@ -1111,13 +1129,20 @@ impl Client {
     /// Hints from the start of line `from` to `end`, a line and a UTF-16 column that must be in
     /// the document: servers such as rust-analyzer refuse a range past its last line.
     pub fn inlay_hints(&mut self, path: &Path, from: usize, end: (usize, usize), tag: u64) {
-        let params = json!({
+        let kind = Pending::InlayHints(path.to_path_buf(), tag);
+        self.request(
+            "textDocument/inlayHint",
+            Self::hints_to(path, from, end),
+            kind,
+        );
+    }
+
+    fn hints_to(path: &Path, from: usize, end: (usize, usize)) -> Value {
+        json!({
             "textDocument": {"uri": uri(path)},
             "range": {"start": {"line": from, "character": 0},
                       "end": {"line": end.0, "character": end.1}},
-        });
-        let kind = Pending::InlayHints(path.to_path_buf(), tag);
-        self.request("textDocument/inlayHint", params, kind);
+        })
     }
 
     pub fn hover(&mut self, path: &Path, line: usize, column: usize) {
@@ -1430,7 +1455,7 @@ mod tests {
              "kind": 2, "paddingRight": true},
             {"position": {"line": 3, "character": 0}, "label": ""},
         ]);
-        let hints = parse_inlay_hints(&result);
+        let hints = parse_inlay_hints(&result, false);
         assert_eq!(hints.len(), 2);
         assert_eq!(hints[0].label, ": Queue<Job>");
         assert_eq!((hints[1].line, hints[1].column), (2, 30));

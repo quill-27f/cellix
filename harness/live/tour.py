@@ -328,7 +328,7 @@ EXPECT = {
 # About how many scenes there are, to cut the tour into parts of a size. Count them with
 # TOUR_LIST=1 when scenes are added: too low a count puts every scene past it in the last part,
 # which then runs out of the guard's time (0.11.0's tour lost ten scenes that way).
-SCENES_IN_ALL = 1374 if CELLS else 1398
+SCENES_IN_ALL = 1379 if CELLS else 1403
 # Scenes come to, shot, and those that never reached their surface.
 SEEN, SHOT, FAILED = [0], [], []
 # The scene shot last, with its picture's digest and what it was taken from; and this one's.
@@ -1434,6 +1434,13 @@ pub struct Full;
     shoot("126-state-hover-light", [["wait", 1.0], ["move", *ON("Queue::new")], ["until", "Jobs in the order"],
                                     ["wait", 0.5]], "src/run.rs", cwd=root, env={"CELLIX_STATE": "on"},
           background="eff1f5")
+    for route in ("state", "frame"):
+        env = {"CELLIX_STATE": "on" if route == "state" else "off"}
+        shoot(f"127-{route}-signature", [*typing, ["until", "index: usize"], ["wait", 0.4]], "src/queue.rs",
+              cwd=root, env=env)
+        shoot(f"127-{route}-hints", [["wait", 1.5], ["until", "run.rs"]], "src/run.rs", cwd=root, env=env)
+    shoot("127-state-hints-light", [["wait", 1.5], ["until", "run.rs"]], "src/run.rs", cwd=root,
+          env={"CELLIX_STATE": "on"}, background="eff1f5")
     search = [*command("Find in Project", F1), ["until", "SEARCH"], ["keys", "push"], ["until", "results"]]
     for name, keys, extra in [
         ("12-state-search", search, {}),

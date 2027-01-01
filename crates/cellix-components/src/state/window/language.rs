@@ -7,8 +7,8 @@ use std::time::{Duration, Instant};
 
 use cellix_input::Command;
 use cellix_render::{Grid, Measure, Rect, Style};
-use cellix_wire::state::{Action, LanguageAnswer, LanguageAsk, ObjectId};
-use cellix_wire::{Input, MouseKind};
+use cellix_wire::state::{Action, LanguageAnswer, LanguageAsk, ObjectId, Signature};
+use cellix_wire::{Input, Key, MouseKind};
 
 use super::link_menu::LinkPick;
 use super::{Applied, Hit, Out, Place, Replica, Window};
@@ -33,8 +33,19 @@ pub(super) struct Language {
     rest: Option<(Cell, Instant, bool)>,
     /// The fixes that came, until they're drawn as a menu at the caret.
     offer: Option<(u64, ObjectId, Vec<String>)>,
+    /// The call being typed: its file, the place its bracket was typed, the newest ask about
+    /// it, and what the server says it is.
+    call: Option<Call>,
     /// Show Context Menu was asked for, which the next draw opens at the caret.
     menu: bool,
+}
+
+#[derive(Debug)]
+struct Call {
+    id: ObjectId,
+    from: Place,
+    serial: u64,
+    shown: Option<Signature>,
 }
 
 #[derive(Debug)]
@@ -144,6 +155,71 @@ impl Window {
             from,
         };
         Some((out, asked))
+    }
+
+    /// Signature help follows typing, as on frames: `(` and `,` ask about the call, `)`, Esc and
+    /// a press put it away, and anything else while it shows asks again, so the parameter being
+    /// typed stays right and it goes once the caret leaves the call.
+    pub(super) fn follow_call(&mut self, replica: &Replica, input: &Input) -> Vec<Out> {
+        let typed = match input {
+            Input::Text(text) => text.chars().last(),
+            Input::Key { key, mods, .. } => match key {
+                Key::Char(c) if !mods.ctrl && !mods.cmd && !mods.alt => Some(*c),
+                Key::Esc => Some(')'),
+                _ => None,
+            },
+            Input::Mouse { kind, .. } => match kind {
+                MouseKind::Move | MouseKind::Up => return Vec::new(),
+                _ => Some(')'),
+            },
+        };
+        let served = self.file().filter(|id| {
+            let tab = replica.shell.tabs.iter().find(|t| t.id == *id);
+            replica.minor >= cellix_wire::state::LANGUAGE_SINCE
+                && tab.and_then(|t| t.facts.as_ref()).is_some_and(|f| f.served)
+        });
+        let id = match typed {
+            Some('(' | ',') => served,
+            Some(')') => None,
+            _ => served.filter(|id| self.language.call.as_ref().is_some_and(|c| c.id == *id)),
+        };
+        let caret = self.panes[self.focus].view().caret;
+        let at = id.and_then(|id| self.shown(replica, id)?.byte_at(caret.0, caret.1));
+        let (Some(id), Some(at)) = (id, at) else {
+            self.language.call = None;
+            return Vec::new();
+        };
+        let ask = LanguageAsk::Signature;
+        let out = self.act_on(replica, id, Action::Language { at, ask });
+        let serial = self.serial;
+        match self.language.call.as_mut().filter(|c| c.id == id) {
+            Some(call) => call.serial = serial,
+            None => {
+                self.language.call = Some(Call {
+                    id,
+                    from: caret,
+                    serial,
+                    shown: None,
+                });
+            }
+        }
+        out
+    }
+
+    /// The call being typed, over its line.
+    pub(super) fn draw_call(&self, grid: &mut Grid, measure: &dyn Measure) {
+        let Some(call) = self.language.call.as_ref() else {
+            return;
+        };
+        let Some(signature) = (call.shown.as_ref()).filter(|_| self.file() == Some(call.id)) else {
+            return;
+        };
+        let pane = &self.panes[self.focus];
+        let (Some((_, y)), Some((x, _))) = (pane.caret_cell(), pane.cell_of(call.from)) else {
+            return;
+        };
+        let look = (measure, &self.theme);
+        crate::signature::draw(grid, signature, (f32::from(x), y), self.size, look);
     }
 
     /// Where the caret is drawn, on a page or in its source.
@@ -257,6 +333,18 @@ impl Window {
                 }
                 continue;
             }
+            if let Ok(LanguageAnswer::Signature(found)) = result {
+                // An older ask's answer is of the call as it was, and keeps what shows.
+                if let Some(call) = self.language.call.take_if(|c| c.serial == *serial)
+                    && found.is_some()
+                {
+                    self.language.call = Some(Call {
+                        shown: found.clone(),
+                        ..call
+                    });
+                }
+                continue;
+            }
             let Some(asked) = self.language.asked.take_if(|a| a.serial == *serial) else {
                 continue;
             };
@@ -288,7 +376,7 @@ impl Window {
                         self.language.offer = Some((*serial, asked.id, titles.clone()));
                     }
                 }
-                Ok(LanguageAnswer::Hover(_) | LanguageAnswer::Unknown(_)) => {}
+                Ok(_) => {}
             }
         }
     }

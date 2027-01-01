@@ -8,13 +8,13 @@ use std::path::{Path, PathBuf};
 use cellix_core::Buffer;
 use cellix_lang::Registry;
 use cellix_lang::lsp::{Ask, Fix, LspEvent, char_column};
-use cellix_wire::state::{LanguageAsk, ObjectId, ProjectMatch};
+use cellix_wire::state::{Hint, LanguageAsk, Lines, ObjectId, ProjectMatch};
 
 use super::state::Asking;
 use super::{App, Editor};
 
 /// Answers kept for a window that hasn't taken them, the oldest dropped.
-const KEPT: usize = 64;
+const KEPT: usize = 256;
 /// The most one answer lists: what a window is sent stays small.
 const MOST_PLACES: usize = 2_000;
 const MOST_FIXES: usize = 100;
@@ -36,6 +36,9 @@ pub(crate) enum Answer {
     References(Vec<ProjectMatch>, bool),
     Fixes(Vec<Fix>),
     Renamed(String),
+    Signature(Option<cellix_wire::state::Signature>),
+    /// None once the text they're of has changed.
+    Hints(Option<Vec<Hint>>),
 }
 
 impl App {
@@ -73,6 +76,7 @@ impl App {
             LanguageAsk::Hover => Ask::Hover,
             LanguageAsk::References => Ask::References,
             LanguageAsk::Fixes => Ask::Fixes(Vec::new()),
+            LanguageAsk::Signature => Ask::Signature,
             LanguageAsk::Rename(name) => {
                 if name.trim().is_empty() {
                     return Err("Type a new name".into());
@@ -103,7 +107,17 @@ impl App {
         let renamed = (self.state_renames.iter())
             .position(|(asked, ..)| *asked == tag)
             .map(|at| self.state_renames.remove(at));
+        let hinted = (self.state_hinted.iter())
+            .position(|(asked, ..)| *asked == tag)
+            .map(|at| self.state_hinted.remove(at));
         let result = result.and_then(|event| {
+            if let Some((_, id, revision)) = hinted {
+                let found = match event.map(|e| *e) {
+                    Some(LspEvent::InlayHints(_, _, found)) => found,
+                    _ => Vec::new(),
+                };
+                return Ok(Answer::Hints(self.hints_at(id, revision, found)));
+            }
             if let Some((_, id, revision)) = renamed {
                 let files = match event.map(|e| *e) {
                     Some(LspEvent::Rename(files)) => files,
@@ -120,6 +134,7 @@ impl App {
                     fixes.truncate(MOST_FIXES);
                     Answer::Fixes(fixes)
                 }
+                Some(LspEvent::Signature(found)) => Answer::Signature(found.map(signature)),
                 // A hover with nothing to say.
                 _ => Answer::Hover(String::new()),
             })
@@ -129,6 +144,69 @@ impl App {
         if self.state_language.len() > KEPT {
             self.state_language.pop_front();
         }
+    }
+
+    /// Asks for the hints in `lines` of a document, where a server runs for it and the setting
+    /// is on: the tag its answer comes under.
+    pub(crate) fn state_ask_hints(&mut self, id: ObjectId, lines: Lines) -> Option<u64> {
+        let rope = self.state_buffer(id)?.rope();
+        let (from, to) = (lines.start as usize, lines.end as usize);
+        let count = rope.len_lines();
+        if from >= count {
+            return None;
+        }
+        let at = rope.line_to_byte(from) as u64;
+        // The range ends inside the document: at the start of a line, or the last one's end.
+        let last = count - 1;
+        let end = if to < last {
+            (to, 0)
+        } else {
+            let text = rope.line(last);
+            let text = text.chars().filter(|c| !matches!(c, '\n' | '\r'));
+            (last, text.map(char::len_utf16).sum())
+        };
+        let (tag, revision) = self
+            .state_language_at(id, at, Asking::For(Ask::Hints(end)))
+            .ok()?;
+        self.state_hinted.push((tag, id, revision));
+        Some(tag)
+    }
+
+    /// Whether hints can be had for a document now, and whether its server has settled, after
+    /// which it has more to say of the same text.
+    pub(crate) fn state_hints(&self, id: ObjectId) -> Option<bool> {
+        if self.settings.inlay_hints == Some(false) {
+            return None;
+        }
+        let editor = &self.editors[self.state_index(id)?];
+        if !self.language_served(editor) {
+            return None;
+        }
+        let client = self.servers.get(language_of(editor)?)?;
+        Some(client.activity().is_none())
+    }
+
+    fn hints_at(
+        &self,
+        id: ObjectId,
+        revision: u64,
+        found: Vec<cellix_lang::lsp::InlayHint>,
+    ) -> Option<Vec<Hint>> {
+        let buffer = self.state_buffer(id).filter(|b| b.revision() == revision)?;
+        let rope = buffer.rope();
+        let mut hints: Vec<Hint> = (found.into_iter())
+            .filter(|h| h.line < rope.len_lines())
+            .take(MOST_PLACES)
+            .map(|h| {
+                let text = rope.line(h.line).to_string();
+                let column = char_column(&text, h.column, h.utf16);
+                let at = rope.char_to_byte(buffer.position(h.line, column)) as u64;
+                let label = h.label.chars().take(MOST_LINE).collect();
+                Hint { at, label }
+            })
+            .collect();
+        hints.sort_by_key(|h| h.at);
+        Some(hints)
     }
 
     fn state_rename(
@@ -218,4 +296,17 @@ fn language_of(editor: &Editor) -> Option<&'static str> {
 fn lines_of(path: &Path) -> Vec<String> {
     let text = std::fs::read_to_string(path).unwrap_or_default();
     text.lines().map(str::to_string).collect()
+}
+
+/// A call as the wire says it.
+pub(super) fn signature(found: cellix_lang::lsp::Signature) -> cellix_wire::state::Signature {
+    let place = |at: usize| u32::try_from(at).unwrap_or(u32::MAX);
+    cellix_wire::state::Signature {
+        label: found.label,
+        active: found.active.map(|(from, to)| (place(from), place(to))),
+        parameter_doc: found.parameter_doc,
+        documentation: found.documentation,
+        index: place(found.index),
+        count: place(found.count),
+    }
 }

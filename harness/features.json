@@ -30151,6 +30151,34 @@
     "passes": true
   },
   {
+    "id": "state-inlay-hints",
+    "milestone": 17,
+    "title": "Inlay hints show in a state window's lines and move with its edits (#530)",
+    "test": "inlay_hints_show_in_a_state_windows_lines_and_move_with_its_edits",
+    "passes": true
+  },
+  {
+    "id": "state-inlay-hints-cut",
+    "milestone": 17,
+    "title": "A hint scrolled past the left edge is cut with its line in a state window (#530)",
+    "test": "a_hint_past_the_left_edge_is_cut_with_its_line",
+    "passes": true
+  },
+  {
+    "id": "state-signature-help",
+    "milestone": 17,
+    "title": "Signature help follows the call typed in the state window that types it (#530)",
+    "test": "the_call_being_typed_shows_in_the_window_that_types_it",
+    "passes": true
+  },
+  {
+    "id": "state-signature-older-server",
+    "milestone": 17,
+    "title": "A server before signature help is asked for none (#530)",
+    "test": "a_server_before_hints_is_asked_for_no_call",
+    "passes": true
+  },
+  {
     "id": "state-rename",
     "milestone": 17,
     "title": "Rename Symbol changes open and closed files from a state window (#529)",

@@ -73,6 +73,26 @@ while True:
             {"title": "Allow " + d["message"], "edit": {"changes": {uri: [
                 {"range": top, "newText": "#![allow(unused)]\n"}]}}} for d in found]
             + [{"title": "Run something", "command": "x"}]})
+    elif method == "textDocument/inlayHint":
+        first, last = p["range"]["start"]["line"], p["range"]["end"]["line"]
+        hints = []
+        for n, line in enumerate(texts[uri].split("\n")):
+            hit = re.search(r"let (\w+) = .*add\((\w+), (\w+)\)", line)
+            if hit and first <= n <= last:
+                hints.append({"position": {"line": n, "character": units(line[:hit.end(1)])}, "label": ": i32", "kind": 1})
+                for name, g in (("a", 2), ("b", 3)):
+                    hints.append({"position": {"line": n, "character": units(line[:hit.start(g)])},
+                        "label": name + ":", "kind": 2, "paddingRight": True})
+        send({"jsonrpc": "2.0", "id": i, "result": hints})
+    elif method == "textDocument/signatureHelp":
+        line = texts[uri].split("\n")[at["line"]][:at["character"]]
+        call = re.search(r"(\w+)\(([^()]*)$", line)
+        send({"jsonrpc": "2.0", "id": i, "result": call and {"signatures": [{
+            "label": "fn %s(index: usize, value: T)" % call.group(1),
+            "documentation": "Inserts an element.",
+            "parameters": [{"label": "index: usize", "documentation": "Where it goes."},
+                           {"label": "value: T", "documentation": "The element."}]}],
+            "activeSignature": 0, "activeParameter": call.group(2).count(",")}})
     elif i is not None:
         send({"jsonrpc": "2.0", "id": i, "result": None})
 "##;
@@ -375,4 +395,163 @@ fn an_older_server_is_asked_none_of_it() {
         &cellix_render::CellMeasure,
     );
     assert!(ran.is_none());
+}
+
+const SUM: &str = "fn main() {\n    let total = (\"😀\", add(1, 2));\n}\n";
+const HINTED: &str = "let total: i32 = (\"😀\", add(a: 1, b: 2));";
+
+fn hinted() -> (tempfile::TempDir, Core) {
+    let (dir, mut core) = knowing();
+    let root = dunce::canonicalize(dir.path()).unwrap();
+    std::fs::write(root.join("sum.rs"), SUM).unwrap();
+    core.app_mut().open(&root.join("sum.rs")).unwrap();
+    (dir, core)
+}
+
+/// As the screen's text has it, where a wide character leaves no space after it.
+fn hints_show(client: &StateClient, words: &str) -> bool {
+    let flat = |s: &str| s.replace(' ', "");
+    flat(&client.grid.text()).contains(&flat(words))
+}
+
+#[test]
+fn inlay_hints_show_in_a_state_windows_lines_and_move_with_its_edits() {
+    let (_dir, mut core) = hinted();
+    let (mut a, mut b) = (attached(&mut core), attached(&mut core));
+    settle_until(&mut core, &mut [&mut a, &mut b], |c| {
+        hints_show(c[0], HINTED) && hints_show(c[1], HINTED)
+    });
+    assert_eq!(
+        buffer_text(&core, "sum.rs"),
+        SUM,
+        "the file never holds them"
+    );
+    // The caret stands before a hint at its own place, and past it a letter on.
+    caret_to(&mut a, 1, 12);
+    a.key(cellix_wire::Key::Right, false);
+    let before = cell(&a, 1, 13);
+    assert_eq!(a.state.window.panes[0].view().caret, (1, 13));
+    assert_eq!(a.state.window.panes[0].caret_cell(), Some(before));
+    a.key(cellix_wire::Key::Right, false);
+    assert_eq!(
+        a.state.window.panes[0].caret_cell(),
+        Some((before.0 + 6, before.1))
+    );
+    // A press on the hint lands beside it.
+    caret_to(&mut a, 1, 15);
+    assert_eq!(a.state.window.panes[0].view().caret, (1, 13));
+    // Typing before it carries it along at once, before any server has answered.
+    a.key(cellix_wire::Key::Left, false);
+    a.typed("s");
+    a.draw();
+    let moved = HINTED.replace("total", "totasl");
+    assert!(hints_show(&a, &moved), "{}", a.grid.text());
+    settle(&mut core, &mut [&mut a, &mut b]);
+    assert!(hints_show(&a, &moved) && hints_show(&b, &moved));
+    // What's taken away takes its hint too.
+    settle_until(&mut core, &mut [&mut a, &mut b], |c| {
+        hints_show(c[1], &moved)
+    });
+    // The setting turns them off.
+    core.app_mut().settings.inlay_hints = Some(false);
+    a.typed("x");
+    settle_until(&mut core, &mut [&mut a, &mut b], |c| {
+        c.iter().all(|c| !shows(c, ": i32"))
+    });
+    assert!(shows(&a, "let totasxl = ("), "{}", a.grid.text());
+}
+
+#[test]
+fn a_hint_past_the_left_edge_is_cut_with_its_line() {
+    let (_dir, mut core) = hinted();
+    let mut a = attached(&mut core);
+    settle_until(&mut core, &mut [&mut a], |c| hints_show(c[0], HINTED));
+    // Each cell of the line, a wide letter's second one marked.
+    let whole: Vec<char> = format!("    {HINTED}")
+        .chars()
+        .flat_map(|c| std::iter::once(c).chain((c == '😀').then_some('\0')))
+        .collect();
+    let end = SUM.lines().nth(1).unwrap().chars().count();
+    let id = a.state.window.panes[0].doc.unwrap();
+    for left in 0..whole.len() {
+        let mut view = a.state.window.panes[0].view();
+        // The caret at the line's end, which every one of these keeps in view.
+        (view.left, view.caret) = (left, (1, end));
+        a.state.window.panes[0].set_view(id, view);
+        a.draw();
+        assert_eq!(a.state.window.panes[0].view().left, left);
+        let (x, y) = cell(&a, 1, 0);
+        for (at, c) in whole[left..].iter().enumerate() {
+            let shown = &a.grid.cell(x + at as u16, y).symbol;
+            let text = shown.trim();
+            match c {
+                '\0' | ' ' => assert!(matches!(text, "" | "│"), "{left}, {at}: {text:?}"),
+                c => assert_eq!(text, c.to_string(), "{left}, {at}"),
+            }
+        }
+        let caret = a.state.window.panes[0].caret_cell();
+        assert_eq!(caret, Some((x + (whole.len() - left) as u16, y)), "{left}");
+    }
+}
+
+#[test]
+fn the_call_being_typed_shows_in_the_window_that_types_it() {
+    let (_dir, mut core) = hinted();
+    let (mut a, mut b) = (attached(&mut core), attached(&mut core));
+    caret_to(&mut a, 2, 0);
+    a.typed("insert");
+    settle(&mut core, &mut [&mut a, &mut b]);
+    a.typed("(");
+    settle_until(&mut core, &mut [&mut a, &mut b], |c| {
+        shows(c[0], "fn insert(index: usize, value: T)")
+    });
+    let accent = a.state.window.theme.accent;
+    let style = |client: &StateClient, words: &str| {
+        let y = (0..client.grid.height())
+            .find(|y| client.grid.row_text(*y).contains(words))
+            .expect("the words");
+        let row = client.grid.row_text(y);
+        let x = row[..row.find(words).unwrap()].chars().count() as u16;
+        client.grid.cell(x, y).style
+    };
+    let typing = style(&a, "index: usize");
+    assert!(typing.underline && typing.fg == accent);
+    assert!(!style(&a, "value: T").underline);
+    assert!(shows(&a, "index — Where it goes.") && shows(&a, "Inserts an element."));
+    assert!(!shows(&b, "Inserts an element."), "the other window's own");
+    a.typed("0,");
+    settle_until(&mut core, &mut [&mut a, &mut b], |c| {
+        shows(c[0], "value — The element.")
+    });
+    assert!(style(&a, "value: T").underline);
+    // `)` puts it away, and so do Esc and a press elsewhere.
+    a.typed("1)");
+    settle(&mut core, &mut [&mut a, &mut b]);
+    assert!(!shows(&a, "Inserts an element."));
+    for how in 0..2 {
+        a.typed(" other(");
+        settle_until(&mut core, &mut [&mut a, &mut b], |c| {
+            shows(c[0], "fn other(index: usize")
+        });
+        if how == 0 {
+            // The word list closes first where it shows, as on frames.
+            a.key(cellix_wire::Key::Esc, false);
+            a.key(cellix_wire::Key::Esc, false);
+        } else {
+            caret_to(&mut a, 0, 1);
+        }
+        settle(&mut core, &mut [&mut a, &mut b]);
+        assert!(!shows(&a, "fn other(index: usize"), "{}", a.grid.text());
+    }
+}
+
+#[test]
+fn a_server_before_hints_is_asked_for_no_call() {
+    let (_dir, mut core) = hinted();
+    let mut a = attached(&mut core);
+    a.state.replica.minor = LANGUAGE_SINCE - 1;
+    caret_to(&mut a, 2, 0);
+    a.typed("insert(");
+    settle(&mut core, &mut [&mut a]);
+    assert!(!shows(&a, "fn insert(index"));
 }
