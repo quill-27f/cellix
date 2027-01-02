@@ -339,6 +339,10 @@ fn keeps_its_place_across_a_slow_reconnect() {
     bench.open(&mut view);
     bench.scroll(&mut view);
     bench.frame(&mut view);
+    // The file's history comes on its own: one heard after the picture was taken changed it.
+    bench.until(&mut view, "the file's history", &|v| {
+        !rows(v).iter().any(|row| row.contains("Reading…"))
+    });
     let before = rows(&view);
 
     // The link drops: the window stays as it was, marked stale.

@@ -12688,6 +12688,9 @@ old window's words and wash. Where it stands and its rows are in `layouts::Stand
 `Save` (1.107), so a restart and a saved layout keep them. The sidebar runs to the window's foot
 beside a pane under the file. Still missing: putting the pane's tabs in another order.
 
+Desktop's `desktop_state_window_keeps_its_place_across_a_slow_reconnect` waits for the Timeline
+before it takes its picture: an answer that came between that and the dropped link failed it.
+
 ## 2027-01-02: A plan's answers on their card in a state window (#134)
 
 Pictures of the same plan in both windows showed the state window had a strip of its own across

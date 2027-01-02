@@ -3673,3 +3673,32 @@ fn find_in_a_state_window_looks_through_the_comments_list() {
     settle(&mut core, &mut [&mut a]);
     assert!(a.grid.text().contains("1 of 1"), "{}", a.grid.text());
 }
+
+/// The project's pictures open over a pane under its file too, where the window is narrow.
+#[test]
+fn a_narrow_state_windows_reply_lists_the_projects_pictures() {
+    let (dir, mut core) = in_view();
+    std::fs::create_dir(dir.path().join("figures")).unwrap();
+    std::fs::write(dir.path().join("figures/rain map.png"), picture_bytes()).unwrap();
+    for cell in [None, Some((10, 28))] {
+        let minor = cellix_wire::MINOR;
+        let mut a = StateClient::attach_with_cell(&mut core, (64, 34), minor, cell);
+        settle(&mut core, &mut [&mut a]);
+        if !a.grid.text().contains("2 of yours") && !a.grid.text().contains("1 of yours") {
+            let window = &mut a.state.window;
+            let show = cellix_input::Command::ShowComments;
+            let out = window.command(&mut a.state.replica, show, &*a.measure);
+            a.out(out.unwrap());
+            settle(&mut core, &mut [&mut a]);
+        }
+        press_word(&mut a, "Say which one.");
+        settle(&mut core, &mut [&mut a]);
+        press_word(&mut a, "Reply");
+        a.typed("See");
+        picture_menu(&mut a);
+        press_word(&mut a, "From This Project");
+        settle_until(&mut core, &mut [&mut a], |c| {
+            c[0].grid.text().contains("rain map.png")
+        });
+    }
+}
