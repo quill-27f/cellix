@@ -3462,6 +3462,75 @@ fn open_on_the_console(before_attach: &str) {
     app.tabs[0].client.disconnect();
 }
 
+/// A workspace whose first data is larger than 32 KiB compressed stays open on a Vitrine
+/// console: that message came without its end, which was sent with the next, and Desktop
+/// dropped the workspace the moment it had opened (0.42.0 and 0.42.1). Dropped for another
+/// reason, Retry brings it back through the console, waiting for its last connection to let
+/// go, where it said that rejoining needs SSH, or that the console was in use.
+#[cfg(all(unix, feature = "cli-smoke"))]
+#[test]
+fn a_large_workspace_stays_open_on_a_console_and_retry_brings_it_back() {
+    use std::time::{Duration, Instant};
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let project = dir.join("dev/maven");
+    std::fs::create_dir_all(&project).unwrap();
+    let mut x = 0x9e37_79b9_7f4a_7c15_u64;
+    for _ in 0..4000 {
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        std::fs::write(project.join(format!("{x:016x}.txt")), "").unwrap();
+    }
+    let bin = console_guest(dir, "");
+    let _served = Served::new(&bin, &[&project])
+        .env("HOME", dir)
+        .env("XDG_CACHE_HOME", dir.join("cache"));
+    let entry = Bookmark {
+        name: "maven".into(),
+        space: "Personal".into(),
+        kind: Kind::Vitrine,
+        host: "Test guest".into(),
+        directory: project.display().to_string(),
+        keepalive: None,
+    };
+    let ctx = Context::default();
+    let mut app = Desktop::load(dir.join("desktop.json"), &ctx).unwrap();
+    app.open(entry, None);
+    for round in ["opened", "retried"] {
+        let deadline = Instant::now() + Duration::from_secs(40);
+        let (mut pressed, mut told) = (false, false);
+        let waiting_since = Instant::now();
+        let mut live = None;
+        // Up, and still up two seconds on.
+        while live.is_none_or(|at: Instant| at.elapsed() < Duration::from_secs(2)) {
+            say_what_waits(&app, dir, waiting_since, &mut told);
+            let words = painted(&mut app, &ctx, vec![]);
+            if !pressed && let Some((_, pos)) = words.iter().find(|(t, _)| t == "Start Cellix") {
+                press(&mut app, &ctx, *pos);
+                pressed = true;
+            }
+            let client = &app.tabs[0].client;
+            assert!(
+                Instant::now() < deadline
+                    && !matches!(client.connection_state(), recovery::State::Blocked(_))
+                    && (live.is_none() || client.live()),
+                "{round}: {} {words:?}",
+                client.diagnostics()
+            );
+            if client.live() {
+                live.get_or_insert_with(Instant::now);
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(pressed, "{round} on the console");
+        app.tabs[0].client.disconnect();
+        if round == "opened" {
+            app.tabs[0].client.retry();
+        }
+    }
+}
+
 #[cfg(all(unix, feature = "cli-smoke"))]
 #[test]
 fn bare_prompt_starts_the_workspace_on_the_console_without_a_legacy_launch() {

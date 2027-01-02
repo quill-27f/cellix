@@ -1181,7 +1181,23 @@ impl Recovery {
         // One explicit check of the pin. After another refusal leave the
         // folder action in view instead of offering the same loop again.
         self.retried_identity = self.ssh_server_stopped();
+        if self.came_over_a_console() {
+            self.record("it goes back through the console");
+            self.identity = None;
+            self.brokerless = false;
+        }
         self.start(false)
+    }
+
+    /// This workspace was opened by a line typed on its guest's console, and nothing else of
+    /// the guest's is up. A console can't be asked for a server by its identity, which needs a
+    /// way to run commands: Retry said so, and a workspace that had dropped couldn't be brought
+    /// back with it (0.42.1). The folder's own running server is joined, as at launch.
+    fn came_over_a_console(&self) -> bool {
+        !self.sharing
+            && matches!(&self.profile, Profile::Vitrine { picker: false, directory, .. }
+                if !directory.trim().is_empty())
+            && (self.console_launched || self.state == State::Blocked(Failure::CommandUnavailable))
     }
 
     pub fn disconnect(&mut self) -> Option<Action> {
@@ -2305,6 +2321,42 @@ mod tests {
             assert!(details.contains("Downloading") && details.contains(r.state().label()));
             assert!(!details.contains("private prompt"));
         }
+    }
+
+    /// A workspace on a console that drops goes back through the console on Retry, rather than
+    /// say that rejoining needs SSH; one opened by command keeps asking for its own server.
+    #[test]
+    fn a_dropped_console_workspace_retries_through_the_console() {
+        let profile = Profile::Vitrine {
+            picker: false,
+            machine: "Linux".into(),
+            keepalive: 15,
+            directory: "/home/ws/dev/maven".into(),
+            theme: "auto".into(),
+        };
+        let mut r = Recovery::new(profile.clone(), None);
+        let (old, _) = launch(r.connect());
+        r.received(old, &osc("console"));
+        r.console_launch().unwrap();
+        r.received(old, &ready());
+        assert_eq!(r.identity(), Some(TOKEN));
+        r.terminated(old, -1);
+        assert!(matches!(r.state(), State::Blocked(_)));
+        let (fresh, cmd) = launch(r.retry());
+        assert!(cmd.get_args().any(|a| a == "workspace"));
+        r.received(fresh, &osc("console"));
+        assert_eq!(r.state(), State::Console);
+        assert!(r.console_launch().is_some());
+        r.received(fresh, &ready());
+        assert_eq!(r.identity(), Some(TOKEN), "the same server");
+
+        let mut r = Recovery::new(profile, Some(TOKEN.into()));
+        let (old, _) = launch(r.connect());
+        r.received(old, &ready());
+        r.terminated(old, 1);
+        let (_, cmd) = launch(r.retry());
+        assert!(cmd.get_args().any(|a| a == "attach"), "{cmd:?}");
+        assert_eq!(r.identity(), Some(TOKEN));
     }
 
     #[test]

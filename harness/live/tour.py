@@ -1285,6 +1285,18 @@ def workspaces(scratch):
     # shell when focus follows the first switch.
     shoot("102-stopped-card", [["until", "stopped"], ["click", *FOOT("notes")],
                                 ["wait", 1.0]], CODE_FILE, size="150x44", **space)
+    # Several stopped: all come back or close with one press. In a cache of its own, so the
+    # bar's tiles above stay the four they are.
+    apart = tempfile.mkdtemp(prefix="cx")
+    several = {"cwd": others["notes"], "env": {**space["env"], "XDG_CACHE_HOME": apart}}
+    shown = ["102-stopped-several", "102-stopped-several-light", "102-stopped-several-narrow"]
+    shoot("w0-several", [*terminal, ["keys", "echo building the index\r"], ["wait", 0.5], *claude],
+          expect="stand-in", setup_for=shown, **several)
+    subprocess.run(["pkill", "-9", "-f", apart])
+    for name, size, look in zip(shown, ["150x44", "150x44", "90x40"], [{}, {"background": "eff1f5"}, {}]):
+        shoot(name, [["until", "Close All"], ["wait", 0.6]], size=size, **look, **several)
+    subprocess.run(["pkill", "-9", "-f", apart])
+    shutil.rmtree(apart, ignore_errors=True)
     # Started at home, nothing is open yet: what's running comes first.
     shoot("103-running-here", [["wait", 1.0]], cwd=HOME, size="150x44", **space)
     lingering = {"env": {**space["env"], "CELLIX_LOGOUT_STOPS": "1"}}

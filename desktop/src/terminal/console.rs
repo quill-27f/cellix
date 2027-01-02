@@ -15,6 +15,9 @@ use std::{
 pub(super) struct Console {
     bridge: Rc<RefCell<Option<Bridge>>>,
     held: Rc<RefCell<Weak<()>>>,
+    /// The lease of a console this let go of, until its helper has put the guest's terminal
+    /// back and the connection has ended.
+    closing: Rc<RefCell<Weak<()>>>,
     /// The ways to this guest's loopback, one set for the physical console and not one a
     /// workspace: every workspace on the guest shares the door and its page-connection slots.
     ports: Rc<RefCell<Option<Ports>>>,
@@ -100,6 +103,12 @@ impl Console {
         let lease = Arc::new(());
         *held = Arc::downgrade(&lease);
         Some(lease)
+    }
+
+    /// The console is held only by this Desktop's own last connection, on its way out: it's free
+    /// within `shutdown`'s limits, so what wants it waits rather than hear it's in use.
+    pub(super) fn letting_go(&self) -> bool {
+        self.closing.borrow().upgrade().is_some()
     }
 
     /// This console's door to the guest's loopback, made by the first workspace that asks and
@@ -578,6 +587,9 @@ impl Drop for Channel {
             // the bridge is not borrowed, as their ends look at it.
             self.console.ports.borrow_mut().take();
             self.console.carries.set(false);
+            if let Some(lease) = &pty.lease {
+                *self.console.closing.borrow_mut() = Arc::downgrade(lease);
+            }
             // Restore the guest tty before detaching Vitrine. Never wait for
             // the guest on the UI thread, or kill a sibling's transport.
             thread::spawn(move || shutdown(pty));
@@ -643,9 +655,23 @@ fn shutdown(mut pty: Pty) {
         match pty.output.recv_timeout(left) {
             Ok(Output::Data(data)) => {
                 if scan.feed(&data) {
-                    return;
+                    break;
                 }
             }
+            Ok(Output::Exit(_)) => {
+                pty.ended = true;
+                return;
+            }
+            Err(_) => break,
+        }
+    }
+    // The lease goes with the connection: Vitrine gives one client the console, and the next
+    // is told it's in use until this one has ended.
+    let _ = pty.killer.kill();
+    let until = Instant::now() + Duration::from_secs(1);
+    while let Some(left) = until.checked_duration_since(Instant::now()) {
+        match pty.output.recv_timeout(left) {
+            Ok(Output::Data(_)) => {}
             Ok(Output::Exit(_)) => {
                 pty.ended = true;
                 return;

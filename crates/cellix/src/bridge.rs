@@ -246,6 +246,7 @@ fn relay(
         }
     };
     let code = ending(&reached.said).unwrap_or(DETACHED);
+    std::thread::spawn(crate::cargo_copy::bring_up);
     if output
         .write_all(&reached.answer)
         .and_then(|()| output.flush())

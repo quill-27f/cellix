@@ -338,7 +338,7 @@ pub fn read<R: Read>(r: &mut R) -> io::Result<Incoming> {
     read_with(r, None)
 }
 
-fn read_with<R: Read>(r: &mut R, decoder: Option<&mut Decoder>) -> io::Result<Incoming> {
+fn read_with<R: Read>(r: &mut R, mut decoder: Option<&mut Decoder>) -> io::Result<Incoming> {
     loop {
         let mut head = [0; 5];
         r.read_exact(&mut head)?;
@@ -353,9 +353,12 @@ fn read_with<R: Read>(r: &mut R, decoder: Option<&mut Decoder>) -> io::Result<In
             frame::DEFLATED => return Ok(Incoming::Msg(inflate(&payload)?)),
             frame::BYTES => return Ok(Incoming::Bytes(payload)),
             frame::GRID => {
-                let reader =
-                    decoder.ok_or_else(|| invalid("a grid stream needs its connection decoder"))?;
-                return Ok(Incoming::Msg(reader.expand(&payload)?));
+                let reader = (decoder.as_deref_mut())
+                    .ok_or_else(|| invalid("a grid stream needs its connection decoder"))?;
+                reader.expand(&payload)?;
+                if let Some(bytes) = reader.next_ready() {
+                    return Ok(Incoming::Msg(bytes));
+                }
             }
             _ => continue,
         }

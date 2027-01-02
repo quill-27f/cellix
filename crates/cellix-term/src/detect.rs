@@ -202,11 +202,11 @@ fn read_answers(
     // tmux answers device attributes at once, but the terminal outside answers through it a
     // round trip later, so that answer is waited for too, a little longer.
     let outside = asking == Asking::TmuxPassthrough;
-    let timeout = if outside {
+    let timeout = crate::waits(if outside {
         REPLY_TIMEOUT * 3
     } else {
         REPLY_TIMEOUT
-    };
+    });
     let deadline = Instant::now() + timeout;
     let mut reply = Vec::new();
     let mut buf = [0u8; 256];

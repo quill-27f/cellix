@@ -619,6 +619,9 @@ pub struct Terminal {
     recovery: Recovery,
     console: ConsolePrompt,
     link: console::Console,
+    /// A launch that needs the console while this Desktop's last connection to it is still on
+    /// its way out (`Console::letting_go`).
+    held_back: Option<(u64, Command)>,
     login: Option<crate::credentials::ConsoleLogin>,
     console_starting: bool,
     closing_compass: Option<(std::time::Instant, u8)>,
@@ -780,6 +783,7 @@ impl Terminal {
             recovery,
             console: Default::default(),
             link: Default::default(),
+            held_back: None,
             login: None,
             console_starting: false,
             closing_compass: None,
@@ -1097,8 +1101,16 @@ impl Terminal {
             } => {
                 let mut lease = None;
                 self.login = None;
+                self.held_back = None;
                 if let Some(alias) = self.recovery.console_target() {
+                    // What this workspace had of the console goes first: it's what would be
+                    // found holding it.
+                    self.session = None;
                     lease = self.link.reserve();
+                    if lease.is_none() && self.link.letting_go() {
+                        self.held_back = Some((generation, command));
+                        return;
+                    }
                     if lease.is_some() {
                         self.login = crate::credentials::ConsoleLogin::arm(alias, &mut command);
                     } else {
@@ -1136,6 +1148,7 @@ impl Terminal {
                 )
             }
             Action::Cancel { generation } => {
+                self.held_back.take_if(|(held, _)| *held == generation);
                 if self
                     .session
                     .as_ref()
@@ -2114,6 +2127,16 @@ impl Terminal {
         }
         let action = self.recovery.tick();
         self.act(action);
+        if self.held_back.is_some() {
+            if self.link.letting_go() {
+                ctx.request_repaint_after(Duration::from_millis(50));
+            } else if let Some((generation, command)) = self.held_back.take() {
+                self.act(Some(Action::Launch {
+                    generation,
+                    command,
+                }));
+            }
+        }
         match self.recovery.pages_blocked() {
             Some(why) if !self.told_pages && self.warning.is_none() => {
                 self.warning = Some(why);

@@ -16309,6 +16309,17 @@ impl App {
         self.resume_word(session) == Word::Resumes
     }
 
+    /// Whether `session` is a helper another agent started, whose turn is over.
+    fn helper_done(&self, session: &Session) -> bool {
+        (session.member.as_ref()).is_some_and(|m| m.parent.is_some())
+            && (self
+                .dock
+                .sessions
+                .iter()
+                .position(|s| std::ptr::eq(s, session)))
+            .is_some_and(|index| matches!(self.doing(index), crate::team_core::Doing::Done(_)))
+    }
+
     /// `resumes_after_stop`, with a word of what resumes it that's there but can't be read
     /// told apart from none: only none says it resumes nothing.
     fn resume_word(&self, session: &Session) -> Word {
@@ -16318,6 +16329,11 @@ impl App {
         // One on another machine runs on there: its tab comes back to reconnect to it.
         if session.away().is_some() {
             return Word::Resumes;
+        }
+        // A helper that had finished has told its starter what it found: kept, each came back
+        // as a stopped tab at every opening, to be closed one by one.
+        if self.helper_done(session) {
+            return Word::Not;
         }
         let Some(socket) = session.socket() else {
             return Word::Not;
@@ -16793,6 +16809,7 @@ impl App {
                     })
                 })
         });
+        self.leave_lost_helpers(&mut stopped);
         self.find_conversations(&mut stopped);
         let mut first = None;
         for record in stopped {
@@ -16823,6 +16840,48 @@ impl App {
             }
         }
         first
+    }
+
+    /// Takes out of `stopped` the helpers whose starter is neither running here nor kept to
+    /// resume: nobody waits for them, and each came back as a stopped tab at every opening.
+    /// Their records stay for `HELPER_KEPT`, then go. One that may still run somewhere, or
+    /// that was meant to outlive its starter and stopped lately, still has its card.
+    fn leave_lost_helpers(&self, stopped: &mut Vec<crate::hold::Stopped>) {
+        // What each that's here goes by: its own key, and the ones it was resumed from.
+        let mut here: Vec<String> = Vec::new();
+        let mut add = |key: Option<String>, member: Option<&crate::hold::Member>| {
+            here.extend(key);
+            here.extend(member.into_iter().flat_map(|m| m.formerly.iter().cloned()));
+        };
+        for session in &self.dock.sessions {
+            add(Some(session.tab_key()), session.member.as_ref());
+        }
+        for record in stopped.iter() {
+            add(record.key(), record.member().as_ref());
+        }
+        let now = std::time::SystemTime::now();
+        stopped.retain(|record| {
+            let Some(member) = record.member() else {
+                return true;
+            };
+            if member.parent.is_none()
+                || member.away.is_some()
+                || record.unsure
+                || record.moving.is_some()
+                || (member.parent_key.as_ref()).is_some_and(|key| here.contains(key))
+                || (member.under.as_ref()).is_some_and(|key| here.contains(key))
+            {
+                return true;
+            }
+            let age = (record.ended).and_then(|at| now.duration_since(at).ok());
+            if member.outlive && age.is_none_or(|age| age < OUTLIVED_SHOWN) {
+                return true;
+            }
+            if age.is_some_and(|age| age > HELPER_KEPT) {
+                record.forget();
+            }
+            false
+        });
     }
 
     /// Picks up what the last Cellix here left running, in tabs of the side pane.
@@ -17474,6 +17533,7 @@ impl App {
                 "Start All Again"
             };
             buttons.push((label, Revive::All));
+            buttons.push(("Close All", Revive::CloseAll));
         }
         Some((title, detail, buttons))
     }
@@ -17519,6 +17579,12 @@ impl App {
             let count = self.revive_all();
             let what = if count == 1 { "session" } else { "sessions" };
             self.say(format!("Resumed {count} {what}"));
+            return;
+        }
+        if choice == Revive::CloseAll {
+            let count = self.revive_each(Revive::Close);
+            let what = if count == 1 { "session" } else { "sessions" };
+            self.say(format!("Closed {count} stopped {what}"));
             return;
         }
         let Some(index) = self.dock.active else {
@@ -17824,9 +17890,18 @@ impl App {
     /// Resumes everything here that stopped without finishing, or starts it again where it
     /// can't be resumed. Returns how many.
     pub fn revive_all(&mut self) -> usize {
+        self.revive_each(Revive::Resume)
+    }
+
+    /// Does `choice` to each that stopped here and isn't thought to run anywhere.
+    fn revive_each(&mut self, choice: Revive) -> usize {
         let mut count = 0;
-        let all =
-            |s: &Session| (s.stopped.as_ref()).is_some_and(|r| r.moving.is_none() && !r.unsure);
+        // What a tab only shows of another machine didn't stop, so it isn't closed with those.
+        let all = |s: &Session| {
+            (s.stopped.as_ref()).is_some_and(|r| {
+                r.moving.is_none() && !r.unsure && !(choice == Revive::Close && away_record(r))
+            })
+        };
         // Each once: one that looks again and isn't resumed stays, its card saying why.
         let keys: Vec<String> = (self.dock.sessions.iter())
             .filter(|s| all(s))
@@ -17836,7 +17911,7 @@ impl App {
             let Some(index) = (self.dock.sessions.iter()).position(|s| s.tab_key() == key) else {
                 continue;
             };
-            if self.revive_at(index, Revive::Resume) {
+            if self.revive_at(index, choice) {
                 count += 1;
             }
         }
@@ -36515,7 +36590,14 @@ enum Revive {
     Close,
     /// Every session here that stopped, resumed at once rather than tab by tab.
     All,
+    /// Every one of them closed at once.
+    CloseAll,
 }
+
+/// How long a stopped helper's record is kept once its starter is gone.
+const HELPER_KEPT: std::time::Duration = std::time::Duration::from_secs(30 * 24 * 60 * 60);
+/// How long one meant to outlive its starter still has its card after it stopped.
+const OUTLIVED_SHOWN: std::time::Duration = std::time::Duration::from_secs(24 * 60 * 60);
 
 /// The word `cellix setup` takes for an agent, by its program.
 fn setup_word(program: &str) -> &str {
@@ -51296,6 +51378,53 @@ chmod +x terminal-browser"#,
         let _ = fs::remove_dir_all(&folder);
     }
 
+    /// Stop and Quit keeps a helper to resume only where it was still at work: one that had
+    /// finished came back as a stopped tab at the next opening. The person's own agent is kept
+    /// either way.
+    #[test]
+    #[cfg(unix)]
+    fn stop_and_quit_keeps_no_helper_that_had_finished() {
+        use cellix_agent::AgentState::{Idle, Working};
+        for (parent, state, kept) in [
+            (Some("claude-1"), Idle, false),
+            (Some("claude-1"), Working, true),
+            (None, Idle, true),
+        ] {
+            let (dir, mut app) = project();
+            let member = serde_json::json!({
+                "name": "helper", "kind": "codex", "parent": parent, "outlive": true,
+            });
+            let job = crate::hold::Job {
+                name: "Codex".to_string(),
+                argv: vec!["codex".to_string()],
+                env: Vec::new(),
+                folder: dir.path().to_path_buf(),
+                size: (80, 24),
+                pixels: (0, 0),
+                member: Some(serde_json::from_value(member).unwrap()),
+            };
+            let _heard = current_host(dir.path(), "8-8", &job, None);
+            let folder = crate::hold::folder_of(dir.path());
+            let word = serde_json::json!({"agent": "Codex", "session": "abc-123"});
+            fs::write(folder.join("8-8.agent"), word.to_string()).unwrap();
+            app.rejoin_sessions();
+            assert_eq!(app.dock.sessions.len(), 1);
+            app.serve(Request::Agent(cellix_agent::AgentEvent {
+                name: "helper".into(),
+                ..agent(state, "")
+            }));
+            app.keep_running = false;
+            app.stop_confirmed = true;
+            app.stop_for_quit();
+            assert_eq!(
+                folder.join("stopped/8-8.agent").is_file(),
+                kept,
+                "{parent:?} {state:?}"
+            );
+            let _ = fs::remove_dir_all(&folder);
+        }
+    }
+
     /// An agent brought back keeps the name other agents reach it by and what it is to them:
     /// its starter, and that it outlives it. A resume started it as a new member, so after a
     /// restart its row said only its title and its helpers stood under no one (#199).
@@ -51504,6 +51633,76 @@ chmod +x terminal-browser"#,
             started.iter().any(|t| t.contains("--resume two-2")),
             "{started:?}"
         );
+        let _ = fs::remove_dir_all(crate::hold::folder_of(dir.path()));
+    }
+
+    /// Makes the record `notes` a helper's, started by the session kept as `starter`.
+    #[cfg(unix)]
+    fn helper_of(notes: &Path, name: &str, starter: &str, outlive: bool) {
+        let mut job: Value = serde_json::from_slice(&fs::read(notes).unwrap()).unwrap();
+        job["member"] = serde_json::json!({
+            "name": name, "kind": "claude", "parent": "claude-1", "outlive": outlive,
+            "parent_key": starter,
+        });
+        fs::write(notes, job.to_string()).unwrap();
+    }
+
+    /// Helpers whose starter is gone came back as stopped tabs at every opening, each to be
+    /// closed by itself. They don't, while the person's own agent does, and so does a helper
+    /// whose starter is here to be resumed with it. A lost one's record goes after a month.
+    #[test]
+    #[cfg(unix)]
+    fn a_stopped_helper_comes_back_only_with_the_agent_that_started_it() {
+        let (dir, mut app) = project();
+        let own = left_stopped(dir.path(), "Codex", "mine\r\n", Some("own-1"));
+        let lost = left_stopped(dir.path(), "Claude Code", "done\r\n", Some("lost-1"));
+        helper_of(&lost, "claude-lost", "9-gone", false);
+        let old = left_stopped(dir.path(), "Gemini CLI", "done\r\n", Some("old-1"));
+        helper_of(&old, "gemini-old", "9-gone", true);
+        let long_ago = std::time::SystemTime::now() - HELPER_KEPT - OUTLIVED_SHOWN;
+        (fs::File::options()
+            .write(true)
+            .open(old.with_extension("log"))
+            .unwrap())
+        .set_modified(long_ago)
+        .unwrap();
+        let lately = left_stopped(dir.path(), "OpenCode", "on it\r\n", Some("late-1"));
+        helper_of(&lately, "open-lately", "9-gone", true);
+        let key = own.file_stem().unwrap().to_str().unwrap();
+        let with = left_stopped(dir.path(), "Kiro", "on it\r\n", Some("with-1"));
+        helper_of(&with, "kiro-with", key, false);
+
+        app.rejoin_sessions();
+        let mut here: Vec<&str> = (app.dock.sessions.iter())
+            .map(|s| s.stopped.as_ref().unwrap().job.name.as_str())
+            .collect();
+        here.sort_unstable();
+        assert_eq!(here, ["Codex", "Kiro", "OpenCode"]);
+        assert!(lost.exists(), "its record is kept for a while");
+        assert!(!old.exists() && !old.with_extension("log").exists());
+        let _ = fs::remove_dir_all(crate::hold::folder_of(dir.path()));
+    }
+
+    /// Everything that stopped is closed with one press too, its records with it, but for one
+    /// that may still be running.
+    #[test]
+    #[cfg(unix)]
+    fn every_stopped_tab_closes_with_one_press() {
+        let (dir, mut app) = project();
+        let first = left_stopped(dir.path(), "Codex", "first\r\n", Some("one-1"));
+        let second = left_stopped(dir.path(), "Claude Code", "second\r\n", Some("two-2"));
+        let unsure = left_stopped(dir.path(), "Gemini CLI", "third\r\n", Some("three-3"));
+        asked_to_stop(&unsure, "itstoken");
+        app.rejoin_sessions();
+        assert_eq!((app.stopped_count(), app.dock.sessions.len()), (2, 3));
+        let front = (app.dock.sessions.iter()).position(|s| !s.stopped.as_ref().unwrap().unsure);
+        app.dock.active = front;
+        let (x, y) = find(&screen(&app), "[Close All]");
+        app.handle(mouse(MouseKind::Left, x, y));
+        assert_eq!((app.stopped_count(), app.dock.sessions.len()), (0, 1));
+        assert!(!first.exists() && !second.exists() && unsure.exists());
+        let text = screen(&app).text();
+        assert!(text.contains("Closed 2 stopped sessions"), "{text}");
         let _ = fs::remove_dir_all(crate::hold::folder_of(dir.path()));
     }
 

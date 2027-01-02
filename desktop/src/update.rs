@@ -557,7 +557,43 @@ fn upgrade_cask(brew: &Path, url: &str, hash: &str, gate: &Gate) -> io::Result<(
     // Homebrew owns the installation and enforces the validated cask hash.
     // Never fall back to replacing a managed app directly.
     call(&["upgrade", "--cask", CASK])?;
+    upgrade_formula(brew);
     Ok(())
+}
+
+/// The command-line Cellix is a Homebrew package of its own, beside the app's. Left behind, the
+/// next `brew upgrade` offered the version Desktop had just updated to. Only where it's
+/// installed from the same tap; one that can't be upgraded now is left for `brew upgrade`, as
+/// the app itself is updated by then.
+#[cfg(target_os = "macos")]
+fn upgrade_formula(brew: &Path) {
+    use std::process::{Command, Stdio};
+    const FORMULA: &str = "quill-27f/tap/cellix";
+    let call = |args: &[&str]| {
+        Command::new(brew)
+            .args(args)
+            .current_dir("/")
+            .env("HOMEBREW_NO_AUTO_UPDATE", "1")
+            .env("NONINTERACTIVE", "1")
+            .stdin(Stdio::null())
+            .output()
+            .ok()
+            .filter(|out| out.status.success())
+            .map(|out| out.stdout)
+    };
+    let info = call(&["info", "--formula", "--json=v2", FORMULA])
+        .and_then(|out| serde_json::from_slice::<serde_json::Value>(&out).ok());
+    let installed = info.is_some_and(|info| {
+        let formula = &info["formulae"][0];
+        formula["tap"] == "quill-27f/tap"
+            && formula["installed"]
+                .as_array()
+                .is_some_and(|i| !i.is_empty())
+            && formula["pinned"] != true
+    });
+    if installed {
+        let _ = call(&["upgrade", "--formula", FORMULA]);
+    }
 }
 
 fn installed_version(exe: &Path, expected: &Version) -> io::Result<bool> {
@@ -826,6 +862,46 @@ esac
         assert!(!applied.exists());
         upgrade_cask(&brew, "release", "expected", &gate).unwrap();
         assert!(applied.exists());
+    }
+
+    /// Desktop's update left Homebrew's command-line Cellix behind, so the next `brew upgrade`
+    /// offered the same version again. Updated with the app where it's installed from the same
+    /// tap and not pinned, and whatever comes of it, the app's own update stands.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn homebrews_command_line_cellix_is_upgraded_with_the_app() {
+        use std::os::unix::fs::PermissionsExt;
+        let installed = r#"[{"version":"0.34.0"}]"#;
+        for (tap, kept, pinned, ends, asked) in [
+            ("quill-27f/tap", installed, false, 0, true),
+            ("quill-27f/tap", installed, false, 1, true),
+            ("quill-27f/tap", "[]", false, 0, false),
+            ("quill-27f/tap", installed, true, 0, false),
+            ("someone/tap", installed, false, 0, false),
+        ] {
+            let temp = tempfile::tempdir().unwrap();
+            let brew = temp.path().join("brew");
+            let script = r#"#!/bin/sh
+case "$1 $2" in
+  "info --cask") echo '{"casks":[{"token":"cellix-desktop","tap":"quill-27f/tap","url":"release","sha256":"expected","installed":"0.34.0"}]}' ;;
+  "info --formula") echo '{"formulae":[{"tap":"TAP","pinned":PINNED,"installed":KEPT}]}' ;;
+  upgrade*) echo "$*" >> "$(dirname "$0")/upgraded"; [ "$2" = --cask ] || exit ENDS ;;
+esac
+"#
+            .replace("TAP", tap)
+            .replace("PINNED", &pinned.to_string())
+            .replace("KEPT", kept)
+            .replace("ENDS", &ends.to_string());
+            fs::write(&brew, script).unwrap();
+            fs::set_permissions(&brew, fs::Permissions::from_mode(0o700)).unwrap();
+            upgrade_cask(&brew, "release", "expected", &Gate::default()).unwrap();
+            let calls = fs::read_to_string(temp.path().join("upgraded")).unwrap();
+            let mut want = "upgrade --cask quill-27f/tap/cellix-desktop\n".to_string();
+            if asked {
+                want += "upgrade --formula quill-27f/tap/cellix\n";
+            }
+            assert_eq!(calls, want, "{tap} {kept} {pinned}");
+        }
     }
 }
 

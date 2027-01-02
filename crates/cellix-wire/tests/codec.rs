@@ -787,6 +787,99 @@ fn a_grid_stream_reads_each_update_without_waiting_for_the_next() {
     }
 }
 
+/// Words that don't compress away, `size` bytes of them.
+fn noise(size: usize) -> String {
+    let mut x = size as u64 | 1;
+    let letter = |_| {
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        char::from(b"abcdefghijklmnopqrstuvwxyz ,.{}()"[(x % 33) as usize])
+    };
+    (0..size).map(letter).collect()
+}
+
+fn spliced(seq: u64, insert: String) -> ServerMsg {
+    use cellix_wire::state::{Change, Delta};
+    ServerMsg::Delta(Delta {
+        epoch: 1,
+        base: seq,
+        seq: seq + 1,
+        through: seq,
+        changes: vec![Change::Splice {
+            id: 17,
+            from: seq,
+            to: seq + 1,
+            at: 0,
+            remove: 0,
+            lines: 1,
+            insert,
+            by: seq,
+        }],
+    })
+}
+
+/// A message that takes over 32 KiB compressed ended with the next one's chunk: the reader
+/// refused it and hung up, so a remote workspace whose first data was that large closed the
+/// moment it opened (0.42.0 and 0.42.1, over Vitrine and SSH). Each is whole by itself now.
+#[test]
+fn a_large_message_on_the_stream_is_whole_by_itself() {
+    let mut encoder = cellix_wire::Encoder::default();
+    let mut decoder = cellix_wire::Decoder::default();
+    encoder.enable_grid_history();
+    let mut large = 0;
+    for (seq, size) in (1_000..1_000_000).step_by(20_011).enumerate() {
+        let msg = spliced(seq as u64, noise(size));
+        let mut bytes = vec![];
+        encoder.write(&mut bytes, &msg, true).unwrap();
+        assert_eq!(bytes[0], frame::GRID);
+        assert!(bytes.ends_with(&[0, 0, 255, 255]), "cut short at {size}");
+        large += usize::from(bytes.len() > 32 * 1024);
+        let got = decoder.read(&mut &bytes[..]).unwrap();
+        assert_eq!(got, Incoming::Msg(cellix_wire::encode(&msg).unwrap()));
+    }
+    assert!(large > 20, "{large}");
+}
+
+/// What an earlier Cellix cut short is still read, in order, so a new Desktop opens a workspace
+/// whose server is one: at once where only the flush's mark is missing, and otherwise once the
+/// next message brings its end. One never ended, or cut twice over, is refused.
+#[test]
+fn a_message_an_earlier_cellix_cut_short_is_read_with_the_next() {
+    use flate2::{Compress, Compression, FlushCompress};
+    let msgs: Vec<ServerMsg> = (0..4)
+        .map(|seq| spliced(seq, noise([300, 120_000, 90, 40][seq as usize])))
+        .collect();
+    // How much of the large one's chunk waits for the next: its mark alone, or some of it.
+    for kept_back in [1, 4, 5, 2_000] {
+        let mut stream = Compress::new(Compression::default(), true);
+        let mut left: Vec<u8> = Vec::new();
+        let mut wire = Vec::new();
+        for (i, msg) in msgs.iter().enumerate() {
+            let bytes = cellix_wire::encode(msg).unwrap();
+            let mut chunk = Vec::with_capacity(bytes.len() + 1024);
+            stream
+                .compress_vec(&bytes, &mut chunk, FlushCompress::Sync)
+                .unwrap();
+            let mut payload = (bytes.len() as u32).to_be_bytes().to_vec();
+            payload.append(&mut left);
+            payload.extend(&chunk);
+            if i == 1 {
+                left = payload.split_off(payload.len() - kept_back);
+                assert!(payload.len() > 33 * 1024);
+            }
+            cellix_wire::write_frame(&mut wire, frame::GRID, &payload).unwrap();
+        }
+        let mut decoder = cellix_wire::Decoder::default();
+        let mut from = &wire[..];
+        for msg in &msgs {
+            let got = decoder.read(&mut from).unwrap();
+            assert_eq!(got, Incoming::Msg(cellix_wire::encode(msg).unwrap()));
+        }
+        assert!(decoder.read(&mut from).is_err(), "nothing more came");
+    }
+}
+
 /// On a remote state link a state window's messages and the server's batches each continue
 /// their direction's stream, and arrive as sent: a typed letter's action and its batch take
 /// a few dozen bytes once the stream has seen a few.

@@ -246,7 +246,7 @@ impl App {
                     app.show_state_program(index);
                 }
             }
-            Revive::Browser(_) => app.revive(choice),
+            Revive::Browser(_) | Revive::CloseAll => app.revive(choice),
             _ => _ = app.revive_at(index, choice),
         });
         Ok(())

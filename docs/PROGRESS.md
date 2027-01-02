@@ -12813,3 +12813,29 @@ a tile's close button; one held only where a turn's end was heard before the lis
 front, where Done is as right as Idle; and the two of the first frame had their terminal answer
 too late, where the mouse is in cells and no frame has to wait. Unverified: GitHub's own run of
 this.
+
+## 2027-01-02 · Four faults the person met after 0.42
+
+- **A Vitrine workspace closed the moment it opened, and couldn't be brought back.** A message that
+  takes over 32 KiB compressed went out without its flush's end: flate2 1.1.10's `ZlibEncoder`
+  flushes once, and with zlib-rs that stops when its buffer is full. The reader refuses a chunk
+  with no end. Before 0.42 no message on that stream was so large; a state window's first is.
+  The console's own log of the three last openings had each cut there. SSH links take the same
+  path. The writer now flushes until zlib says it's done, whichever flate2 is built, and the
+  reader takes an older server's cut message, its rest coming with the next.
+- Retry then asked for the workspace's server by its identity, which a console can't do, and said
+  it needed SSH. It goes back through the console, as at launch, and a console this Desktop is
+  still letting go of is waited for rather than called in use.
+- **Helpers that had finished came back as stopped tabs at every restart.** A helper is brought back
+  only with the agent that started it, one that had finished isn't kept, and the stopped card has
+  Close All.
+- **`brew upgrade` upgraded again after Desktop's own update.** Desktop upgraded its cask only; the
+  command-line formula goes up with it, unless it's pinned.
+- **`cargo install` built the same version again on a remote machine.** The copy Desktop installs
+  there brings cargo's older copy and its records up to itself (`cargo_copy.rs`).
+
+The two first-frame tests that still failed on GitHub's Mac in 0.42.1 gave their terminal longer to
+answer, but the first questions' own wait, 250 ms, didn't follow that (`cellix_term::waits`). It does
+now, in a debug build only.
+
+Unverified: the person's own Vitrine machine, which isn't opened without their word.

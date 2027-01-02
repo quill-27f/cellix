@@ -14,6 +14,8 @@ pub mod broker;
 #[cfg(unix)]
 mod browser_socket;
 mod card_page;
+#[cfg(unix)]
+mod cargo_copy;
 mod clash;
 mod client;
 mod clock;

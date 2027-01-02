@@ -30928,6 +30928,69 @@
     "passes": true
   },
   {
+    "id": "wire-large-stream-whole",
+    "milestone": 17,
+    "title": "A remote workspace whose first data is large opens: each message on the stream is whole by itself",
+    "test": "a_large_message_on_the_stream_is_whole_by_itself",
+    "passes": true
+  },
+  {
+    "id": "wire-cut-stream-read",
+    "milestone": 17,
+    "title": "What an earlier Cellix cut short on the stream is still read, with the message after it",
+    "test": "a_message_an_earlier_cellix_cut_short_is_read_with_the_next",
+    "passes": true
+  },
+  {
+    "id": "desktop-console-stays-and-retries",
+    "milestone": 17,
+    "title": "A large workspace stays open on a Vitrine console, and Retry brings it back through the console",
+    "test": "a_large_workspace_stays_open_on_a_console_and_retry_brings_it_back",
+    "passes": true
+  },
+  {
+    "id": "desktop-console-retry",
+    "milestone": 17,
+    "title": "Retry on a dropped Vitrine console workspace goes back through its console rather than ask for SSH",
+    "test": "a_dropped_console_workspace_retries_through_the_console",
+    "passes": true
+  },
+  {
+    "id": "stopped-helper-with-starter",
+    "milestone": 17,
+    "title": "A stopped helper comes back as a tab only with the agent that started it",
+    "test": "a_stopped_helper_comes_back_only_with_the_agent_that_started_it",
+    "passes": true
+  },
+  {
+    "id": "stopped-close-all",
+    "milestone": 17,
+    "title": "Every stopped tab closes with one press",
+    "test": "every_stopped_tab_closes_with_one_press",
+    "passes": true
+  },
+  {
+    "id": "stop-quit-done-helper",
+    "milestone": 17,
+    "title": "Stop & Quit keeps no helper that had finished",
+    "test": "stop_and_quit_keeps_no_helper_that_had_finished",
+    "passes": true
+  },
+  {
+    "id": "desktop-updates-formula",
+    "milestone": 17,
+    "title": "Desktop's Homebrew update brings the command-line Cellix up with the app",
+    "test": "homebrews_command_line_cellix_is_upgraded_with_the_app",
+    "passes": true
+  },
+  {
+    "id": "desktop-updates-cargo-copy",
+    "milestone": 17,
+    "title": "The version Desktop installs on a remote machine brings cargo's copy and its records up too",
+    "test": "cargos_copy_follows_the_version_desktop_installed",
+    "passes": true
+  },
+  {
     "id": "state-pane-left",
     "milestone": 17,
     "title": "Settings' Side pane on Left puts a state window's side pane first, hidden from the window's corner (#134)",

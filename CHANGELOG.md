@@ -4,6 +4,17 @@ All notable changes to Cellix. Versions follow semver; each one is on the [relea
 
 ## [Unreleased]
 
+## [0.42.2] - 2027-01-02
+
+Update Desktop first: it can open a workspace whose server is still 0.42.0 or 0.42.1. Save your notebooks and let running cells finish before restarting your workspace servers.
+
+### Fixed
+- **Vitrine and SSH workspaces stay open.** In 0.42.0 and 0.42.1 a remote workspace could close the moment it opened, when its first data was large.
+- **Retry works on a Vitrine machine without SSH.** It goes back through the console instead of saying that rejoining needs SSH, or that the console is in use when it was Desktop's own last connection.
+- **Finished helpers no longer come back as stopped tabs after a restart.** A helper returns only with the agent that started it, and the stopped card has **Close All**.
+- **Updating Desktop also updates the `cellix` command from Homebrew**, so `brew upgrade` no longer upgrades it again. A pinned formula is left alone.
+- **On a Linux machine you reach with Desktop, the `cellix` from `cargo install` is brought up to the version Desktop installs there**, so cargo doesn't build it again. One pinned to an exact version, or built from a folder or git, is left alone.
+
 ## [0.42.1] - 2027-01-02
 
 Save your notebooks and let running cells finish before restarting your workspace servers to use the update.
