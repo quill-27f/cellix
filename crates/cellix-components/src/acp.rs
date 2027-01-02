@@ -150,16 +150,11 @@ pub fn panel(grid: &mut Grid, talk: Rect, tool: bool, theme: &crate::theme::Them
     panel_with_top(grid, talk, tool, theme, 0.18);
 }
 
-/// A request flush with the program strip must leave its underline clear.
-/// Inset just the paint so a one-row command still fits on both tiers.
-pub(crate) fn request_panel(grid: &mut Grid, talk: Rect, theme: &crate::theme::Theme) {
-    panel_with_top(
-        grid,
-        talk,
-        false,
-        theme,
-        if talk.y == 1 { -0.18 } else { 0.18 },
-    );
+/// A request flush with the program strip, as one that fills its `space` is, must leave the
+/// strip's underline clear. Inset just the paint so a one-row command still fits on both tiers.
+pub(crate) fn request_panel(grid: &mut Grid, talk: Rect, space: Rect, theme: &crate::theme::Theme) {
+    let pad = if talk.y <= space.y { -0.18 } else { 0.18 };
+    panel_with_top(grid, talk, false, theme, pad);
 }
 
 fn panel_with_top(grid: &mut Grid, talk: Rect, tool: bool, theme: &crate::theme::Theme, pad: f32) {
@@ -277,5 +272,28 @@ pub fn cramped_words(command: bool, maxed: bool) -> &'static str {
         (true, true) => "Make the window taller to read the command",
         (false, false) => "Make this pane taller to read what it asks",
         (false, true) => "Make the window taller to read what it asks",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A card that fills the pane starts under its tab row's line, beside the file or under it;
+    /// one with talk above it stands out a little into the row above.
+    #[test]
+    fn a_request_that_fills_the_pane_stays_off_the_tab_rows_line() {
+        let theme = crate::theme::Theme::default();
+        for top in [1, 24] {
+            let space = Rect::new(0, top, 60, 12);
+            for (down, over) in [(0, false), (3, true)] {
+                let mut grid = Grid::new(60, 40, theme.bar);
+                let talk = Rect::new(0, top + down, 60, 12 - down);
+                request_panel(&mut grid, talk, space, &theme);
+                let card = grid.regions()[0].bounds;
+                let row = Bounds::cells(0., f32::from(talk.y), 1., 1.);
+                assert_eq!(card.y < row.y, over, "{top} {down}: {card:?}");
+            }
+        }
     }
 }

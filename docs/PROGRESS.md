@@ -12680,6 +12680,13 @@ The `71-state-track-*` scenes wait for the page rather than the source's marks, 
 - A project opened again with its agent running started with the keyboard in the file, so the first words typed for the agent went into it. A state window now starts in the agent in front, as frames do; a file named at the command line keeps the keyboard (`a_state_windows_first_keys_go_to_the_agent_in_front`, found by the tour's `m1-prompt-keys-reopened`).
 - Scenes corrected for the new window: a question's buttons are painted a row over their cells, so `286` pressed under Stop and Quit; Undo is pressed, as Enter is Cancel where work would go; a helper's row opens its own tab; To-dos leaves a proposal in view. `term.py` now keeps a failed scene's whole screen, and the input trace says where a press landed.
 
+## 2027-01-02: The spacing baseline for the state route, and a card off the tab row (#472)
+
+Every new spacing finding of the whole tour (512, in 281 different places) was looked at. One was a
+fault: a permission card filling a pane under the file ran over its tab row's line. It starts under
+it now. The rest are menus over words, selections, formulas, charts and PDF tables, and were
+accepted with `AIR_ACCEPT=1`.
+
 ## 2027-01-02: Words about a withdrawn change are kept in a state window (#563)
 
 Words typed to reject a change were lost when its agent took it back. They now go to that window's
