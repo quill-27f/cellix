@@ -384,6 +384,7 @@ impl App {
                         served: self.language_served(editor),
                         formats: self.language_formats(editor),
                         map: editor.minimap_on && !editor.rendered,
+                        read_only: editor.buffer.read_only,
                     }),
                 }
             })

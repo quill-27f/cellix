@@ -715,7 +715,7 @@ def main():
                         with open(os.path.splitext(shot[1])[0] + ".miss", "w", encoding="utf8") as f:
                             f.write(said())
                         break
-            print(f"{missed[0]}; the screen says: {shown[:400]}", flush=True)
+            print(f"{missed[0]}; the screen says: {shown[:6000]}", flush=True)
             break
     expect_exit = script and script[-1][0] == "exit" and not missed
     if not expect_exit:

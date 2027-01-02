@@ -592,6 +592,9 @@ pub struct Facts {
     /// Its code has a map beside it where there's room (1.107).
     #[serde(default, skip_serializing_if = "is_false")]
     pub map: bool,
+    /// It's read here and never changed: an agent's transcript, a remote doc's copy (1.107).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub read_only: bool,
 }
 
 /// The active document's word count and this window's selection, since 1.89.

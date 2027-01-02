@@ -164,7 +164,9 @@ pub fn input(input: &Input) -> String {
             )
         }
         Input::Text(text) => format!("text of {} chars", text.chars().count()),
-        Input::Mouse { kind, steps, .. } => format!("mouse {kind:?} x{steps}"),
+        Input::Mouse {
+            kind, steps, x, y, ..
+        } => format!("mouse {kind:?} x{steps} at {x:.2},{y:.2}"),
     }
 }
 

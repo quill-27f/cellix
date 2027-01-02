@@ -4677,6 +4677,7 @@ fn golden_facts() -> Vec<Either> {
                             served: true,
                             formats: true,
                             map: true,
+                            read_only: true,
                         }),
                         ..Tab::default()
                     }],
@@ -5214,6 +5215,7 @@ fn a_shell_reads_across_1_13_and_1_16_both_ways() {
                 served: false,
                 formats: false,
                 map: false,
+                read_only: false,
             }),
         }],
         active: Some(7),

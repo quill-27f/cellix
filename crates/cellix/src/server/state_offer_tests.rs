@@ -106,6 +106,43 @@ fn a_state_window_says_to_start_an_agent_before_its_transcript() {
     );
 }
 
+/// An agent's transcript is read and never changed: a state window has no writing tools over
+/// it, as on frames, and typing there changes nothing on screen and says why.
+#[test]
+fn a_state_window_only_reads_a_transcript() {
+    let page = "# Add a refund route\n\nTurn 1\n";
+    let files = [
+        (".cellix/transcripts/claude-s1.md", page),
+        ("notes.md", "# Notes\n\nMine\n"),
+    ];
+    let (_dir, mut core) = core_with(&files);
+    let mut a = StateClient::attach(&mut core, (150, 40));
+    settle_until(&mut core, &mut [&mut a], |c| {
+        c[0].grid.text().contains("Turn 1")
+    });
+    assert!(a.grid.text().contains("Show Source"), "{}", a.grid.text());
+    assert!(!a.grid.row_text(1).contains("Heading"), "{}", a.grid.text());
+    a.typed("E");
+    assert!(
+        a.grid.text().contains("This page is read only here"),
+        "{}",
+        a.grid.text()
+    );
+    settle(&mut core, &mut [&mut a]);
+    let tabs = core.app().state_shell().tabs;
+    let id = (tabs.iter().find(|tab| tab.path.ends_with("claude-s1.md")))
+        .expect("its tab")
+        .id;
+    let kept = core.app().state_buffer(id).unwrap().text();
+    assert_eq!(kept, page);
+    assert!(a.grid.text().contains("Turn 1"));
+    // A page of the person's own has its tools and takes what's typed.
+    a.press_tab("notes.md");
+    settle_until(&mut core, &mut [&mut a], |c| {
+        c[0].grid.row_text(1).contains("Heading")
+    });
+}
+
 /// Once a newer Cellix is installed, a state window's bar offers to restart the server, as on
 /// frames (#116): whole in a wide window, its version and the button in a narrow one, clear of
 /// the words before it, and a press restarts it.

@@ -116,7 +116,9 @@ pub struct Side {
     /// Shown: opened when the shell first lists a program, then as the person chooses.
     pub open: bool,
     /// The shell has listed a program, which opened it once.
-    listed: bool,
+    pub(super) listed: bool,
+    /// A file was named as the window opened, and has the keyboard.
+    pub(crate) file_named: bool,
     /// Columns the person dragged it to.
     pub width: Option<u16>,
     /// Rows the person dragged it to where it stands under the file.
@@ -331,6 +333,20 @@ impl Side {
             .is_none_or(|id| !programs.iter().any(|p| p.id == id))
         {
             self.active = programs.first().map(|p| p.id);
+        }
+    }
+
+    /// As the window comes: with an agent in front of the open pane the keyboard starts there,
+    /// as on frames, so what's typed first never goes into the file. A file named at the
+    /// command line keeps it.
+    pub(super) fn place_keys(&mut self, programs: &[ProgramTab]) {
+        let front = (programs.iter()).find(|p| Some(p.id) == self.active);
+        let agent = front.is_some_and(|p| {
+            let own = !p.shell && !p.browser && !p.task;
+            !p.exited && (own || p.agent.is_some())
+        });
+        if self.open && agent && !self.file_named {
+            self.focused = true;
         }
     }
 

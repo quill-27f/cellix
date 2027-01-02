@@ -30788,6 +30788,27 @@
     "passes": true
   },
   {
+    "id": "corner-card-strip",
+    "milestone": 17,
+    "title": "A corner card shows nothing of itself over its own top line (#134)",
+    "test": "a_corner_card_leaves_no_strip_over_its_top_line",
+    "passes": true
+  },
+  {
+    "id": "state-read-only-page",
+    "milestone": 17,
+    "title": "A state window has no writing tools over a page that is only read, and typing there says why (#134)",
+    "test": "a_state_window_only_reads_a_transcript",
+    "passes": true
+  },
+  {
+    "id": "state-first-keys-agent",
+    "milestone": 17,
+    "title": "A state window opened again starts with the keyboard in the agent in front (#134)",
+    "test": "a_state_windows_first_keys_go_to_the_agent_in_front",
+    "passes": true
+  },
+  {
     "id": "state-pane-left",
     "milestone": 17,
     "title": "Settings' Side pane on Left puts a state window's side pane first, hidden from the window's corner (#134)",

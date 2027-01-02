@@ -12670,6 +12670,12 @@ The `71-state-track-*` scenes wait for the page rather than the source's marks, 
     words and button (`Shell.newer`, 1.107; drawn by `foot::draw_update` in both).
   - Nor did one say that a server ends agents at logout, which is told over SSH: the corner's card does now, with Turn On,
     Copy Command and Not Now. Its command stands in the words rather than in a box of its own.
+  - From the ui-expert's review of these, in both windows: a corner card showed a 5 px strip of itself over its top line; a
+    command at its words' end stood 16 px over its buttons, not 24; and a button under Find's bar stuck out at its right.
 - Tests changed for what the new window shows by design: a change accepted only once read to its end, a server's window that
   takes state and not frames, each window's own file in front, and Review plan before Approve.
 - Left: files copied on the person's computer and pasted over kitty's SSH aren't fetched there as on frames.
+- A state window showed the writing tools over an agent's transcript and let typing show until the server refused it. The server now says which files are only read (`Facts.read_only`), the window keeps the tools off them, and off a plan waiting for its answer, and refuses typing itself (`a_state_window_only_reads_a_transcript`).
+  `a_card_has_a_dialogs_air_round_it` measured from a command's letters, not its box, so it read 30 px where the box stands 24: it counts the box now.
+- A project opened again with its agent running started with the keyboard in the file, so the first words typed for the agent went into it. A state window now starts in the agent in front, as frames do; a file named at the command line keeps the keyboard (`a_state_windows_first_keys_go_to_the_agent_in_front`, found by the tour's `m1-prompt-keys-reopened`).
+- Scenes corrected for the new window: a question's buttons are painted a row over their cells, so `286` pressed under Stop and Quit; Undo is pressed, as Enter is Cancel where work would go; a helper's row opens its own tab; To-dos leaves a proposal in view. `term.py` now keeps a failed scene's whole screen, and the input trace says where a press landed.

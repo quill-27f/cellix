@@ -2193,10 +2193,11 @@ def stop_and_resume(scratch):
     agents = [*command("Open Claude Code"), ["until", "claude (stand-in)"], ["wait", 0.6],
               *command("Open Codex"), ["until", "codex (stand-in)"], ["wait", 1.5]]
     later = ["287-stopped-by-quit", "287-stopped-by-quit-light"]
+    # A question's buttons are painted a row over the cells that hold their words.
     shoot("286-quit-keeps-conversations", [*agents, ["keys", CTRL("q")], ["until", "Stop and Quit"],
                                            ["wait", 0.4]],
           CODE_FILE, size="150x44", setup_for=later, **space,
-          after=[["press", *ON("Stop and Quit", 5, -0.5, -1)], ["exit"]])
+          after=[["click", *ON("Stop and Quit", 5, 0 if CELLS else -1, -1)], ["exit"]])
     # Let the real quit finish saving both conversations. Killing the hosts
     # left the server up, with the old window's question over the new one.
     resumed = [["until", "Stopped when you quit"], ["until", "Resume All"], ["gone", "Stop and Quit"]]
@@ -2263,9 +2264,8 @@ def handoff_scenes(scratch):
     relay, path, other = handoff_machines(scratch)
     cache = tempfile.mkdtemp(prefix="cx")
     space = {"env": {"XDG_CACHE_HOME": cache, "PATH": path}}
-    waiting = [["wait", 1.0], ["run", f"'{binary}' plan PLAN.md >/dev/null 2>&1 &"],
-               ["until", "Approve on…"], ["wait", 0.6]]
-    pending = [*waiting[:2], ["until", "Review plan"], ["wait", 0.5]]
+    pending = [["wait", 1.0], ["run", f"'{binary}' plan PLAN.md >/dev/null 2>&1 &"],
+               ["until", "Review plan"], ["wait", 0.5]]
     ready = [*pending, ["click", *ON("Review plan")], ["until", "Send back"], ["wait", 0.6]]
     feedback = [*ready, ["click", *ON("Send back")], ["until", "What should change?"], ["keys", "Check the filename"], ["wait", 0.5]]
     choose = [*ready, ["click", *ON("Approve on…")], ["until", "gpu-rig"], ["wait", 0.5]]
@@ -2282,13 +2282,10 @@ def handoff_scenes(scratch):
     ]:
         env = {"XDG_CACHE_HOME": tempfile.mkdtemp(prefix="cx"), "PATH": path, "CELLIX_STATE": "on"}
         shoot(name, steps, "src/relay.rs", cwd=relay, size=extra.pop("size", "150x44"), env=env, **extra)
-    shoot("300-plan-run-on", waiting, "src/relay.rs", cwd=relay, size="150x44", **space)
-    menu = [*waiting, ["click", *ON("Approve on…")], ["until", "gpu-rig"], ["wait", 0.4]]
-    shoot("301-plan-run-on-menu", menu, "src/relay.rs", cwd=relay, size="150x44", **space)
-    sent = [*menu, ["click", *ON("build-box", 1, 0, -1)], ["until", "Editing src/relay.rs"],
-            ["until", "build-box · Cl"], ["wait", 0.6]]
+    shoot("300-plan-run-on", ready, "src/relay.rs", cwd=relay, size="150x44", **space)
+    shoot("301-plan-run-on-menu", choose, "src/relay.rs", cwd=relay, size="150x44", **space)
     later = ["303-agent-on-machine-menu", "304-not-connected"]
-    shoot("302-agent-on-machine", sent, "src/relay.rs", cwd=relay, size="150x44",
+    shoot("302-agent-on-machine", receive, "src/relay.rs", cwd=relay, size="150x44",
           setup_for=later, **space)
     shoot("303-agent-on-machine-menu",
           [["wait", 1.0], ["until", "build-box · Cl"], ["right", *ON("build-box · Cl")],
@@ -2545,7 +2542,7 @@ def acp_scenes(scratch):
         ("254-state-acp-restore", [*zoomed, ["resize", 100, 25], ["until", "make check"],
                                    ["click", ["⤡"]], ["until", "⤢"], ["wait", 1.2]], check),
         ("254-state-acp-tip", [*state_edit, ["resize", 100, 14], ["move", ["⤢"]],
-                               ["until", "Maximize pane"]], check),
+                               ["until", "Maximize or"]], check),
         ("254-state-acp-checkpoint", offered, {"env": delayed, "size": "200x40"}),
         ("254-state-acp-checkpoint-narrow", offered,
          {"env": delayed, "size": "96x32", "background": "eff1f5"}),
@@ -3133,10 +3130,8 @@ def lead_scenes(scratch):
     folded_list = [*listed, ["click", *ON("claude-1", 7)], ["until", "\u25b8 2"], ["wait", 0.6]]
     folded_list_cells = [*listed, ["click", *ON("claude-1", 9)], ["until", "\u25b8 2"], ["wait", 0.6]]
     # A helper with a tab of its own, which starts with its lead's colour.
-    tabbed = [*listed, ["click", *ON("gate", 1, 0, -1)], ["until", "Open in Tab"],
-              ["click", *ON("Open in Tab")], ["gone", "Open in Tab"], ["wait", 1.0]]
-    orchid = [*listed, ["click", *ON("desk", 1, 0, -1)], ["until", "Open in Tab"],
-              ["click", *ON("Open in Tab")], ["gone", "Open in Tab"], ["wait", 1.0]]
+    tabbed = [*listed, ["click", *ON("gate", 1, 0, -1)], ["until", "got: "], ["wait", 1.0]]
+    orchid = [*listed, ["click", *ON("desk", 1, 0, -1)], ["until", "got: "], ["wait", 1.0]]
     tabbed_layout = [*tabbed, *command("Layout: Agents", F1), ["until", "WORKSPACES"], ["wait", 1.2]]
     # A helper of a helper, and a third lead, which wears the first's colour again.
     deeper = [["run", f"rm -f '{tools}/probe'"], *started,
@@ -3210,10 +3205,12 @@ def waiting_change_scenes(scratch):
              ["wait", 0.8]]
     reason = [*there, ["click", *ON("Reject")], ["until", "Why reject"],
               ["keys", "Keep the original retry rule"], ["wait", 0.5]]
-    shown = [*command("Open Claude Code", F1), ["until", "[Accept]"], ["wait", 0.8]]
-    todos = [*shown, *command("Show To-dos", F1), ["until", waits], ["wait", 0.8]]
+    shown = [*command("Open Claude Code", F1), ["until", "Accept"], ["until", "Retried once"],
+             ["wait", 0.8]]
+    # The sidebar's list leaves the proposal in view; Settings covers it, and its bar says so.
+    todos = [*shown, *command("Show To-dos", F1), ["until", "No to-dos yet"], ["wait", 0.8]]
     settings = [*shown, *command("Open Settings", F1), ["until", waits], ["wait", 0.8]]
-    back = [*todos, ["click", [waits]], ["until", "[Accept]"], ["wait", 0.8]]
+    back = [*settings, ["click", [waits]], ["until", "Accept"], ["wait", 0.8]]
     light = {"background": "eff1f5"}
     # A proposal on an open state Review. Two hunks let a decision remain visible
     # before the last answer goes back to the program.
@@ -3227,7 +3224,8 @@ def waiting_change_scenes(scratch):
     # program away before using the editor's command palette at 64 columns.
     proposal = [*launched, ["click", *ON("VecDeque")], *inspect]
     returned = [*launched, ["keys", CTRL("j")], ["until", "VecDeque"], *inspect]
-    accepted = [*proposal, ["click", *ON("Accept")], ["until", "Accepted"], ["wait", 0.6]]
+    # The first Accept is the whole file's: the second answers the first change alone.
+    accepted = [*proposal, ["click", *ON("Accept", 1, 0, 1)], ["until", "Accepted"], ["wait", 0.6]]
     # Exercise a resize with the pending proposal and its controls in view.
     compact = [*proposal, ["resize", 64, 40], ["until", "Retried once"], ["until", "Accept"], ["wait", 0.6]]
     for name, steps, extra in [
@@ -4037,7 +4035,8 @@ def undo_left_scenes(scratch):
                 ["click", ["Undo Turn"]], ["until", "Undo turn 2?"]])
         steps = [["wait", 1.0], *ask, ["wait", 0.6],
                  *([["resize", *to], ["wait", 0.6]] if to else []),
-                 ["keys", "\r"], ["until", "couldn't be"], ["wait", 0.6]]
+                 # Enter's answer is Cancel where work would go, so Undo is pressed.
+                 ["click", *ON("Undo", 1, 0 if CELLS else -1, -1)], ["until", "couldn't be"], ["wait", 0.6]]
         shoot(name, steps, cwd=root, env={"XDG_CACHE_HOME": tempfile.mkdtemp(prefix="cxt")}, **look)
 
     few = ["src/reader.rs", "src/generated_bindings.rs", "NOTES.md"]
@@ -4879,7 +4878,7 @@ def approved_brief_scene(scratch, brief):
                ["until", "Approving starts"]]
     for name, steps, extra in [
         ("310-state-plan-team", [["click", *ON("Team")], ["until", "Roles message"]], {"background": "eff1f5"}),
-        ("310-state-plan-compact", [["resize", 64, 40], ["until", "Independent of the others."]], {}),
+        ("310-state-plan-compact", [["resize", 64, 40], ["until", "Steps"], ["wait", 0.8]], {}),
         ("310-state-plan-feedback", [["resize", 64, 40], ["wait", 0.5], ["click", *ON("Send back")],
                                      ["until", "What should change?"], ["keys", "Check for empty rows"]], {"background": "eff1f5"}),
         ("310-state-plan-cells", [], {"CELLIX_TIER": "cells"}),
@@ -5876,7 +5875,7 @@ with scene_home.tour_root(binary) as made:
            ["keys", "\r"], ["wait", 0.5], ["keys", F1], ["wait", 0.4]]
     shoot("09-commands-recent", ran, CODE_FILE)
     # Past the twelfth row, the list follows the pick and a thumb says where it is.
-    shoot("09-commands-scrolled", [["keys", F1], ["until", PALETTE_UP], *[["keys", "\x1b[6~"]] * 12, ["wait", 0.4]],
+    shoot("09-commands-scrolled", [["keys", F1], ["until", PALETTE_UP], *[["keys", "\x1b[6~"]] * 16, ["wait", 0.4]],
           CODE_FILE)
     # The same palette in a window drawn from the workspace's state (#115): its commands are
     # those that edit the file in front, and the window's own.

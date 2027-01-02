@@ -861,7 +861,12 @@ fn card_air(app: &App, area: Rect, main: Rgb) -> (usize, usize, usize) {
         usize::from(area.x) * 17 + 24,
         usize::from(area.right()) * 17 - 24,
     );
-    let inked = |y: usize| rows[y][from..to].iter().any(|p| apart(*p, popup));
+    // A command's box counts whole, though its ground is a hair from the card's.
+    let pill = app.view.theme.code_bg;
+    let inked = |y: usize| {
+        let row = &rows[y][from..to];
+        row.iter().any(|p| apart(*p, popup)) || row.iter().filter(|p| **p == pill).count() >= 20
+    };
     let caps = (top..foot).find(|y| inked(*y)).expect("its title");
     // Its buttons' rows: the main one's colour or a quiet one's, whole. The blended row at
     // their edge isn't counted as words.
@@ -2119,5 +2124,61 @@ fn a_state_windows_groups_give_each_program_the_size_frames_do() {
                 assert_eq!(at, ground, "{cell:?} {step:?} row {y}");
             }
         }
+    }
+}
+
+/// Nothing of a corner card shows over its own top line: painted a little under its rows, it left
+/// a strip of its ground there 5 px tall, square behind its rounded corners (the review of 0.42).
+#[test]
+fn a_corner_card_leaves_no_strip_over_its_top_line() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("Main.java"), "class Main {}\n").unwrap();
+    let mut app = App::new(dir.path().to_path_buf(), (150, 40));
+    airy(&mut app);
+    app.server_install = Some("exit 0".to_string());
+    app.open(&dir.path().join("Main.java")).unwrap();
+    app.run(Command::ListAgents);
+    app.servers.clear();
+    app.note_missing("Java");
+    for title in [
+        "Install Java support?",
+        "Agents here stop when you disconnect",
+    ] {
+        let grid = screen(&app);
+        let words = words_at(&grid, title);
+        let (at, card) = (grid.paint.iter().enumerate().rev())
+            .find_map(|(at, p)| match p {
+                Paint::Panel {
+                    bounds,
+                    shadow: true,
+                    ..
+                } if px(bounds.x) <= words && words < px(bounds.x + bounds.w) => {
+                    Some((at, *bounds))
+                }
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("{title}'s card"));
+        // Two pixels over its line, half way along it: what was painted there last, or the cell.
+        let (x, y) = (card.x + card.w / 2, card.y - UNIT * 2 / 50);
+        let painted = grid.paint[..at].iter().rev().find_map(|p| match p {
+            Paint::Panel {
+                bounds,
+                fill: Some(fill),
+                ..
+            } if (bounds.x..bounds.x + bounds.w).contains(&x)
+                && (bounds.y..bounds.y + bounds.h).contains(&y) =>
+            {
+                Some(*fill)
+            }
+            _ => None,
+        });
+        let under = grid.cell((x / UNIT) as u16, (y / UNIT) as u16).style.bg;
+        let shown = painted.unwrap_or(under);
+        assert_ne!(
+            shown, app.view.theme.popup,
+            "{title}: a strip over its line"
+        );
+        app.not_now.push("Java".to_string());
+        app.linger = Linger::Offered;
     }
 }

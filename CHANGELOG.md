@@ -16,6 +16,9 @@ Save your notebooks and let running cells finish before restarting your workspac
 - **Outdent keeps the caret on its letter.**
 - **Hints and the right-click menu stand in the right column** on a line with emoji.
 - In Review, a comment on a removed line stands under that line, and long function names end in "…".
+- **Find marks the match it's on** in Review and the side pane's lists. Where several lines looked alike, it could mark the next one.
+- "1 conflict left in this file" no longer reads "1 conflicts left".
+- The install card and others in the corner no longer show a strip of their colour above their top line.
 - In PDF tabs, Ctrl+L goes to a page and PageUp and PageDown scroll by one view with two rows of overlap. Ctrl+L still goes to a line in text files. (#495)
 
 ## [0.41.9] - 2026-12-30

@@ -185,6 +185,13 @@ impl Window {
         })
     }
 
+    /// Whether the file is read here and never changed.
+    pub(super) fn read_only(&self, replica: &Replica, id: ObjectId) -> bool {
+        (replica.shell.tabs.iter().find(|t| t.id == id))
+            .and_then(|tab| tab.facts.as_ref())
+            .is_some_and(|facts| facts.read_only)
+    }
+
     pub(super) fn writing_page(&self, replica: &Replica, id: ObjectId) -> bool {
         let tab = replica.shell.tabs.iter().find(|t| t.id == id);
         self.page

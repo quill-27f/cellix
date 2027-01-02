@@ -23,6 +23,8 @@ pub struct Client {
     /// Where a window on an earlier connection stood, to stand there once this one's server
     /// starts the state route.
     carried: Option<Kept>,
+    /// A file was named as it opened, which keeps the keyboard from the agent in front.
+    named: bool,
     markdown: Option<&'static dyn crate::markdown::Markdown>,
     documents: Option<&'static dyn crate::document::Documents>,
     /// When the input being dispatched was read, where the loop says.
@@ -128,6 +130,13 @@ impl Client {
         }
     }
 
+    /// A file was named at the command line: it has the keyboard from the first key, without
+    /// waiting for the server to say which document it is.
+    pub fn keeping_keys_in_file(mut self, named: bool) -> Self {
+        self.named = named;
+        self
+    }
+
     /// Where the window stands, to carry to the next connection: where it was carried from
     /// if the route hasn't started here yet.
     pub fn kept(&self) -> Option<Kept> {
@@ -180,6 +189,7 @@ impl Client {
                     Some(kept) => Window::resumed(size, start.epoch, kept),
                     None => Window::new(size, start.epoch),
                 };
+                self.window.side.file_named = std::mem::take(&mut self.named);
                 self.window.preview_cell(cell);
                 self.window.side.sheet = sheet;
                 self.window.views_above = sheet.is_some();

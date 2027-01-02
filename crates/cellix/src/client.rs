@@ -481,7 +481,10 @@ impl Space {
     pub fn keep_keys_in_file(&mut self) {
         match self {
             Self::Local(app) => app.as_person(|app| app.keep_keys_in_file()),
-            Self::Remote(remote) => remote.command(WireCommand::KeepKeysInFile),
+            Self::Remote(remote) => {
+                remote.file_named = true;
+                remote.command(WireCommand::KeepKeysInFile);
+            }
         }
     }
 
@@ -1623,6 +1626,8 @@ pub struct Remote {
     /// The window drawn from the workspace's data, once the server started the state route
     /// (#115). Until then, and without it, the window shows the server's frames.
     state: RefCell<Option<state::Client>>,
+    /// A file was named as it opened, until its state window is made.
+    file_named: bool,
     /// Where the state window stood on the connection before, for this one's state window to
     /// stand there once its server starts the route.
     kept: Option<state::Kept>,
@@ -1786,6 +1791,7 @@ impl Remote {
             },
             settings,
             state: RefCell::new(None),
+            file_named: false,
             kept: None,
             frames_only: false,
             foot_paint: Cell::new((0, 0)),
@@ -2062,8 +2068,10 @@ impl Remote {
         }
         let size = self.size();
         let kept = &mut self.kept;
+        let named = self.file_named;
         let state = (self.state.get_mut()).get_or_insert_with(|| {
             state::Client::resuming(size, kept.take())
+                .keeping_keys_in_file(named)
                 .with_card_markdown(&crate::card_page::Pages)
                 .with_documents(&crate::held_page::HeldPages)
         });

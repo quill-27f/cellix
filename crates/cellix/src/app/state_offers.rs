@@ -17,7 +17,7 @@ impl App {
             file: 0,
             title: LINGER_TITLE.into(),
             words: format!(
-                "{LINGER_WORDS} It runs `{}`.",
+                "{LINGER_WORDS} It runs: `{}`",
                 crate::linger::command(&user_name())
             ),
             buttons: vec![

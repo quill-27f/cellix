@@ -1007,6 +1007,8 @@ impl Window {
         self.tree_on = replica.kinds.iter().any(|kind| kind == "Folder");
         self.take_machines(replica, applied);
         if applied.shell {
+            // One back after the server restarted keeps the keyboard where it was.
+            let back = self.kept.is_some();
             self.vim_setting(replica);
             self.plan.take(replica.shell.plan.as_deref(), replica.minor);
             let open: Vec<ObjectId> = replica.shell.tabs.iter().map(|t| t.id).collect();
@@ -1042,6 +1044,7 @@ impl Window {
             }
             let browser = (replica.shell.programs.iter()).find(|p| p.browser);
             let browser = browser.map(|p| p.id);
+            let arriving = !self.side.listed && !back;
             if let (Some(old), Some(new)) = (self.browser, browser) {
                 self.side.replaced(old, new);
             }
@@ -1053,6 +1056,9 @@ impl Window {
                     && replica.minor >= cellix_wire::state::ACP_CONVERSATION_SINCE
                     && replica.shell.tabs.is_empty(),
             );
+            if arriving {
+                self.side.place_keys(&replica.shell.programs);
+            }
             self.take_layouts(replica);
             self.side.regroup(&replica.shell.programs);
             self.side.layouts.answered(replica.through);
@@ -4486,6 +4492,11 @@ impl Window {
         let Some((at, end, insert, select)) = make(&doc, from, to) else {
             return Vec::new();
         };
+        // Refused here, or it would show for as long as the server takes to say so.
+        if self.read_only(replica, id) {
+            self.said = Some("This page is read only here".into());
+            return Vec::new();
+        }
         let revision = replica.doc(id).map_or(0, |d| d.head.revision);
         self.serial += 1;
         self.prediction.push(Pending {

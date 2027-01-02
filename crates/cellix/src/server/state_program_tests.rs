@@ -265,6 +265,36 @@ fn a_state_window_types_pastes_presses_and_sizes_a_program() {
     );
 }
 
+/// A project opened again with its agent still running starts with the keyboard in the agent,
+/// as on frames: what was typed first went into the file in front. A file named at the command
+/// line keeps the keyboard, and a terminal in front doesn't take it.
+#[test]
+#[cfg(unix)]
+fn a_state_windows_first_keys_go_to_the_agent_in_front() {
+    use cellix_wire::WireCommand;
+    for (program, named, file) in [
+        ("Claude Code", false, "one\n"),
+        ("Claude Code", true, "go onone\n"),
+        ("Terminal", false, "go onone\n"),
+    ] {
+        let (_dir, mut core) = core_with(&[("a.txt", "one\n")]);
+        core.app_mut().start_stand_in(program, "exec cat");
+        let mut a = StateClient::attach(&mut core, (140, 40));
+        if named {
+            a.send(&ClientMsg::Command(WireCommand::OpenFile("a.txt".into())));
+        }
+        settle(&mut core, &mut [&mut a]);
+        a.typed("go on");
+        let id = core.app().state_shell().tabs[0].id;
+        settle_until(&mut core, &mut [&mut a], |c| {
+            c[0].grid.text().contains("go on")
+        });
+        settle(&mut core, &mut [&mut a]);
+        let text = core.app().state_buffer(id).unwrap().text();
+        assert_eq!(text, file, "{program}, named: {named}");
+    }
+}
+
 /// Find in a program a state window watches goes through all its numbered lines, history and
 /// screen, as the frame route's Find does, and comes back as matches by line number in the
 /// numbering it was found in.
@@ -844,6 +874,8 @@ fn opening_an_agent_at_64_columns(rows: u16) {
         text_of(&c[1].grid).contains("FIRST_AGENT_SCREEN")
     });
     let first = b.state.window.side.active;
+    a.state.window.side.focused = false;
+    a.draw();
     assert_eq!(a.state.window.layout().side.is_none(), rows == 16);
     let notes = buffer_text(&core, "notes.txt");
     for name in ["Open Claude Code", "Open Codex"] {
@@ -915,6 +947,8 @@ fn typing_before_an_agent_launch_reply_only_reaches_the_program_that_started() {
             text_of(&c[0].grid).contains("FIRST_AGENT")
         });
         let old = a.state.window.side.active.unwrap();
+        // The keyboard is in the file, not where it starts.
+        a.state.window.side.focused = false;
         let notes = buffer_text(&core, "notes.txt");
         a.input(Input::Key {
             key: Key::Char('p'),
@@ -2614,7 +2648,6 @@ fn a_state_windows_foot_keeps_the_files_facts_and_says_what_cellix_waits_on() {
     settle_until(&mut core, &mut [&mut client, &mut old], |c| {
         c[0].grid.row_text(39).contains("Committing")
     });
-    client.key(Key::Char('j'), true);
     settle_until(&mut core, &mut [&mut client, &mut old], |c| {
         c[0].state.window.side.focused && c[0].grid.text().contains("READY")
     });
