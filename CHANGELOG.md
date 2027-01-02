@@ -4,6 +4,13 @@ All notable changes to Cellix. Versions follow semver; each one is on the [relea
 
 ## [Unreleased]
 
+## [0.42.1] - 2027-01-02
+
+Save your notebooks and let running cells finish before restarting your workspace servers to use the update.
+
+### Fixed
+- **Typing sends the map beside your code once, in its colours.** Each letter sent the whole map in grey and then again in colour, which made it flicker and cost about 70 KB a letter in a file of 400 lines, over SSH too. Only the rows that changed are sent now.
+
 ## [0.42.0] - 2027-01-02
 
 Save your notebooks and let running cells finish before restarting your workspace servers to use the update. A window and its server both need this version for the new way of drawing; with an older one on either end the window works as before.
