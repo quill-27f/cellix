@@ -1629,3 +1629,84 @@ fn a_state_page_shows_a_comments_card_where_the_pointer_rests_on_its_words() {
         assert_eq!((view.anchor, view.caret), (Some((2, 10)), (2, 37)));
     }
 }
+
+/// A page tints the words its open comments are about, and a press on them lights that
+/// comment in an open side pane, bringing the Comments forward from what else it showed. A
+/// press elsewhere puts the light out, and a pane that's shut stays shut, as on frames.
+#[test]
+fn a_state_page_tints_commented_words_and_a_press_on_them_lights_their_card() {
+    let (dir, _) = core_with(&[(
+        "note.md",
+        "# Plan\n\nThe cache goes first, then the queue.\n\nNothing else.\n",
+    )]);
+    std::fs::create_dir_all(dir.path().join(".cellix")).unwrap();
+    std::fs::write(
+        dir.path().join(".cellix/threads.json"),
+        r#"[{"id": 1, "file": "note.md", "line": 3, "quote": "goes first, then the queue.",
+             "text": "Why first?", "resolved": false},
+            {"id": 2, "file": "note.md", "line": 3, "quote": "queue",
+             "text": "Which queue?", "resolved": false},
+            {"id": 3, "file": "note.md", "line": 5, "quote": "Nothing",
+             "text": "Settled.", "resolved": true}]"#,
+    )
+    .unwrap();
+    let mut app = crate::App::new(dir.path().into(), (160, 40));
+    app.open(&dir.path().join("note.md")).unwrap();
+    let mut core = Core::new(app, None);
+    let mut a = StateClient::attach(&mut core, (160, 40));
+    settle_until(&mut core, &mut [&mut a], |c| {
+        let shown = c[0].state.replica.comments.as_ref();
+        shown.is_some_and(|c| c.threads.len() == 3) && c[0].grid.text().contains("Nothing else")
+    });
+    let place = |a: &StateClient, words: &str| {
+        let text = a.grid.text();
+        let found =
+            (text.lines().enumerate()).find_map(|(y, row)| Some((row.find(words)?, y, row)));
+        let (at, y, row) = found.unwrap_or_else(|| panic!("no {words:?} in {text}"));
+        (row[..at].chars().count() as u16, y as u16)
+    };
+    let tint = a.state.window.theme.tint;
+    let ground = |a: &StateClient, words: &str| {
+        let (x, y) = place(a, words);
+        a.grid.cell(x, y).style.bg
+    };
+    assert_eq!(ground(&a, "goes first"), tint);
+    assert_ne!(ground(&a, "The cache"), tint, "words before the quote");
+    assert_ne!(ground(&a, "Nothing else"), tint, "a resolved comment's");
+
+    let press = |core: &mut Core, a: &mut StateClient, words: &str| {
+        let (x, y) = place(a, words);
+        for kind in [MouseKind::Left, MouseKind::Up] {
+            let (x, y) = (f32::from(x) + 2.5, f32::from(y) + 0.5);
+            let mods = Mods::default();
+            a.input(Input::Mouse {
+                kind,
+                x,
+                y,
+                steps: 1,
+                mods,
+            });
+        }
+        settle(core, &mut [a]);
+        a.draw();
+    };
+    // Shut, the pane stays so.
+    press(&mut core, &mut a, "goes first");
+    assert!(a.state.window.layout().side.is_none());
+    assert_eq!(a.state.window.lit_comment(), Some(1));
+
+    let ports = cellix_input::Command::ShowPorts;
+    let window = &mut a.state.window;
+    let out = window.command(&mut a.state.replica, ports, &*a.measure);
+    a.out(out.unwrap());
+    settle(&mut core, &mut [&mut a]);
+    assert!(a.state.window.layout().side.is_some());
+    assert!(!a.grid.text().contains("Which queue?"), "{}", a.grid.text());
+    // The shortest, where one comment's words are inside another's.
+    press(&mut core, &mut a, "queue.");
+    assert_eq!(a.state.window.lit_comment(), Some(2));
+    assert!(a.grid.text().contains("Which queue?"), "{}", a.grid.text());
+    assert!(!a.state.window.side.focused, "the keys stay in the file");
+    press(&mut core, &mut a, "Nothing else");
+    assert_eq!(a.state.window.lit_comment(), None);
+}

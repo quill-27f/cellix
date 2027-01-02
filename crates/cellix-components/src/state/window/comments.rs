@@ -85,7 +85,8 @@ pub(super) struct Part {
     /// The comment whose words on a page the pointer rests on (`glance`).
     pub(super) glance: Option<super::glance::Glance>,
     pub(super) target: Option<(u32, u64)>,
-    discussion: Option<u32>,
+    /// The card to bring into view at the next draw.
+    pub(super) discussion: Option<u32>,
     pub(super) want: Option<(cellix_wire::state::ObjectId, cellix_wire::state::Lines)>,
     drawn: Option<Picture>,
     presented: Option<Picture>,

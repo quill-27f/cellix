@@ -837,6 +837,29 @@ impl Window {
         }
     }
 
+    /// For a press on a file's text with nothing over it: where the keyboard's pane and its
+    /// caret are, and whether the side pane shows.
+    fn press_on_file(&self, replica: &Replica, input: &Input) -> Option<((usize, Place), bool)> {
+        let Input::Mouse { kind, x, y, .. } = input else {
+            return None;
+        };
+        let clear = *kind == MouseKind::Left
+            && self.over().is_none()
+            && self.menu.is_none()
+            && !self.palette.is_open()
+            && self.prompt.is_none()
+            && self.ask.is_none()
+            && self.comments.writing.is_none()
+            && question::asked(replica).is_none();
+        let layout = self.layout();
+        let at = (x.max(0.0) as u16, y.max(0.0) as u16);
+        let on_file = (layout.panes.iter()).any(|pane| pane.contains(at.0, at.1));
+        (clear && on_file).then(|| {
+            let caret = self.panes[self.focus].view().caret;
+            ((self.focus, caret), layout.side.is_some())
+        })
+    }
+
     /// Before a sidebar view's own command: over a page such as Review, a window with no room
     /// beside it shows the sidebar as a drawer. What isn't in view counts as hidden, so the
     /// first press shows it.
@@ -2778,7 +2801,14 @@ impl Window {
         now: std::time::Instant,
     ) -> Vec<Out> {
         let before = self.in_view(replica);
+        let press = self.press_on_file(replica, input);
         let out = self.input_within(replica, input, measure, now);
+        if let Some((caret, side)) = press
+            && side == self.layout().side.is_some()
+            && self.press_on_file(replica, input).is_some()
+        {
+            self.light_comment(replica, caret);
+        }
         self.vim_target();
         self.keep_in_view(&before, replica);
         out

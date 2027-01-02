@@ -30865,6 +30865,13 @@
     "passes": true
   },
   {
+    "id": "state-commented-words",
+    "milestone": 17,
+    "title": "A page tints the words comments are about, and a press on them lights their card, in a state window (#134)",
+    "test": "a_state_page_tints_commented_words_and_a_press_on_them_lights_their_card",
+    "passes": true
+  },
+  {
     "id": "state-pane-left",
     "milestone": 17,
     "title": "Settings' Side pane on Left puts a state window's side pane first, hidden from the window's corner (#134)",

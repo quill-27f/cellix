@@ -1,19 +1,47 @@
 //! A comment's card over a page while the Comments pane is shut (`crate::glance`): which
 //! commented words the pointer rests on, and what a press on the card does.
 use cellix_render::{Grid, Measure};
+use cellix_wire::state::ObjectId;
 use cellix_wire::{Input, MouseKind};
 
 use super::side::Panel;
-use super::{Out, Window};
+use super::{Out, Place, Window};
 use crate::glance::{self, Card, Spot};
 use crate::look::Look;
-use crate::state::replica::Replica;
+use crate::state::replica::{Doc, Replica};
 
 /// The comment the pointer rests on, and the pane its words are in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Glance {
     id: u32,
     pane: usize,
+}
+
+/// The open comments about a file whose words its text holds, each with where they start and
+/// end: what a page tints, and where the pointer finds a comment.
+pub(super) fn words(replica: &Replica, id: ObjectId, doc: &Doc) -> Vec<(u32, (u64, u64))> {
+    let tab = replica.shell.tabs.iter().find(|t| t.id == id);
+    let (Some(tab), Some(shown)) = (tab, &replica.comments) else {
+        return Vec::new();
+    };
+    (shown.threads.iter())
+        .map(|card| &card.thread)
+        .filter(|t| t.file == tab.path && !t.resolved && !t.gone && t.earlier.is_none())
+        .filter_map(|t| {
+            let line = u32::try_from(t.line).ok()?.checked_sub(1)?;
+            let anchor = t.anchor();
+            // As in Editor::quote_span, allow two extra lines for rewrapping.
+            let end = line.saturating_add(anchor.lines().count() as u32 + 2);
+            let rows: Vec<&str> = (line..end.min(doc.head.lines))
+                .map_while(|row| doc.line(row))
+                .collect();
+            let text = rows.join("\n");
+            let (start, end) = cellix_wire::review::threads::span_from(&text, anchor)?;
+            let from = doc.byte_at(line, 0)?;
+            let byte = |at| text.chars().take(at).map(char::len_utf8).sum::<usize>() as u64;
+            (end > start).then(|| (t.id, (from + byte(start), from + byte(end))))
+        })
+        .collect()
 }
 
 impl Window {
@@ -27,36 +55,41 @@ impl Window {
             || self.ask.is_some()
     }
 
-    /// The open comments whose words pane `i`'s page shows, each with where they start and end.
+    /// The open comments whose words pane `i`'s file holds, each with where they start and end.
     fn commented_words(&self, replica: &Replica, i: usize) -> Vec<(u32, (u64, u64))> {
-        let open = (self.panes.get(i))
-            .and_then(|pane| pane.doc)
-            .and_then(|id| Some((id, self.page.open.get(&(i, id))?)));
-        let (Some((id, open)), Some(shown)) = (open, &replica.comments) else {
+        let Some(id) = self.panes.get(i).and_then(|pane| pane.doc) else {
             return Vec::new();
         };
-        let Some(tab) = replica.shell.tabs.iter().find(|t| t.id == id) else {
-            return Vec::new();
+        let page = self.page.open.get(&(i, id)).map(|open| &open.doc);
+        (page.or_else(|| replica.doc(id))).map_or_else(Vec::new, |doc| words(replica, id, doc))
+    }
+
+    /// A press that put the caret in words a comment is about lights that comment, and brings
+    /// the Comments forward where the pane is open on something else; a press elsewhere in a
+    /// file puts the light out. A pane that's shut stays shut. `caret` is where the keyboard's
+    /// pane and its caret were before the press.
+    pub(super) fn light_comment(&mut self, replica: &Replica, caret: (usize, Place)) {
+        let focus = self.focus;
+        let Some((id, view)) = (self.panes.get(focus)).and_then(|p| Some((p.doc?, p.view())))
+        else {
+            return;
         };
-        let doc = &open.doc;
-        (shown.threads.iter())
-            .map(|card| &card.thread)
-            .filter(|t| t.file == tab.path && !t.resolved && !t.gone && t.earlier.is_none())
-            .filter_map(|t| {
-                let line = u32::try_from(t.line).ok()?.checked_sub(1)?;
-                let anchor = t.anchor();
-                // As in Editor::quote_span, allow two extra lines for rewrapping.
-                let end = line.saturating_add(anchor.lines().count() as u32 + 2);
-                let rows: Vec<&str> = (line..end.min(doc.head.lines))
-                    .map_while(|row| doc.line(row))
-                    .collect();
-                let text = rows.join("\n");
-                let (start, end) = cellix_wire::review::threads::span_from(&text, anchor)?;
-                let from = doc.byte_at(line, 0)?;
-                let byte = |at| text.chars().take(at).map(char::len_utf8).sum::<usize>() as u64;
-                (end > start).then(|| (t.id, (from + byte(start), from + byte(end))))
-            })
-            .collect()
+        let head = (self.page.open.get(&(focus, id)).map(|open| &open.doc))
+            .or_else(|| replica.doc(id))
+            .and_then(|doc| doc.byte_at(view.caret.0, view.caret.1));
+        let Some(head) = head else { return };
+        let found = (self.commented_words(replica, focus).into_iter())
+            .filter(|(_, (start, end))| (*start..=*end).contains(&head))
+            .min_by_key(|(_, (start, end))| end - start)
+            .map(|(id, _)| id);
+        self.comments.lit = found;
+        if found.is_none() || self.layout().side.is_none() {
+            return;
+        }
+        if caret != (focus, view.caret) {
+            self.side.show(Panel::Comments, false);
+        }
+        self.comments.discussion = found;
     }
 
     fn spot(&self, i: usize, (start, end): (u64, u64)) -> Option<Spot> {
@@ -128,7 +161,7 @@ impl Window {
         let card = replica.comments.as_ref()?.card(glance.id)?;
         self.focus = glance.pane;
         self.side.show(Panel::Comments, false);
-        self.comments.reveal = true;
+        self.comments.discussion = Some(glance.id);
         Some(self.show_card(replica, card))
     }
 

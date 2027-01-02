@@ -1607,7 +1607,8 @@ pub struct Full;
     attach = [["paste", f"'{photo}'"], ["until", ".cellix/pasted"], ["wait", 1.2]]
     picture_menu = [["click", *(ON(":) ▣", 3) if CELLS else ON("👍", 8 * 3 + 5))],
                     ["until", "From This Project"]]
-    picker_steps = [*picture_menu, ["click", *ON("From This Project")], ["until", "rain map.svg"]]
+    # Emoji on the same row take two columns each and count as one letter before the words.
+    picker_steps = [*picture_menu, ["click", *ON("From This Project", 8)], ["until", "rain map.svg"]]
     saved_picture = [*attach, ["keys", "\r"], ["gone", "Enter sends"],
                      ["until", "At the bridge before eight"], ["wait", 1.2]]
     inspect_picture = [["click", *(ON(".cellix/pasted") if CELLS else ON("At the bridge", 7, 3))],
@@ -6181,7 +6182,9 @@ with scene_home.tour_root(binary) as made:
             os.makedirs(f"{ROOT}/.cellix", exist_ok=True)
             with open(sized, "w") as f:
                 json.dump({"interface_size": percent}, f)
-            shoot(f"scale-{width}-{percent}", settings, CODE_FILE, size=window,
+            # At twice the size the gear's letter is under another icon's in the screen's text.
+            there = [*command("Open Settings", F1), ["wait", 1.0]] if percent == 200 else settings
+            shoot(f"scale-{width}-{percent}", there, CODE_FILE, size=window,
                   cellix=True, expect="own zoom" if CELLS else "200%")
     # Keep Explorer, the sheet and a real PTY visible together. Repeat the
     # file's opening lines at the same indentation for a direct type comparison.

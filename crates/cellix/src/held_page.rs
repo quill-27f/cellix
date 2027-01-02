@@ -446,6 +446,12 @@ impl Document for HeldPage {
             .collect();
     }
 
+    fn quoted(&mut self, words: &[(u64, u64)]) {
+        let rope = self.editor.buffer.rope();
+        let at = |byte: u64| rope.byte_to_char(rope.len_bytes().min(byte as usize));
+        *self.editor.quoted.borrow_mut() = words.iter().map(|&(a, b)| (at(a), at(b))).collect();
+    }
+
     fn draw(&mut self, grid: &mut Grid, area: Rect, theme: &Theme, focused: bool) {
         let registry = REGISTRY.with(Rc::clone);
         let marks = Marks {

@@ -274,6 +274,10 @@ impl Window {
             })
             .collect();
         open.page.commented(&commented);
+        let quoted: Vec<(u64, u64)> = (super::glance::words(replica, id, &open.doc).into_iter())
+            .map(|(_, words)| words)
+            .collect();
+        open.page.quoted(&quoted);
         // The keys go to Ask's field while its card is open, and so does the caret.
         let keys = keys && self.ask.is_none();
         open.page.draw(grid, area, theme, focused && keys);

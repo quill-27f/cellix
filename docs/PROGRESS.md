@@ -12680,6 +12680,15 @@ The `71-state-track-*` scenes wait for the page rather than the source's marks, 
 - A project opened again with its agent running started with the keyboard in the file, so the first words typed for the agent went into it. A state window now starts in the agent in front, as frames do; a file named at the command line keeps the keyboard (`a_state_windows_first_keys_go_to_the_agent_in_front`, found by the tour's `m1-prompt-keys-reopened`).
 - Scenes corrected for the new window: a question's buttons are painted a row over their cells, so `286` pressed under Stop and Quit; Undo is pressed, as Enter is Cancel where work would go; a helper's row opens its own tab; To-dos leaves a proposal in view. `term.py` now keeps a failed scene's whole screen, and the input trace says where a press landed.
 
+## 2027-01-02: Commented words are tinted in a state window (#134)
+
+The new window marked a commented line with its diamond but didn't tint the words, and a press on
+them lit no card. Both work as in the old window: the shortest comment holding the caret is lit,
+an open side pane comes to the Comments with its card in view, and a shut pane stays shut. Found by
+comparing the two windows' pictures of the comment card. Two tour scenes pressed the wrong place:
+`50-state-picture-list-compact` (emoji before the words on its row) and `scale-*-200` (the gear's
+letter is under another icon's).
+
 ## 2027-01-02: Sidebar views over a page in a narrow state window (#134)
 
 The tour's `267-change-aside-todos-narrow` found it: Show To-dos over Review at 96 columns showed
