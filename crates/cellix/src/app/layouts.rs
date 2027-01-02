@@ -920,6 +920,8 @@ impl App {
                     .map(|c| (small(c.parent), c.right, c.percent))
                     .collect(),
                 width: s.width,
+                under: s.under,
+                height: s.height,
                 agents: s.agents_view,
                 starts: s.launches.iter().map(|(g, _)| small(*g)).collect(),
                 name: s.name,
@@ -932,7 +934,9 @@ impl App {
     /// How the pane last stood in a window, for one drawn from data to open with.
     pub(super) fn state_pane(&self) -> Option<Box<cellix_wire::layouts::Standing>> {
         let splits = &self.dock.splits;
-        if splits.cuts.is_empty() && self.dock.width.is_none() {
+        let dock = &self.dock;
+        let sized = dock.width.is_some() || dock.height.is_some() || dock.under;
+        if splits.cuts.is_empty() && !sized {
             return None;
         }
         let small = |n: usize| u16::try_from(n).unwrap_or(u16::MAX);
@@ -945,6 +949,8 @@ impl App {
             agents: splits.agents_view,
             zoom: splits.zoom,
             width: self.dock.width,
+            under: self.dock.under,
+            height: self.dock.height,
             groups: sessions()
                 .filter_map(|s| Some((s.object, small(*splits.tabs.get(&key(s))?))))
                 .collect(),
@@ -982,7 +988,7 @@ impl App {
                         s.tabs.insert(key(session), g);
                     }
                 }
-                let size = (save.width, None, false);
+                let size = (save.width, save.height, save.under);
                 self.add_layout(save.name.trim(), (save.start, save.default), &s, size)?;
                 self.refresh_layouts();
                 Ok(())
@@ -1018,6 +1024,10 @@ impl App {
                 if now.width.is_some() {
                     self.dock.width = now.width;
                 }
+                if now.height.is_some() {
+                    self.dock.height = now.height;
+                }
+                self.dock.under = now.under;
                 Ok(())
             }
             Press::Start { name, groups } => {

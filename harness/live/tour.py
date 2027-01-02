@@ -331,6 +331,9 @@ EXPECT = {
 # TOUR_LIST=1 when scenes are added: too low a count puts every scene past it in the last part,
 # which then runs out of the guard's time (0.11.0's tour lost ten scenes that way).
 SCENES_IN_ALL = 1381 if CELLS else 1405
+# The window the plan's state scenes are taken in: TOUR_ROUTE=off takes them in the one the server
+# draws, to compare the two.
+ROUTE = os.environ.get("TOUR_ROUTE", "on")
 # Scenes come to, shot, and those that never reached their surface.
 SEEN, SHOT, FAILED = [0], [], []
 # The scene shot last, with its picture's digest and what it was taken from; and this one's.
@@ -2269,6 +2272,8 @@ def handoff_scenes(scratch):
     pending = [["wait", 1.0], ["run", f"'{binary}' plan PLAN.md >/dev/null 2>&1 &"],
                ["until", "Review plan"], ["wait", 0.5]]
     ready = [*pending, ["click", *ON("Review plan")], ["until", "Send back"], ["wait", 0.6]]
+    if ROUTE == "off":  # There the plan opens by itself.
+        ready = [*pending[:-2], ["until", "Send back"], ["wait", 0.6]]
     feedback = [*ready, ["click", *ON("Send back")], ["until", "What should change?"], ["keys", "Check the filename"], ["wait", 0.5]]
     choose = [*ready, ["click", *ON("Approve on…")], ["until", "gpu-rig"], ["wait", 0.5]]
     receive = [*choose, ["click", *ON("build-box", 1, 0, -1)], ["until", "Editing src/relay.rs"],
@@ -2282,7 +2287,7 @@ def handoff_scenes(scratch):
         ("301-state-plan-compact", choose, {"size": "64x34"}),
         ("302-state-agent-on-machine", receive, {}),
     ]:
-        env = {"XDG_CACHE_HOME": tempfile.mkdtemp(prefix="cx"), "PATH": path, "CELLIX_STATE": "on"}
+        env = {"XDG_CACHE_HOME": tempfile.mkdtemp(prefix="cx"), "PATH": path, "CELLIX_STATE": ROUTE}
         shoot(name, steps, "src/relay.rs", cwd=relay, size=extra.pop("size", "150x44"), env=env, **extra)
     shoot("300-plan-run-on", ready, "src/relay.rs", cwd=relay, size="150x44", **space)
     shoot("301-plan-run-on-menu", choose, "src/relay.rs", cwd=relay, size="150x44", **space)
@@ -4886,7 +4891,7 @@ def approved_brief_scene(scratch, brief):
         ("310-state-plan-cells", [], {"CELLIX_TIER": "cells"}),
         ("310-state-plan-wide", [], {"size": "200x46"}),
     ]:
-        plan_env = {"PATH": f"{idle}:{os.environ['PATH']}", "CELLIX_STATE": "on"}
+        plan_env = {"PATH": f"{idle}:{os.environ['PATH']}", "CELLIX_STATE": ROUTE}
         if "CELLIX_TIER" in extra:
             plan_env["CELLIX_TIER"] = extra.pop("CELLIX_TIER")
         shoot(name, [*planned, ["wait", 0.5], *steps, ["wait", 0.6]], cwd=root, size=extra.pop("size", "150x44"), env=plan_env, **extra)
@@ -7636,6 +7641,8 @@ with scene_home.tour_root(binary) as made:
                         # Also exercise a press with a file list beside the diff.
                         with open(os.path.join(where, "z-note.txt"), "w") as f:
                             f.write("Another change\n")
+                    else:
+                        env["CELLIX_STATE"] = "off"
                     shoot(name, [*review, ["until", "Keep"], ["wait", 0.6], *presses, ["wait", 0.6]],
                           path, size=size, cwd=where, env=env, **({"background": "eff1f5"} if light else {}))
     # A secondary press on a web address a terminal printed: the link's menu under the

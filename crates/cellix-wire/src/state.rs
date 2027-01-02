@@ -794,6 +794,10 @@ pub struct Shell {
     /// An agent waits for an answer to a change it proposed (1.107).
     #[serde(default, skip_serializing_if = "is_false")]
     pub change_waits: bool,
+    /// The workspace is an exercise in reviewing a document, which a window comes to with its
+    /// comments open (1.107).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub opens_comments: bool,
     /// A newer Cellix installed than this server runs, which the foot offers to restart it
     /// for (1.107).
     #[serde(default, skip_serializing_if = "Option::is_none")]

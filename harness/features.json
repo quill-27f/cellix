@@ -30830,6 +30830,27 @@
     "passes": true
   },
   {
+    "id": "state-plan-card",
+    "milestone": 17,
+    "title": "A plan's answers stand on a card in its own part of a state window, and who waits on the tab row (#134)",
+    "test": "a_state_windows_plan_card_stands_over_the_pane_under_its_file",
+    "passes": true
+  },
+  {
+    "id": "state-map-quiet",
+    "milestone": 17,
+    "title": "A state window's own request for a map a page can't have is no error to the person (#134)",
+    "test": "a_state_window_says_nothing_where_a_page_has_no_map",
+    "passes": true
+  },
+  {
+    "id": "state-pane-drag-under",
+    "milestone": 17,
+    "title": "The side pane dragged under the file, and back beside it, in a state window (#513)",
+    "test": "a_state_windows_pane_is_dragged_under_its_file_and_back",
+    "passes": true
+  },
+  {
     "id": "state-pane-left",
     "milestone": 17,
     "title": "Settings' Side pane on Left puts a state window's side pane first, hidden from the window's corner (#134)",

@@ -2523,7 +2523,9 @@ impl Link {
             Action::Timeline(press) if self.agents => self
                 .timeline_press(app, id, press)
                 .map_err(|why| (Outcome::Rejected, why)),
-            Action::Map(rows) if self.agents && (rows == 0 || app.state_mapped(id).is_some()) => {
+            // The window asks by itself, maybe before it knows the file reads as a page, which has
+            // no map: then none comes, and the person isn't told of what they never asked.
+            Action::Map(rows) if self.agents => {
                 self.maps.ask(id, rows);
                 Ok(())
             }

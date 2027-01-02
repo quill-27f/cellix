@@ -12680,6 +12680,28 @@ The `71-state-track-*` scenes wait for the page rather than the source's marks, 
 - A project opened again with its agent running started with the keyboard in the file, so the first words typed for the agent went into it. A state window now starts in the agent in front, as frames do; a file named at the command line keeps the keyboard (`a_state_windows_first_keys_go_to_the_agent_in_front`, found by the tour's `m1-prompt-keys-reopened`).
 - Scenes corrected for the new window: a question's buttons are painted a row over their cells, so `286` pressed under Stop and Quit; Undo is pressed, as Enter is Cancel where work would go; a helper's row opens its own tab; To-dos leaves a proposal in view. `term.py` now keeps a failed scene's whole screen, and the input trace says where a press landed.
 
+## 2027-01-02: The side pane dragged under the file in a state window (#513)
+
+A tab of the pane dragged over the file's lower half left the pane where it was and selected the
+document. It puts the pane under the file now, and at the window's edge back beside it, with the
+old window's words and wash. Where it stands and its rows are in `layouts::Standing`, `Saved` and
+`Save` (1.107), so a restart and a saved layout keep them. The sidebar runs to the window's foot
+beside a pane under the file. Still missing: putting the pane's tabs in another order.
+
+## 2027-01-02: A plan's answers on their card in a state window (#134)
+
+Pictures of the same plan in both windows showed the state window had a strip of its own across
+the foot: loose gaps, two solid buttons where one is a setting, no edge in light themes, and in a
+narrow window it stood under the agent's pane, apart from its plan. It is the old window's card
+now, on the plan's own sheet, and "An agent is waiting on this plan" stands where the tabs do.
+Review plan, over another file, is on a tinted strip and is its one solid button.
+
+Review plan also said "Not something this server does": the window had asked for the plan's map
+before it knew the plan reads as a page. That request is no longer refused.
+
+`the_state_plan_bar_starts_only_independent_steps_on_the_chosen_team` presses `Team`, which is a
+segment now, not a button. `TOUR_ROUTE=off` takes the plan's scenes in the old window to compare.
+
 ## 2027-01-02: Recording keys, an agent's keys and held drags in a state window (#134)
 
 The whole tour with state windows as the default found three things the tests had not:
@@ -12695,6 +12717,7 @@ The whole tour with state windows as the default found three things the tests ha
 - More of a program's output than one screen, selected, was copied as nothing: the window held
   only what it showed. It asks for what's selected too, and copies once that has come.
 - Ctrl+1 to Ctrl+9 went to the file's tabs while the side pane had the keyboard.
+- Try a Document Review opened its workspace with the comments shut (`Shell.opens_comments`, 1.107).
 
 Three tests that took a file to have the first keys, while an agent's pane stood open, press the
 file first now that the agent has them. In the tour, scenes for surfaces only frames have (a

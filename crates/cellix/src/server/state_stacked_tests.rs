@@ -114,3 +114,82 @@ fn the_panel_button_of_a_narrow_window_shows_and_hides_the_pane() {
         assert_eq!(now == shown, want, "{}", a.grid.text());
     }
 }
+
+/// A tab of the pane dragged over the file's lower half puts the pane under the file, and to the
+/// window's edge back beside it, as on frames. The next window opens with it there.
+#[test]
+fn a_state_windows_pane_is_dragged_under_its_file_and_back() {
+    use super::state_harness::{Input, Mods, MouseKind};
+    let (_dir, mut core) = core_with(&[("a.txt", "one\ntwo\n")]);
+    let mut a = StateClient::attach(&mut core, (150, 44));
+    settle(&mut core, &mut [&mut a]);
+    let window = &mut a.state.window;
+    let show = cellix_input::Command::ShowComments;
+    let out = window.command(&mut a.state.replica, show, &*a.measure);
+    a.out(out.unwrap());
+    settle(&mut core, &mut [&mut a]);
+    let mouse = |a: &mut StateClient, kind, (x, y): (u16, u16)| {
+        a.input(Input::Mouse {
+            kind,
+            x: f32::from(x),
+            y: f32::from(y),
+            mods: Mods::default(),
+            steps: 1,
+        });
+        a.draw();
+    };
+    let side = |a: &StateClient| a.state.window.layout().side.unwrap();
+    assert!(!side(&a).under);
+    let tab = |a: &StateClient| (side(a).tabs.x + 5, side(a).tabs.y);
+    let low = (60, 34);
+
+    // Escape leaves it where it was.
+    let from = tab(&a);
+    mouse(&mut a, MouseKind::Left, from);
+    mouse(&mut a, MouseKind::Drag, low);
+    assert!(
+        a.grid
+            .text()
+            .contains("Drop to put the pane under the file"),
+        "{}",
+        a.grid.text()
+    );
+    a.key(Key::Esc, false);
+    mouse(&mut a, MouseKind::Up, low);
+    assert!(!side(&a).under);
+
+    mouse(&mut a, MouseKind::Left, from);
+    mouse(&mut a, MouseKind::Drag, low);
+    mouse(&mut a, MouseKind::Up, low);
+    settle(&mut core, &mut [&mut a]);
+    assert!(side(&a).under && side(&a).tabs.y > 10);
+    let layout = a.state.window.layout();
+    assert_eq!(
+        layout.tree.unwrap().bottom(),
+        43,
+        "the sidebar runs to the foot"
+    );
+    assert!(!a.grid.text().contains("Drop"), "{}", a.grid.text());
+
+    // The next window finds it there.
+    let mut b = StateClient::attach(&mut core, (150, 44));
+    settle(&mut core, &mut [&mut a, &mut b]);
+    let window = &mut b.state.window;
+    let out = window.command(&mut b.state.replica, show, &*b.measure);
+    b.out(out.unwrap());
+    settle(&mut core, &mut [&mut a, &mut b]);
+    assert!(side(&b).under);
+
+    let from = tab(&a);
+    mouse(&mut a, MouseKind::Left, from);
+    mouse(&mut a, MouseKind::Drag, (148, 12));
+    assert!(
+        a.grid
+            .text()
+            .contains("Drop to put the pane back on the right"),
+        "{}",
+        a.grid.text()
+    );
+    mouse(&mut a, MouseKind::Up, (148, 12));
+    assert!(!side(&a).under);
+}

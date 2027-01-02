@@ -7549,6 +7549,9 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   pending, a state window wraps the plan at its own pane width. The frame
   editor and this view share word breaks. Continuations take screen rows,
   while edits, selections and requests for more text use source positions.
+  Its answers stand on the frame route's card, low on the plan's own sheet and over a side pane
+  under it, with a row kept clear round the card so the last lines scroll into view. Who waits
+  stands in for the tabs.
 - **Approve on… (1.58).** Opening the menu asks the server for its configured
   machines. The choice names a row of that window's last list for this exact
   plan. The server checks the destination again and sends the reviewed text.

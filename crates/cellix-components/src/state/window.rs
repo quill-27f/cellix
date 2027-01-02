@@ -927,6 +927,12 @@ impl Window {
         Layout {
             frame,
             tree: (sidebar > 0).then(|| {
+                // A pane under the file starts where the sidebar ends, so that runs to the foot.
+                let foot = if self.compact() {
+                    foot
+                } else {
+                    h.saturating_sub(1)
+                };
                 let body = self.sidebar_body(sidebar, foot);
                 Rect::new(frame + body.x, body.y, body.w, body.h)
             }),
@@ -1060,6 +1066,10 @@ impl Window {
                     && replica.shell.tabs.is_empty(),
             );
             if arriving {
+                // The review exercise comes with its comment in view, as on frames.
+                if replica.shell.opens_comments && self.side.active.is_none() {
+                    self.side.show(side::Panel::Comments, false);
+                }
                 self.side.place_keys(&replica.shell.programs);
             }
             self.take_layouts(replica);
@@ -1769,15 +1779,19 @@ impl Window {
             if self.foot.framed {
                 strip = self.draw_sidebar_button(grid, look, strip);
             }
-            (self.chrome).draw_tabs(
-                look,
-                replica,
-                active,
-                (layout.tabs, strip),
-                hover,
-                grid,
-                &mut self.hits,
-            );
+            if !page && self.plan_in_front() {
+                self.draw_plan_banner(grid, strip);
+            } else {
+                (self.chrome).draw_tabs(
+                    look,
+                    replica,
+                    active,
+                    (layout.tabs, strip),
+                    hover,
+                    grid,
+                    &mut self.hits,
+                );
+            }
         }
         if !page {
             self.draw_start(replica, &layout, look, grid);
@@ -3507,8 +3521,19 @@ impl Window {
             return Some(self.open_find(replica));
         }
         match input {
-            Input::Mouse { kind, x, y, .. } if self.drag_held(replica, *kind, *x, *y) => {
+            Input::Mouse { kind, x, y, .. }
+                if self.drag_held(replica, *kind, *x, *y) || self.drag_panel(*kind, *x, *y) =>
+            {
                 return Some(Vec::new());
+            }
+            Input::Mouse {
+                kind: MouseKind::Left,
+                x,
+                y,
+                ..
+            } => {
+                let at = (x.max(0.0) as u16, y.max(0.0) as u16);
+                self.hold_panel(self.hit(at.0, at.1), at);
             }
             Input::Key { key: Key::Esc, .. } if self.let_go_of_tab() => return Some(Vec::new()),
             _ => {}

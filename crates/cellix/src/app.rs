@@ -2993,6 +2993,8 @@ pub struct App {
     /// The number of the quit that waits for what was just started, with `quit` taken back
     /// meanwhile (`hold_quit`). Gone once it's taken back for good (`retire_quit`).
     quit_held: Option<u64>,
+    /// This is the document-review exercise's workspace, which opens at its comment.
+    exercising: bool,
 }
 
 impl App {
@@ -3320,6 +3322,7 @@ impl App {
             quit_scope: None,
             quit_by: None,
             quit_held: None,
+            exercising: false,
         };
         app.measure_header();
         app.agents.docked = app.docked();
@@ -3347,6 +3350,7 @@ impl App {
                 editor.go_to_line(thread.line, area);
             }
         }
+        self.exercising = true;
         self.dock.open = true;
         self.dock.show_comments();
         self.dock.focused = false;
