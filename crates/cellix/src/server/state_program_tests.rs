@@ -2849,24 +2849,17 @@ fn a_state_windows_full_screen_pane_comes_back_full_screen() {
         a.key(Key::Char('j'), true);
         a.draw();
     };
-    let ways: [&dyn Fn(&mut Core, &mut StateClient); 3] = [&button, &command, &key];
+    type Way = fn(&mut Core, &mut StateClient);
+    let ways: [Way; 3] = [button, command, key];
     for (i, way) in ways.iter().enumerate() {
         way(&mut core, &mut a);
         let side = &a.state.window.side;
         assert!(!side.open && !side.maximized, "{i}: put away");
-        assert!(
-            a.grid.text().contains("three"),
-            "{i}: {}",
-            a.grid.text()
-        );
+        assert!(a.grid.text().contains("three"), "{i}: {}", a.grid.text());
         way(&mut core, &mut a);
         let side = &a.state.window.side;
         assert!(side.open && side.maximized, "{i}: with the window again");
-        assert!(
-            !a.grid.text().contains("three"),
-            "{i}: {}",
-            a.grid.text()
-        );
+        assert!(!a.grid.text().contains("three"), "{i}: {}", a.grid.text());
     }
     run(&mut a, Command::MaximizePane);
     for way in ways {
