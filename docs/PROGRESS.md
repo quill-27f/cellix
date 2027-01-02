@@ -12801,3 +12801,15 @@ comment's card over a page, a helper's Peek card) say `CELLIX_STATE=off` or open
 scene may match its own state twin.
 
 Unverified: recording in the packaged Desktop.
+
+## 2027-01-02 · What GitHub's slower machines showed of 0.42.0
+
+Seven tests failed on GitHub for the released commit and passed here. One was a fault: the map
+beside a window's code was made again before the colours of what was typed had come, so a letter
+sent the whole map grey, and sent it again in colour. It now waits for them, three seconds at the
+most. The others were the tests': the problems list's windows weren't told of a change as a poll
+tells them; two counted what background work sent late; one took an `x` in the machine's name for
+a tile's close button; one held only where a turn's end was heard before the list came to the
+front, where Done is as right as Idle; and the two of the first frame had their terminal answer
+too late, where the mouse is in cells and no frame has to wait. Unverified: GitHub's own run of
+this.

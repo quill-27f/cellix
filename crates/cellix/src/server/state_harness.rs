@@ -376,6 +376,23 @@ pub(crate) fn settle(core: &mut Core, clients: &mut [&mut StateClient]) {
     }
 }
 
+/// Settles until nothing more has gone either way for a while, so what background work sends
+/// late, as a file's history, isn't counted with what comes next.
+pub(crate) fn settle_quiet(core: &mut Core, client: &mut StateClient) {
+    let deadline = Instant::now() + std::time::Duration::from_secs(60);
+    let mut last = (client.up, client.down);
+    let mut since = Instant::now();
+    while since.elapsed() < std::time::Duration::from_millis(400) {
+        assert!(Instant::now() < deadline, "never quiet");
+        settle(core, &mut [client]);
+        client.draw();
+        if last != (client.up, client.down) {
+            (last, since) = ((client.up, client.down), Instant::now());
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+}
+
 /// Steps the server and the clients until `done` holds, as the person waits for what they
 /// asked for: work the server does in the background, as reading a large file, takes as
 /// long as it takes on a loaded machine. Fails after a minute.

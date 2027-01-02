@@ -111,6 +111,8 @@ fn the_problems_list_is_the_same_on_both_routes_and_a_row_goes_there() {
     let path = core.root.join("notes.txt");
     core.app_mut()
         .put_diagnostics(path, vec![found(0, 1, "Found later")]);
+    // As the poll that takes a language server's words has the windows told.
+    core.stale_all();
     settle_until(&mut core, &mut [&mut state], |c| {
         c[0].grid.text().contains("Found later")
     });
@@ -177,6 +179,7 @@ fn a_state_windows_status_row_says_the_problem_on_its_line() {
     let mut a = StateClient::attach(&mut core, (120, 30));
     let found = vec![found(1, 1, "Undefined word"), found(1, 2, "Another")];
     core.app_mut().put_diagnostics(path.clone(), found);
+    core.stale_all();
     settle_until(&mut core, &mut [&mut a], |c| {
         c[0].state.replica.shell.problems == (1, 1)
     });
@@ -193,6 +196,7 @@ fn a_state_windows_status_row_says_the_problem_on_its_line() {
     a.draw();
     assert!(says(&a), "{}", a.grid.text());
     core.app_mut().put_diagnostics(path, Vec::new());
+    core.stale_all();
     settle_until(&mut core, &mut [&mut a], |c| {
         c[0].state.replica.shell.problems == (0, 0)
     });

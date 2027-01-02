@@ -77,15 +77,14 @@ fn a_state_window_maps_its_code_and_sends_again_only_what_changed() {
     }
 
     // A letter typed sends the row its line is on, and no other.
+    settle_quiet(&mut core, &mut a);
     let sent = a.down[0];
     a.typed("x");
     settle_until(&mut core, &mut [&mut a], |c| {
         // Where it's drawn is a picture behind, so what's held is looked at by a draw here.
         c[0].state.replica.shell.tabs[0].dirty
     });
-    std::thread::sleep(Duration::from_millis(260));
-    settle(&mut core, &mut [&mut a]);
-    a.draw();
+    settle_quiet(&mut core, &mut a);
     let after = bars(&a);
     assert_eq!(before.len(), after.len());
     let differ = before.iter().zip(&after).filter(|(a, b)| a != b).count();

@@ -11,6 +11,9 @@ use crate::app::App;
 
 /// The least time between two of one file's, while it's typed in.
 const PAUSE: Duration = Duration::from_millis(200);
+/// The longest one waits for the colours of what was just typed. Made without them it's grey and
+/// every row differs: a letter sent the whole map, and sent it again once they came.
+const COLOURS: Duration = Duration::from_secs(3);
 
 type Stamp = (u64, Option<u64>, Option<(usize, usize)>);
 
@@ -23,6 +26,8 @@ struct Sent {
     bars: Vec<u64>,
     edited: Option<u64>,
     at: Option<Instant>,
+    /// Since when it has waited for colours.
+    waits: Option<Instant>,
 }
 
 #[derive(Debug, Default)]
@@ -70,6 +75,15 @@ impl Maps {
                 self.due = Some(self.due.map_or(due, |other| other.min(due)));
                 continue;
             }
+            let (text, coloured, _) = stamp;
+            if !sent.bars.is_empty() && coloured.is_some_and(|of| of != text) {
+                let due = *sent.waits.get_or_insert(now) + COLOURS;
+                if due > now {
+                    self.due = Some(self.due.map_or(due, |other| other.min(due)));
+                    continue;
+                }
+            }
+            sent.waits = None;
             (sent.stamp, sent.at) = (Some(stamp), Some(now));
             let bars = editor.map_bars(sent.rows, token);
             let first = sent.bars.is_empty();

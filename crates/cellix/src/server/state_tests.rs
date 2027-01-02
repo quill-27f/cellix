@@ -3255,11 +3255,13 @@ fn claude_code_hears_what_is_selected_in_a_state_window() {
     a.draw();
     let sent = |a: &StateClient| a.up[0];
     a.key(Key::Down, false);
-    a.draw();
+    settle_quiet(&mut core, &mut a);
     let held = sent(&a);
+    a.key(Key::Up, false);
     a.draw();
-    settle(&mut core, &mut [&mut a]);
-    assert_eq!(sent(&a), held, "nobody listens");
+    let moved = sent(&a) - held;
+    settle_quiet(&mut core, &mut a);
+    assert_eq!(sent(&a), held + moved, "nobody listens");
     core.app_mut().pretend_ide = true;
     core.stale_all();
     settle(&mut core, &mut [&mut a]);

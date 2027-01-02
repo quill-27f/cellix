@@ -3935,8 +3935,10 @@ fn every_open_workspace_comes_back_next_time() {
     let column = loop {
         let line = bar(&again);
         let at = line.find("gamma").unwrap();
-        if let Some(close) = line[at..].find('x') {
-            break line[..at + close].chars().count() + 1;
+        // Before the button after the tiles: the machine's name, past that, can have an x.
+        let end = line.find(" + ").unwrap_or(line.len()).max(at);
+        if let Some(close) = line[at..end].find(" x") {
+            break line[..at + close + 1].chars().count() + 1;
         }
         assert!(
             Instant::now() < deadline,
@@ -5568,7 +5570,8 @@ fn stand_ins_for_copilot_and_cursor_report_through_the_hooks_setup_installed() {
         for (event, input) in events {
             script.push_str(&format!("run {event} '{input}'\n"));
         }
-        script.push_str("echo 'stand-in hooks ran'\nsleep 60\n");
+        // Past this test's patience, or a screen that fails shows one that ended.
+        script.push_str("echo 'stand-in hooks ran'\nsleep 300\n");
         let path = bin.join(name);
         crate::test_program::write_program(&path, script).unwrap();
     };
@@ -5651,11 +5654,12 @@ fn stand_ins_for_copilot_and_cursor_report_through_the_hooks_setup_installed() {
     };
     // The list stays in front after each agent's news, as List Agents again would close it.
     // It stands agents by urgency: Copilot CLI asking, with what it asks under it, and Cursor
-    // CLI, its turn finished with its tab in front, idle, no longer under Working.
+    // CLI, its turn finished, no longer under Working: idle, or done where the host heard of it
+    // only once the list was in front.
     list_agents(&mut screen);
     for (name, says) in [
-        ("Copilot CLI", "Allow cargo publish?"),
-        ("Cursor CLI", "IDLE 1"),
+        ("Copilot CLI", ["Allow cargo publish?"; 2]),
+        ("Cursor CLI", ["IDLE 1", "DONE 1"]),
     ] {
         screen.wait_for("ROLES");
         screen.wait_for(name);
@@ -5672,7 +5676,12 @@ fn stand_ins_for_copilot_and_cursor_report_through_the_hooks_setup_installed() {
         screen.send(format!("\x1b[<0;{x};{y}M\x1b[<0;{x};{y}m").as_bytes());
         screen.wait_for("stand-in hooks ran");
         list_agents(&mut screen);
-        screen.wait_for(says);
+        let deadline = Instant::now() + WAIT;
+        while !says.iter().any(|said| screen.contents().contains(said)) {
+            let shown = screen.contents();
+            assert!(Instant::now() < deadline, "none of {says:?}: {shown}");
+            std::thread::sleep(Duration::from_millis(20));
+        }
         screen.wait_gone("WORKING");
     }
     // Each one's session is left beside its host, which is what Resume reads.
@@ -16048,7 +16057,9 @@ impl PixelWindow {
         let trace = folders.1.join("trace.txt");
         let _ = std::fs::remove_file(trace);
         let settings = r#"{"interface_size":100}"#;
-        let mut window = Self::start_answering(folders, mode, settings, "");
+        // With long to answer: one that's late has its mouse in cells, where no press is ever
+        // refused and so no frame waits.
+        let mut window = Self::start_waiting(None, folders, (mode, settings), "", "12");
         window.wait("never asked at its start", |w| {
             let all = w.screen.all.lock().unwrap();
             all.windows(3).any(|said| said == b"\x1b[c")
