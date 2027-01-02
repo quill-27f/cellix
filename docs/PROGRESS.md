@@ -12687,6 +12687,12 @@ morning's linger card: Copy Command on a language's card gave the linger card's 
 the card up. The other read the frame App's message; both tests now read what a person sees.
 "Restored 1 files" reads "Restored 1 file".
 
+Every failure that checks words on the screen (about 160) was then looked at by hand. Most set the
+old window's own state or look before background work is done. Three were faults, now fixed: Commit
+in Review didn't check that what's staged is what it had shown (#193); a file with every change kept
+still said "Keep what you want"; and Show Agents with nothing running opened a shell, not the agents
+to start and how they work.
+
 ## 2027-01-02: The spacing baseline for the state route, and a card off the tab row (#472)
 
 Every new spacing finding of the whole tour (512, in 281 different places) was looked at. One was a

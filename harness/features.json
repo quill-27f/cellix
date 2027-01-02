@@ -30900,6 +30900,20 @@
     "passes": true
   },
   {
+    "id": "state-commit-shown",
+    "milestone": 17,
+    "title": "Commit in a state window's Review refuses what was staged since it was shown (#193, #471)",
+    "test": "commit_in_a_state_windows_review_refuses_what_was_staged_since_it_was_shown",
+    "passes": true
+  },
+  {
+    "id": "state-empty-pane-agents",
+    "milestone": 17,
+    "title": "The side pane shown with nothing in it has the agents to start and how they work in a state window (#471)",
+    "test": "an_empty_side_pane_shows_the_agents_to_start_in_a_state_window",
+    "passes": true
+  },
+  {
     "id": "state-pane-left",
     "milestone": 17,
     "title": "Settings' Side pane on Left puts a state window's side pane first, hidden from the window's corner (#134)",

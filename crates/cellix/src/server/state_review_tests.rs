@@ -2473,3 +2473,44 @@ fn find_in_a_state_window_looks_through_review() {
         assert!(marked(&a).is_none());
     }
 }
+
+/// Commit takes what this window's Review showed as staged, or nothing (#193): another file
+/// staged in its place since, by an agent say, isn't asked about, and the next press, with the
+/// list read again, is. Once every change is kept the page says the file is staged.
+#[test]
+fn commit_in_a_state_windows_review_refuses_what_was_staged_since_it_was_shown() {
+    let (dir, mut core, tree) = repo(18, 18);
+    let mut a = StateClient::attach(&mut core, (150, 40));
+    settle(&mut core, &mut [&mut a]);
+    open_review(&mut core, &mut a);
+    press_first(&mut a, "[Keep]");
+    settle_until(&mut core, &mut [&mut a], |c| {
+        let text = text_of(&c[0].grid);
+        text.contains("Commit · 1 staged") && text.contains("This file is staged")
+    });
+    let staged = || cellix_review::index_text(dir.path(), Path::new("long.txt"));
+    assert_eq!(staged(), tree);
+    press_first(&mut a, "[Commit · 1 staged]");
+    settle_until(&mut core, &mut [&mut a], |c| {
+        text_of(&c[0].grid).contains("Commit message")
+    });
+    a.key(Key::Esc, false);
+    settle(&mut core, &mut [&mut a]);
+
+    git(dir.path(), &["reset", "-q", "--", "long.txt"]);
+    std::fs::write(dir.path().join("other.txt"), "theirs\n").unwrap();
+    git(dir.path(), &["add", "other.txt"]);
+    press_first(&mut a, "[Commit · 1 staged]");
+    settle_until(&mut core, &mut [&mut a], |c| {
+        text_of(&c[0].grid).contains("changed since Review showed it")
+    });
+    assert!(!text_of(&a.grid).contains("Commit message"));
+    settle_until(&mut core, &mut [&mut a], |c| {
+        // Read again, the file has its Keep back.
+        text_of(&c[0].grid).contains("[Keep]")
+    });
+    press_first(&mut a, "[Commit · 1 staged]");
+    settle_until(&mut core, &mut [&mut a], |c| {
+        text_of(&c[0].grid).contains("Commit message")
+    });
+}

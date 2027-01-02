@@ -290,6 +290,9 @@ pub struct Page<K> {
     pub tokens: (HashMap<usize, LineTokens<K>>, HashMap<usize, LineTokens<K>>),
 }
 
+/// Said after a file's last change once all of them are staged.
+const STAGED_WORDS: &str = "This file is staged. Choose Git: Commit Staged Changes in the palette.";
+
 /// What can be done with a page's changes, by what they're compared with.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Offers {
@@ -1517,7 +1520,15 @@ impl<K: Copy> View<K> {
             && let Some(path) = self.current_path()
             && (self.index)(&self.root, path) == self.new
         {
-            return "This file is staged. Choose Git: Commit Staged Changes in the palette.".into();
+            return STAGED_WORDS.into();
+        }
+        // A state window hasn't the files' texts: its page says which changes are kept.
+        if let Some(page) = &self.page
+            && page.offers == Offers::Keep
+            && !page.hunks.is_empty()
+            && page.hunks.iter().all(|hunk| hunk.kept)
+        {
+            return STAGED_WORDS.into();
         }
         match &self.fixed {
             None => {

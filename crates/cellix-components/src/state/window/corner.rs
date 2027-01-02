@@ -154,7 +154,8 @@ impl Window {
     }
 
     /// Hides the side pane, what runs in it going on, or shows it where it was left. With
-    /// nothing in it, it opens as Ctrl+J opens it, on a terminal.
+    /// nothing in it, it opens on the agents there are to start and how they work, as on frames.
+    /// An older server has no list of them: then on a terminal, as Ctrl+J does.
     pub(super) fn toggle_side(&mut self, replica: &mut Replica) -> Vec<Out> {
         if self.layout().side.is_some() {
             self.side.put_away();
@@ -165,6 +166,9 @@ impl Window {
         if self.side.holds() {
             self.side.bring();
             return Vec::new();
+        }
+        if replica.minor >= cellix_wire::agents_list::SINCE {
+            return self.toggle_agents(replica);
         }
         (self.key_command(replica, Command::ToggleTerminal)).unwrap_or_default()
     }

@@ -556,6 +556,39 @@ fn a_state_window_lets_go_of_the_picture_shown_longest_ago_and_gets_it_again() {
     );
 }
 
+/// The side pane shown with nothing in it has the agents there are to start and says how they
+/// work, from its button and its command; it starts nothing, and goes away again.
+#[test]
+fn an_empty_side_pane_shows_the_agents_to_start_in_a_state_window() {
+    let (_dir, mut core) = core_with(&[("a.txt", "one\n")]);
+    let mut a = StateClient::attach(&mut core, (150, 40));
+    settle(&mut core, &mut [&mut a]);
+    for command in [Command::ShowAgents, Command::TogglePanel] {
+        let window = &mut a.state.window;
+        let out = window.command(&mut a.state.replica, command, &*a.measure);
+        a.out(out.unwrap());
+        settle_until(&mut core, &mut [&mut a], |c| {
+            c[0].grid.text().contains("HOW IT WORKS")
+        });
+        assert!(a.state.replica.shell.programs.is_empty(), "nothing started");
+        let window = &mut a.state.window;
+        let out = window.command(&mut a.state.replica, command, &*a.measure);
+        a.out(out.unwrap());
+        settle(&mut core, &mut [&mut a]);
+        assert!(!a.grid.text().contains("HOW IT WORKS"));
+        // Put away, it's still held: closed, the next command finds the pane empty.
+        let window = &mut a.state.window;
+        let out = window.command(&mut a.state.replica, Command::ListAgents, &*a.measure);
+        a.out(out.unwrap());
+        let window = &mut a.state.window;
+        if window.layout().side.is_some() {
+            let out = window.command(&mut a.state.replica, Command::ListAgents, &*a.measure);
+            a.out(out.unwrap());
+        }
+        settle(&mut core, &mut [&mut a]);
+    }
+}
+
 /// Ctrl+J in a state window with no program starts a terminal on the server, as the frame
 /// route's key does, and the window shows it in its side pane with the keyboard: what's
 /// typed then goes to the shell, not into the file.
