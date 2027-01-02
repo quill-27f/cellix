@@ -8,6 +8,7 @@ use cellix_components::support::{Client as UiClient, Feature, Support};
 use cellix_components::tab_drag;
 use cellix_components::{dialog, layout_form, selection, tabs};
 use cellix_wire::files::Open;
+use cellix_wire::offer::LINGER_TITLE;
 use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
 use std::io;
@@ -353,7 +354,6 @@ const OFFER_BUTTONS: [&str; 3] = ["Install", "Not Now", "Never"];
 /// In the order they stand, the answer last, rightmost, as on every card that asks.
 const LINGER_BUTTONS: [&str; 3] = ["Not Now", "Copy Command", "Turn On"];
 const LINGER_WIDTH: u16 = 52;
-const LINGER_TITLE: &str = "Agents here stop when you disconnect";
 const LINGER_WORDS: &str = "This server ends your programs when you log out, so agents and shells \
                             would stop with the SSH connection. Turning on lingering keeps them \
                             running.";
@@ -11883,7 +11883,10 @@ impl App {
                 }
                 match restore(&root, &commit) {
                     Ok(count) => {
-                        self.say(format!("Restored {count} files, and saved a point to redo"));
+                        let files = if count == 1 { "file" } else { "files" };
+                        self.say(format!(
+                            "Restored {count} {files}, and saved a point to redo"
+                        ));
                     }
                     Err(why) => self.say_not_undone(&why),
                 }
@@ -39948,10 +39951,9 @@ mod tests {
         }
         git(&a, &["update-ref", "refs/cellix/turns/0000000001", "HEAD"]);
         app.run(Command::UndoTurn);
-        assert_eq!(
-            &*app.message.borrow(),
-            "Turns saved before 0.41.2 can't be undone safely; use git"
-        );
+        let text = screen(&app).text();
+        let said = "Turns saved before 0.41.2 can't be undone safely; use git";
+        assert!(text.contains(said), "{text}");
     }
 
     #[test]
@@ -44600,7 +44602,8 @@ chmod +x terminal-browser"#,
         assert!(runs_on, "one paragraph: {card:#?}");
         let (x, y) = find(&screen(&app), "Copy Command");
         app.handle(mouse(MouseKind::Left, x + 1, y));
-        assert_eq!(app.clipboard, "brew install jdtls");
+        let copied = app.view.outgoing_clipboard.take();
+        assert_eq!(copied.as_deref(), Some("brew install jdtls"));
         let text = screen(&app).text();
         assert!(!text.contains("Java support"), "answered");
         // The card's gone, and the bar says what to do next.

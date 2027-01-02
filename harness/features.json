@@ -30893,6 +30893,13 @@
     "passes": true
   },
   {
+    "id": "state-offer-copy",
+    "milestone": 17,
+    "title": "Copy Command on a language's card copies its command and closes the card in a state window (#471)",
+    "test": "copying_a_languages_install_command_answers_its_card_in_a_state_window",
+    "passes": true
+  },
+  {
     "id": "state-pane-left",
     "milestone": 17,
     "title": "Settings' Side pane on Left puts a state window's side pane first, hidden from the window's corner (#134)",

@@ -32,6 +32,33 @@ fn a_state_window_offers_a_languages_support_and_takes_the_answer() {
     });
 }
 
+/// Copy Command on a language's card, as where its install failed, copies that language's
+/// command, closes the card in every window and says what to do next.
+#[test]
+fn copying_a_languages_install_command_answers_its_card_in_a_state_window() {
+    let (_dir, mut core) = core_with(&[("Main.java", "class Main {}\n")]);
+    let mut a = StateClient::attach(&mut core, (150, 30));
+    let mut b = StateClient::attach(&mut core, (150, 30));
+    settle(&mut core, &mut [&mut a, &mut b]);
+    (core.app_mut()).offer_for_test("Java", "exit 1");
+    settle_until(&mut core, &mut [&mut a, &mut b], |c| {
+        c[0].grid.text().contains("Install Java support?")
+    });
+    press_word(&mut a, "[Install]");
+    settle_until(&mut core, &mut [&mut a, &mut b], |c| {
+        c[0].grid.text().contains("Copy Command")
+    });
+    press_word(&mut a, "Copy Command");
+    settle_until(&mut core, &mut [&mut a, &mut b], |c| {
+        c.iter().all(|c| !c.grid.text().contains("Java support"))
+    });
+    assert_eq!(a.copied, ["exit 1"]);
+    assert!(b.copied.is_empty(), "{:?}", b.copied);
+    let text = a.grid.text();
+    assert!(text.contains("Copied: exit 1"), "{text}");
+    assert!(!text.contains("disconnect as you like"), "{text}");
+}
+
 /// Running a cell where Python has no Jupyter offers to install it on the card, over that
 /// notebook only, naming what it would run, and Install runs it in that window's side pane.
 /// Frames offer it in a menu, and a state window said only that it was missing.
