@@ -1145,7 +1145,7 @@ impl Window {
             self.comment_notice(replica, applied.snapshot);
         }
         self.take_setup(replica, applied.setup);
-        self.take_review(replica, applied);
+        let withdrawn = self.take_review(replica, applied);
         self.take_worktree(applied);
         if applied.snapshot {
             self.last_typed = None;
@@ -1206,6 +1206,7 @@ impl Window {
         }
         self.clamp(replica);
         let mut out: Vec<Out> = self.copied(replica).into_iter().collect();
+        out.extend(withdrawn);
         out.extend(picked);
         out.extend(self.take_task(replica, applied));
         if applied.brought.is_some() {

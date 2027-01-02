@@ -12680,6 +12680,11 @@ The `71-state-track-*` scenes wait for the page rather than the source's marks, 
 - A project opened again with its agent running started with the keyboard in the file, so the first words typed for the agent went into it. A state window now starts in the agent in front, as frames do; a file named at the command line keeps the keyboard (`a_state_windows_first_keys_go_to_the_agent_in_front`, found by the tour's `m1-prompt-keys-reopened`).
 - Scenes corrected for the new window: a question's buttons are painted a row over their cells, so `286` pressed under Stop and Quit; Undo is pressed, as Enter is Cancel where work would go; a helper's row opens its own tab; To-dos leaves a proposal in view. `term.py` now keeps a failed scene's whole screen, and the input trace says where a press landed.
 
+## 2027-01-02: Words about a withdrawn change are kept in a state window (#563)
+
+Words typed to reject a change were lost when its agent took it back. They now go to that window's
+clipboard and the bar says so, as in the old window.
+
 ## 2027-01-02: Pictures pasted on a page in a state window (#500)
 
 They went to the ignored `.cellix/pasted` and the page got a path in words. Now, as in the old

@@ -2318,6 +2318,65 @@ fn reject_on_a_proposals_title_asks_why_in_a_state_window() {
     );
 }
 
+/// The agent takes its change back while the person types why they reject it: the words go to
+/// that window's clipboard and the bar says so, as on frames, and the next change starts empty.
+#[test]
+fn words_typed_to_reject_a_withdrawn_change_go_to_a_state_windows_clipboard() {
+    let (_dir, mut core, tree) = repo(18, 18);
+    let mut a = StateClient::attach(&mut core, (124, 40));
+    let mut b = StateClient::attach(&mut core, (124, 40));
+    core.app_mut().arm_dialogs();
+    settle(&mut core, &mut [&mut a, &mut b]);
+    let asks = "Why reject it? Enter rejects, Esc keeps it";
+    for (typed, next) in [("too much", false), ("", false), ("too little", true)] {
+        let all = tree.replace("row 001", "row 001 proposed");
+        let (caller, _reply) = core.app_mut().propose_to(Path::new("long.txt"), &all);
+        core.stale_all();
+        settle_until(&mut core, &mut [&mut a, &mut b], |c| {
+            text_of(&c[0].grid).contains("row 001 proposed")
+        });
+        std::thread::sleep(Duration::from_millis(700));
+        a.draw();
+        press_first(&mut a, "[Reject]");
+        settle(&mut core, &mut [&mut a, &mut b]);
+        assert!(text_of(&a.grid).contains(asks), "{}", text_of(&a.grid));
+        if !typed.is_empty() {
+            a.typed(typed);
+        }
+        a.draw();
+        // Another is waiting behind it, so the next one's page takes its place at once.
+        let behind = next.then(|| {
+            let other = tree.replace("row 002", "row 002 proposed");
+            core.app_mut().propose_to(Path::new("long.txt"), &other)
+        });
+        drop(caller);
+        core.app_mut().drop_left_changes();
+        core.stale_all();
+        settle_until(&mut core, &mut [&mut a, &mut b], |c| {
+            !text_of(&c[0].grid).contains("row 001 proposed")
+        });
+        let said = "What you typed is on the clipboard";
+        let copied = std::mem::take(&mut a.copied);
+        if typed.is_empty() {
+            assert!(copied.is_empty(), "{copied:?}");
+            assert!(!text_of(&a.grid).contains(said));
+        } else {
+            assert_eq!(copied, [typed]);
+            assert!(text_of(&a.grid).contains(said), "{}", text_of(&a.grid));
+        }
+        assert!(b.copied.is_empty(), "only the window that typed them");
+        if behind.is_some() {
+            assert!(!text_of(&a.grid).contains(asks));
+            std::thread::sleep(Duration::from_millis(700));
+            a.draw();
+            press_first(&mut a, "[Reject]");
+            settle(&mut core, &mut [&mut a, &mut b]);
+            let text = text_of(&a.grid);
+            assert!(text.contains(asks) && !text.contains(typed), "{text}");
+        }
+    }
+}
+
 /// A proposed change put aside, or behind Settings, is said to wait, shorter where the bar has
 /// little room, and a press on the words or Ctrl+G shows it: the agent waits for the answer.
 #[test]

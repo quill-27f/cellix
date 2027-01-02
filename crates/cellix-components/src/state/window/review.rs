@@ -58,6 +58,19 @@ pub struct ReviewPart {
     unsent: String,
 }
 
+/// What's said as the words typed to reject a change go to the clipboard.
+pub const WITHDRAWN_WITH_WORDS: &str =
+    "That change was withdrawn. What you typed is on the clipboard";
+
+impl ReviewPart {
+    /// What was typed to reject a change and never sent, as its question closes for good.
+    fn take_unsent(&mut self) -> Option<String> {
+        let asked = self.asking.take().and_then(|q| q.unsent());
+        let kept = std::mem::take(&mut self.unsent);
+        asked.or((!kept.is_empty()).then_some(kept))
+    }
+}
+
 impl std::fmt::Debug for ReviewPart {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("ReviewPart")
@@ -345,10 +358,13 @@ impl ReviewPart {
 
 impl Window {
     /// Takes in a batch's pages: the one offered, or the one shown changed or gone.
-    pub(super) fn take_review(&mut self, replica: &mut Replica, applied: &Applied) {
-        if let Some(id) = self.review.id
+    pub(super) fn take_review(&mut self, replica: &mut Replica, applied: &Applied) -> Vec<Out> {
+        let before = self.review.id;
+        let mut words = Vec::new();
+        if let Some(id) = before
             && replica.diff(id).is_none()
         {
+            words.extend(self.review.take_unsent());
             self.review = ReviewPart {
                 area: self.review.area,
                 closed: self.review.closed,
@@ -365,6 +381,8 @@ impl Window {
         for id in &applied.pages {
             let shown = [self.review.id, self.review.closed].contains(&Some(*id));
             if !shown && replica.diff(*id).is_some() {
+                // Another change's page: what was typed about the last isn't for it.
+                words.extend(self.review.take_unsent());
                 self.review.id = Some(*id);
                 self.review.anchor = None;
                 self.review.asked.clear();
@@ -372,6 +390,21 @@ impl Window {
                 self.lend_sidebar();
             }
         }
+        self.take_shown_review(replica, applied);
+        let proposal = (self.review.id.and_then(|id| replica.diff(id)))
+            .is_some_and(|d| d.head.basis == Basis::Proposal);
+        // Only the words kept: a question about the working tree stays open.
+        if !proposal && !self.review.unsent.is_empty() {
+            words.push(std::mem::take(&mut self.review.unsent));
+        }
+        // The change they were typed about has gone, and with it the question they stood in.
+        words.pop().map_or_else(Vec::new, |words| {
+            self.said = Some(WITHDRAWN_WITH_WORDS.into());
+            vec![Out::Clipboard(words)]
+        })
+    }
+
+    fn take_shown_review(&mut self, replica: &mut Replica, applied: &Applied) {
         let Some(id) = self.review.id else {
             return;
         };

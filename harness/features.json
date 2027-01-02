@@ -30886,6 +30886,13 @@
     "passes": true
   },
   {
+    "id": "state-withdrawn-words",
+    "milestone": 17,
+    "title": "Words typed to reject a change its agent takes back go to the clipboard in a state window (#563)",
+    "test": "words_typed_to_reject_a_withdrawn_change_go_to_a_state_windows_clipboard",
+    "passes": true
+  },
+  {
     "id": "state-pane-left",
     "milestone": 17,
     "title": "Settings' Side pane on Left puts a state window's side pane first, hidden from the window's corner (#134)",
