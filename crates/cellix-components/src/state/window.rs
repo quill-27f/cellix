@@ -837,6 +837,16 @@ impl Window {
         }
     }
 
+    /// Before a sidebar view's own command: over a page such as Review, a window with no room
+    /// beside it shows the sidebar as a drawer. What isn't in view counts as hidden, so the
+    /// first press shows it.
+    fn drawer_over_page(&mut self) {
+        if self.over().is_some() && self.needs_drawer() && self.layout().tree.is_none() {
+            self.tree_hidden = true;
+            self.sidebar_drawer = true;
+        }
+    }
+
     fn needs_drawer(&self) -> bool {
         self.compact() || self.side.crowded(self.size.0)
     }
