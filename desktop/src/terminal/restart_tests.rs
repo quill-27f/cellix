@@ -358,8 +358,10 @@ fn a_restart_names_the_connected_folder_and_the_server_it_reached() {
     tab.entry.directory = link.display().to_string();
     app.tabs.push(tab);
     app.restart_workspace_server(0, None);
-    run_until(&mut app, &ctx, "asked", &|_| home.join("asked").exists());
-    let asked = std::fs::read_to_string(home.join("asked")).unwrap();
+    // The shell makes the file before it writes its line.
+    let asked = || std::fs::read_to_string(home.join("asked")).unwrap_or_default();
+    run_until(&mut app, &ctx, "asked", &|_| asked().ends_with('\n'));
+    let asked = asked();
     assert_eq!(
         asked.trim(),
         format!(

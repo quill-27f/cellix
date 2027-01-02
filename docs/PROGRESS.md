@@ -12852,3 +12852,8 @@ The Linux check of 0.42.2's first tree failed `every_feature_test_is_built_on_li
 Desktop tests lacked `"where": "desktop"`, and the Homebrew one was built on macOS only. It's a wrapper
 now. One press-timing test took 1.1 s of the 1 s allowed with four release builds beside it, and the
 check reached its 30 minutes; it's run alone next.
+
+The Mac check then failed once each in two Desktop tests. `a_restart_names_the_connected_folder_and_the_server_it_reached`
+read its stand-in's file between its making and its line; it waits for the line now.
+`desktop_state_window_resizes_from_the_lines_it_holds_over_a_slow_link` took 19.8 ms of 16.7 once and under 5 ms
+in 14 runs after, so it's left as it was.
