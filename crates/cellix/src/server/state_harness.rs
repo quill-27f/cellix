@@ -1146,9 +1146,12 @@ impl Route {
         let mut scratch = Grid::new(1, 1, cellix_render::Style::default());
         self.draw(app, &mut scratch);
         let input = match event {
-            // The state client has no frame shortcut recorder.
             Event::Key(key)
-                if crate::client::quit_key(&self.client.window.bindings, key, false) =>
+                if crate::client::quit_key(
+                    &self.client.window.bindings,
+                    key,
+                    self.client.recording_keys(),
+                ) =>
             {
                 return self.request_quit(app);
             }

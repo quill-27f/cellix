@@ -576,3 +576,70 @@ fn reconnecting_keeps_the_runner_draft_for_copy_and_never_resubmits_it() {
     assert_eq!(held(&first).unwrap().agents.len(), 1);
     assert_eq!(buffer_text(&core, "notes.txt"), "one\ntwo\nthree\n");
 }
+
+/// A command's keys are recorded in the window: pressed on its row, every key goes to Settings,
+/// those of the window's own too, from the press itself and before the server has answered. Esc
+/// gives up and the next keys are the window's again; Enter keeps them, and they work at once.
+#[test]
+fn a_state_window_records_a_commands_new_keys() {
+    let (_dir, mut core) = two_files();
+    let mut a = StateClient::attach(&mut core, (150, 50));
+    settle(&mut core, &mut [&mut a]);
+    let out = a.state.window.command(
+        &mut a.state.replica,
+        cellix_input::Command::OpenSettings,
+        &*a.measure,
+    );
+    a.out(out.unwrap());
+    settle_until(&mut core, &mut [&mut a], |c| held(c[0]).is_some());
+    let rerun = (held(&a).unwrap().shortcuts.iter())
+        .position(|s| s.name == "Tasks: Rerun Last Task")
+        .expect("the command");
+    a.typed("rerun");
+    settle(&mut core, &mut [&mut a]);
+
+    // Quick Open's key, sent before the server has answered the press on the row.
+    press(&mut a, Control::Shortcut(rerun));
+    assert!(a.state.recording_keys(), "from the press itself");
+    a.key(Key::Char('p'), true);
+    settle(&mut core, &mut [&mut a]);
+    let recorded = |a: &StateClient| held(a).unwrap().recording.clone();
+    assert_eq!(recorded(&a), Some((rerun, Some("Ctrl+P".into()))));
+    assert!(a.grid.text().contains("Ctrl+P"), "{}", a.grid.text());
+    a.key(Key::Esc, false);
+    assert!(!a.state.recording_keys(), "given up here at once");
+    settle(&mut core, &mut [&mut a]);
+    assert_eq!(recorded(&a), None);
+    assert!(held(&a).is_some(), "Settings stays open");
+    assert!(!held(&a).unwrap().shortcuts[rerun].user, "nothing kept");
+
+    press(&mut a, Control::Shortcut(rerun));
+    a.input(Input::Key {
+        key: Key::Char('y'),
+        mods: Mods {
+            ctrl: true,
+            alt: true,
+            ..Default::default()
+        },
+        repeat: false,
+    });
+    a.key(Key::Enter, false);
+    settle(&mut core, &mut [&mut a]);
+    let kept = &held(&a).unwrap().shortcuts[rerun];
+    assert!(kept.user, "{kept:?}");
+    assert_eq!(kept.keys, ["Ctrl+Alt+Y"]);
+    assert_eq!(recorded(&a), None);
+    let pressed = cellix_wire::key_event(
+        Key::Char('y'),
+        Mods {
+            ctrl: true,
+            alt: true,
+            ..Default::default()
+        },
+    );
+    assert_eq!(
+        a.state.window.bindings.command(pressed),
+        Some(cellix_input::Command::RerunLastTask),
+        "the window's keys follow"
+    );
+}

@@ -377,6 +377,7 @@ impl CellixView {
 
     pub(crate) fn claims_key(&self, key: egui::Key, modifiers: egui::Modifiers) -> bool {
         self.recording_shortcut
+            || self.state_records_keys()
             || (self.shortcut_actions
                 && matches!(key_input(key,modifiers,false),
             Some(Input::Key{key,mods,..}) if self.bindings.custom(cellix_wire::key_event(key,mods))))

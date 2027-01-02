@@ -2026,6 +2026,12 @@ impl Remote {
             .is_some_and(state::Client::started)
     }
 
+    /// Whether the keys pressed are a command's new ones, which Settings records.
+    fn recording_keys(&self) -> bool {
+        self.facts.recording_shortcut
+            || (self.state.borrow().as_ref()).is_some_and(state::Client::recording_keys)
+    }
+
     fn open_pending_compass(&mut self, waited: bool) {
         let Some(CompassOpen { root, preview }) = &self.pending_compass else {
             return;
@@ -2209,7 +2215,7 @@ impl Remote {
         match event {
             // Quit asked here is this window's: with other windows on the workspace it goes
             // alone, and only the last asks what Quit asks of the workspace.
-            Event::Key(key) if quit_key(&self.keys, key, self.facts.recording_shortcut) => {
+            Event::Key(key) if quit_key(&self.keys, key, self.recording_keys()) => {
                 self.run(Command::Quit);
             }
             // A numbered tab's key is one a server older than 1.28 cannot read: it gets nothing,

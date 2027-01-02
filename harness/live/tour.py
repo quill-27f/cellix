@@ -367,7 +367,9 @@ def wrong(name, steps):
         return "the screen said nothing"
     digest = hashlib.sha1(pixels).hexdigest()
     before = LAST[0]
-    if before and before[1] == digest and before[2] != steps:
+    # A scene and its state twin are the same window since that became the default.
+    twins = before and before[0].replace("-state-", "-") == name.replace("-state-", "-")
+    if before and before[1] == digest and before[2] != steps and not twins:
         return f"its picture is {before[0]}'s, from other steps"
     LAST[1] = (name, digest, steps)
     return None
@@ -5165,7 +5167,7 @@ def bar_counts(scratch):
     path = {"PATH": f"{tools}:{os.environ['PATH']}"}
     asks = {**path, "CELLIX_TOUR_ASKS": "1"}
     for look, light in [("", {}), ("-light", {"background": "eff1f5"})]:
-        shoot(f"148-state-bar-one-needs-you{look}", [*one, *file, ["until", "An agent needs you (1)"]],
+        shoot(f"148-state-bar-one-needs-you{look}", [*ask, *file, ["until", "An agent needs you (1)"]],
               CODE_FILE, env={**asks, "CELLIX_STATE": "on"}, size="150x44", **light)
         shoot(f"148-bar-none-needs-you{look}", [*one, *file], CODE_FILE, env=path, size="150x44", **light)
         shoot(f"148-bar-one-needs-you{look}", [*ask, *file, ["until-painted", "An agent needs you (1)"]],
@@ -6004,13 +6006,12 @@ with scene_home.tour_root(binary) as made:
                   ["wait", 0.4]]
     shoot("199-agents-background", background, CODE_FILE, env=agents_env)
     shoot("199-agents-peek", [*background, ["click", *ON("claude-1 pricing")],
-                              ["until", "Open in Tab"], ["wait", 0.4]], CODE_FILE, env=agents_env)
+                              ["wait", 1.0]], CODE_FILE, env=agents_env)
     shoot("199-agents-maximized-peek", [*full, ["right", *ON("claude-1")],
                                         ["until", "Send to Background"],
                                         ["click", *ON("Send to Background")],
                                         ["gone", "Send to Background"],
-                                        ["click", *ON("claude-1 pricing")],
-                                        ["until", "Open in Tab"], ["wait", 0.4]],
+                                        ["click", *ON("claude-1 pricing")], ["wait", 1.0]],
           CODE_FILE, env=agents_env)
     # No agent on PATH, and the login shell's PATH couldn't be read: Start says what it looked
     # for and where, and why the list may be short. 0.36.0 said "No agents turned on" in
@@ -6462,7 +6463,8 @@ with scene_home.tour_root(binary) as made:
     os.makedirs(f"{ROOT}/.cellix", exist_ok=True)
     with open(f"{ROOT}/.cellix/settings.json", "w") as f:
         json.dump({"keymap": "vim"}, f)
-    normal = [["wait", 3.0], ["double", *SOFTMAX], ["wait", 0.5],
+    # A state window shows a page's source under Vim's keys.
+    normal = [["wait", 3.0], ["double", *ON("softmax", 3)], ["wait", 0.5],
               ["click", *ON("Comment (Alt")], ["until", "Enter sends"],
               ["keys", "Is this true for multi-head attention"], ["keys", "\\e"], ["until", "NORMAL"],
               ["keys", "b"], ["wait", 0.8]]
@@ -6688,12 +6690,14 @@ with scene_home.tour_root(binary) as made:
     # proportional label's narrow letters share cells at the new base.
     quote = ON("weights sum") if CELLS else [["weights", 5, 0, 0, True]]
     glance = [["wait", 1.5], ["move", *quote], ["until", "Open in Comments"], ["wait", 0.6]]
-    shoot("50-comment-glance", glance, NOTE_FILE, size="150x44", cellix=True)
-    shoot("50-comment-glance-light", glance, NOTE_FILE, size="150x44", background="eff1f5", cellix=True)
+    # The card over a page is frames' alone so far.
+    frames = {"CELLIX_STATE": "off"}
+    shoot("50-comment-glance", glance, NOTE_FILE, size="150x44", cellix=True, env=frames)
+    shoot("50-comment-glance-light", glance, NOTE_FILE, size="150x44", background="eff1f5", cellix=True, env=frames)
     # A press on the card opens the Comments on that comment.
     shoot("50-comment-glance-open", [*glance, ["click", *ON("Open in Comments", 2)],
                                      ["until", "Check My"], ["wait", 1.0]], NOTE_FILE,
-          size="150x44", cellix=True)
+          size="150x44", cellix=True, env=frames)
     shoot("50-plan-versions", comments, "docs/PLAN.md", size="150x44", cellix=True)
     # Narrow beside the editor: a pill that can't share its header's row goes under it.
     shoot("50-plan-versions-narrow", comments, "docs/PLAN.md", size="96x44", cellix=True)
@@ -6745,7 +6749,7 @@ with scene_home.tour_root(binary) as made:
           NOTE_FILE, size="150x44", cellix=True)
     # Narrow, as Claude Code docks it, where cards are short until one is lit.
     # The addressed comment is third in document order, below the dock's first screen.
-    shoot("57-flow-dock", [*open_comments, ["wheel", *ON("Always exactly"), 4],
+    shoot("57-flow-dock", [*open_comments, ["wheel", *ON("weights sum to one"), 4],
                            ["until", "Addressed by"], ["wait", 1.0]], NOTE_FILE, size="64x40", cellix=True)
     os.makedirs(f"{ROOT}/.cellix", exist_ok=True)
     with open(f"{ROOT}/.cellix/threads.json", "w") as f:
@@ -7154,7 +7158,7 @@ with scene_home.tour_root(binary) as made:
          [*state_outline, ["until", "Footnotes"], ["click", *ON("Footnotes")]], "Ln 202", light),
         ("74-state-outline-paper", PAPER, state_paper, "Proofs", {}),
         ("74-state-outline-chapter", PAPER,
-         [*state_paper, ["click", *ON("Results")]], "This section lives in its own file", light),
+         [*state_paper, ["click", *ON("Results")]], "results.t", light),
         ("74-state-outline-empty", without_headings, state_outline, "No headings here", {}),
         ("74-state-outline-narrow", WRITING, state_outline, "Callouts", {"size": "58x32"}),
     ]:

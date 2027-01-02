@@ -91,6 +91,11 @@ impl CellixView {
         (self.route.client.as_ref()).is_some_and(state::Client::started)
     }
 
+    /// Whether Settings here is recording a command's new keys.
+    pub(super) fn state_records_keys(&self) -> bool {
+        (self.route.client.as_ref()).is_some_and(state::Client::recording_keys)
+    }
+
     /// Takes a message of the state route into the window, or hands it back.
     pub(super) fn take_state(&mut self, msg: ServerMsg) -> Option<ServerMsg> {
         if !state::Client::wants(&msg) {

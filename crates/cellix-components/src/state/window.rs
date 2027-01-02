@@ -24,6 +24,7 @@ mod finding;
 mod folds;
 mod foot;
 mod go_to_line;
+mod holding;
 mod language;
 mod launch;
 mod line_note;
@@ -411,6 +412,7 @@ pub struct Window {
     foot_spots: FootSpots,
     /// The size of the side pane's programs while no file is in front, in percent.
     program_zoom: u16,
+    holding: holding::Holding,
     zoom_spot: zooming::Spot,
     /// The status row's paint in the grid it was last drawn into, which a client raises
     /// with its bar's, as it raises a frame window's (#153).
@@ -585,6 +587,7 @@ impl Window {
             foot: Foot::default(),
             foot_spots: FootSpots::default(),
             program_zoom: crate::zoom::NORMAL,
+            holding: holding::Holding::default(),
             zoom_spot: None,
             foot_paint: (0, 0),
             bindings: crate::keys::Bindings::default(),
@@ -1436,6 +1439,10 @@ impl Window {
                         part.watch(replica, body)
                             .map(|w| Out::Send(ClientMsg::Watch(w))),
                     );
+                    if let Some(text) = part.late_copy(replica) {
+                        self.said = Some("Copied".into());
+                        out.push(Out::Clipboard(text));
+                    }
                 }
                 None => {
                     if let Some((_, body)) = behind.iter().find(|(id, _)| *id == part.id) {
@@ -2620,6 +2627,7 @@ impl Window {
             .chain(self.review.read.wake())
             .chain(self.language.wake())
             .chain(self.standing.wake())
+            .chain(self.held_wake())
             .chain(
                 self.programs
                     .iter()
@@ -2782,6 +2790,9 @@ impl Window {
         {
             self.selection_bar.dragging = false;
         }
+        if self.hold_drag(replica, input, now) {
+            return Vec::new();
+        }
         let raised = self.on_sidebar_heading(input);
         let input = raised.as_ref().unwrap_or(input);
         let file_drag = self.file_drag.take();
@@ -2851,6 +2862,9 @@ impl Window {
         }
         if question::asked(replica).is_some() || self.page.confirm.is_some() {
             return self.question_input(replica, input, measure);
+        }
+        if let Some(out) = self.record_key(replica, input) {
+            return out;
         }
         if self.worktree.is_some() {
             return self.worktree_input(replica, input, measure);
@@ -3413,6 +3427,11 @@ impl Window {
             ..
         } = input
             && mods.ctrl
+            // An agent takes it as a new line, as on frames.
+            && !(self.side.focused
+                && !mods.alt
+                && !mods.shift
+                && self.side.agent_in_front(&replica.shell.programs))
         {
             if self.side.active.is_none()
                 && self.side.focused
@@ -3458,6 +3477,25 @@ impl Window {
                 == Some(cellix_input::Command::CommandPalette)
         {
             return self.key_command(replica, cellix_input::Command::CommandPalette);
+        }
+        // So are a size for its words, a layout, the file's numbered tabs and putting the
+        // pane away: none of them is typed into the program.
+        if self.side.focused
+            && self.side.active.is_some()
+            && let Input::Key { key, mods, .. } = input
+            && let Some(command) = self.bindings.command(cellix_wire::key_event(*key, *mods))
+        {
+            use cellix_input::Command;
+            match command {
+                Command::ShowTab(_) => return self.key_command(replica, command),
+                Command::ZoomIn
+                | Command::ZoomOut
+                | Command::ResetZoom
+                | Command::NextLayout
+                | Command::PreviousLayout
+                | Command::CloseDock => return self.command(replica, command, measure),
+                _ => {}
+            }
         }
         // Find looks through the program with the keyboard, as on frames.
         if self.side.focused
@@ -4013,6 +4051,11 @@ impl Window {
                 Vec::new()
             }
             Command::ShowTab(n) => {
+                // The side pane's while it has the keyboard, as on frames.
+                if self.side.open && self.side.focused {
+                    self.show_side_tab(replica, n);
+                    return Some(Vec::new());
+                }
                 if self.show_task_tab(n).is_some() {
                     return Some(Vec::new());
                 }
@@ -4319,6 +4362,7 @@ impl Window {
                         }
                         return Vec::new();
                     }
+                    self.holding.from = Some(pane);
                     match count {
                         2 => self.select_word(replica, pane, (line, column)),
                         3 => self.select_line(replica, pane, line),

@@ -550,6 +550,21 @@ impl Window {
         }
     }
 
+    /// Brings the pane's tab numbered `n` to the front: 1 to 8 as they stand, 9 the last. A
+    /// number past the last does nothing.
+    pub(super) fn show_side_tab(&mut self, replica: &Replica, n: u8) {
+        let tabs = self.side.every_tab(replica, self.icons_lead());
+        let tab = match n {
+            9.. => tabs.last(),
+            _ => (usize::from(n).checked_sub(1)).and_then(|at| tabs.get(at)),
+        };
+        match tab.map(|(_, tab)| *tab) {
+            Some(Ok(id)) => self.show_program(replica, id),
+            Some(Err(panel)) => self.side.show(panel, true),
+            None => {}
+        }
+    }
+
     fn list_tabs(&mut self, replica: &Replica, g: usize, measure: &dyn Measure) {
         let button = self.hits.iter().find(|(_, hit)| *hit == Hit::MoreTabs(g));
         let Some((button, _)) = button else {

@@ -340,14 +340,18 @@ impl Side {
     /// as on frames, so what's typed first never goes into the file. A file named at the
     /// command line keeps it.
     pub(super) fn place_keys(&mut self, programs: &[ProgramTab]) {
-        let front = (programs.iter()).find(|p| Some(p.id) == self.active);
-        let agent = front.is_some_and(|p| {
-            let own = !p.shell && !p.browser && !p.task;
-            !p.exited && (own || p.agent.is_some())
-        });
-        if self.open && agent && !self.file_named {
+        if self.open && self.agent_in_front(programs) && !self.file_named {
             self.focused = true;
         }
+    }
+
+    /// Whether the program in front is an agent, or a shell with one in it.
+    pub(super) fn agent_in_front(&self, programs: &[ProgramTab]) -> bool {
+        let front = (programs.iter()).find(|p| Some(p.id) == self.active);
+        front.is_some_and(|p| {
+            let own = !p.shell && !p.browser && !p.task;
+            !p.exited && (own || p.agent.is_some())
+        })
     }
 
     /// Whether it's open, and the program or page in front.

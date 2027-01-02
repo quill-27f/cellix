@@ -120,7 +120,9 @@ pub struct ProgramPart {
     selecting: bool,
     /// The size last asked of the server, and the lines last watched.
     sized: Option<(u16, u16)>,
-    watched: Option<(u32, Lines)>,
+    watched: Option<(u32, Vec<Lines>)>,
+    /// What was let go of is copied once all its lines have come.
+    copying: bool,
     /// The match Find is on, of those the replica holds.
     found_at: Option<usize>,
     /// That match, and whether it was the newest then.
@@ -304,16 +306,29 @@ impl ProgramPart {
         let (epoch, lines) = match replica.program(self.id) {
             Some(prog) => {
                 let top = self.top(prog);
-                (prog.head.epoch, Lines::new(top, top + u32::from(area.h)))
+                let shown = Lines::new(top, top + u32::from(area.h));
+                // And what's selected past it, so that all of it can be copied.
+                let selected = (self.ordered())
+                    .map(|(from, to)| Lines::new(from.1.max(prog.numbered().start), to.1 + 1))
+                    .filter(|s| !s.is_empty() && (s.start < shown.start || s.end > shown.end));
+                let lines = match selected {
+                    Some(s) if s.start <= shown.end && shown.start <= s.end => {
+                        vec![Lines::new(s.start.min(shown.start), s.end.max(shown.end))]
+                    }
+                    Some(s) if s.start < shown.start => vec![s, shown],
+                    Some(s) => vec![shown, s],
+                    None => vec![shown],
+                };
+                (prog.head.epoch, lines)
             }
             None if self.watched.is_some() => return None,
-            None => (0, Lines::new(0, 0)),
+            None => (0, vec![Lines::new(0, 0)]),
         };
-        if self.watched == Some((epoch, lines)) {
+        if (self.watched.as_ref()).is_some_and(|(at, held)| (*at, held) == (epoch, &lines)) {
             return None;
         }
-        self.watched = Some((epoch, lines));
-        Some(replica.watch_program(self.id, vec![lines]))
+        self.watched = Some((epoch, lines.clone()));
+        Some(replica.watch_program(self.id, lines))
     }
 
     /// Lets go of the program while it isn't shown: once, until it's watched again.
@@ -474,6 +489,7 @@ impl ProgramPart {
                     match kind {
                         MouseKind::Left => {
                             self.selecting = true;
+                            self.copying = false;
                             // Shift ends the one there is where it lands, as in any terminal.
                             let from = self.selection.filter(|_| mods.shift);
                             self.selection = Some((from.map_or(at, |(from, _)| from), at));
@@ -489,7 +505,10 @@ impl ProgramPart {
                                 *end = at;
                             }
                             // What's selected here is copied as it's let go of.
-                            said.extend(self.picked(prog, replica).map(Said::Clipboard));
+                            let picked = self.picked(prog, replica);
+                            self.copying =
+                                picked.is_none() && self.ordered().is_some_and(|(a, b)| a != b);
+                            said.extend(picked.map(Said::Clipboard));
                         }
                         _ => {}
                     }
@@ -498,6 +517,20 @@ impl ProgramPart {
         }
         said.extend(self.watch(replica, area).map(Said::Watch));
         said
+    }
+
+    /// Whether a press here is selecting its output.
+    pub fn selecting(&self) -> bool {
+        self.selecting
+    }
+
+    /// Moves what's shown by `rows`, down where positive, as far as its output goes.
+    pub fn scroll(&mut self, replica: &Replica, rows: i64) {
+        let Some(prog) = replica.program(self.id) else {
+            return;
+        };
+        let most = prog.screen().start - prog.numbered().start;
+        self.back = (i64::from(self.back) - rows).clamp(0, i64::from(most)) as u32;
     }
 
     /// What the output names at `(x, y)` of `area`: where the program linked the cell to,
@@ -654,6 +687,7 @@ impl ProgramPart {
     pub(super) fn at_screen(&mut self) {
         self.back = 0;
         self.selection = None;
+        self.copying = false;
         self.selecting = false;
     }
 
@@ -669,6 +703,7 @@ impl ProgramPart {
     /// Lets go of what's selected, as its buttons do once pressed.
     pub(super) fn clear_selection(&mut self) {
         self.selection = None;
+        self.copying = false;
         self.selecting = false;
     }
 
@@ -717,8 +752,19 @@ impl ProgramPart {
     /// What a release copies: more than the one letter a click leaves, and all of it held.
     fn picked(&self, prog: &Prog, replica: &Replica) -> Option<String> {
         let (from, to) = self.ordered()?;
-        let held = (from.1..=to.1).all(|line| prog.line(line).is_some());
+        let start = from.1.max(prog.numbered().start);
+        let held = (start..=to.1).all(|line| prog.line(line).is_some());
         (from != to && held).then(|| self.selected(replica))?
+    }
+
+    /// What was let go of before all of it had come, once it has.
+    pub fn late_copy(&mut self, replica: &Replica) -> Option<String> {
+        if !self.copying {
+            return None;
+        }
+        let text = self.picked(replica.program(self.id)?, replica)?;
+        self.copying = false;
+        Some(text)
     }
 
     /// The text selected, as far as it's held: one line to a line, each without what its
@@ -727,7 +773,7 @@ impl ProgramPart {
         let prog = replica.program(self.id)?;
         let (from, to) = self.ordered()?;
         let mut lines = Vec::new();
-        for at in from.1..=to.1 {
+        for at in from.1.max(prog.numbered().start)..=to.1 {
             let text: Vec<char> = prog
                 .line(at)
                 .map(|r| r.text())

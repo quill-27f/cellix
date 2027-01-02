@@ -42,7 +42,7 @@ impl Window {
     /// Whether they lead the row of the pane under the file, as they do in a window about as
     /// narrow as Claude Code leaves Cellix, where one that shows or hides the pane is all that
     /// stands at the top right.
-    fn icons_lead(&self) -> bool {
+    pub(super) fn icons_lead(&self) -> bool {
         self.size.0 < crate::page_menu::DOCK_WIDTH
             && !self.agents_layout()
             && self.layout().side.is_none_or(|side| side.under)

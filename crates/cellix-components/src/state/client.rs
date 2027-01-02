@@ -152,6 +152,12 @@ impl Client {
         self.replica.started()
     }
 
+    /// Whether Settings is recording a command's new keys, so the window around this one
+    /// leaves every key to it, Quit's too.
+    pub fn recording_keys(&self) -> bool {
+        self.window.recording_keys(&self.replica)
+    }
+
     /// The server spoke a state this side can't read, twice: the caller connects again on
     /// frames.
     pub fn unreadable(&self) -> bool {
@@ -305,6 +311,7 @@ impl Client {
     pub fn rested(&mut self, now: std::time::Instant) -> Vec<Out> {
         let mut out = self.window.rested(&self.replica, now);
         out.extend(self.window.tell_standing(&self.replica, now));
+        out.extend(self.window.step_held(&mut self.replica, now));
         out
     }
 

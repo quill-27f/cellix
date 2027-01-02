@@ -4802,6 +4802,17 @@ fn golden_settings() -> Vec<Either> {
         act(7, Action::Settings(Press::UseFont("Menlo".into()))),
         act(7, Action::Settings(Press::UseFontSize(18))),
         act(
+            7,
+            Action::Settings(Press::RecordKey {
+                key: cellix_wire::Key::Char('r'),
+                mods: cellix_wire::Mods {
+                    ctrl: true,
+                    alt: true,
+                    ..Default::default()
+                },
+            }),
+        ),
+        act(
             8,
             Action::Settings(Press::SaveAgent {
                 editing: Some(0),

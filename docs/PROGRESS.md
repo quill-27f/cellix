@@ -12679,3 +12679,26 @@ The `71-state-track-*` scenes wait for the page rather than the source's marks, 
   `a_card_has_a_dialogs_air_round_it` measured from a command's letters, not its box, so it read 30 px where the box stands 24: it counts the box now.
 - A project opened again with its agent running started with the keyboard in the file, so the first words typed for the agent went into it. A state window now starts in the agent in front, as frames do; a file named at the command line keeps the keyboard (`a_state_windows_first_keys_go_to_the_agent_in_front`, found by the tour's `m1-prompt-keys-reopened`).
 - Scenes corrected for the new window: a question's buttons are painted a row over their cells, so `286` pressed under Stop and Quit; Undo is pressed, as Enter is Cancel where work would go; a helper's row opens its own tab; To-dos leaves a proposal in view. `term.py` now keeps a failed scene's whole screen, and the input trace says where a press landed.
+
+## 2027-01-02: Recording keys, an agent's keys and held drags in a state window (#134)
+
+The whole tour with state windows as the default found three things the tests had not:
+
+- Settings couldn't record a command's keys: the server waited for them and the window sent
+  none. Each key now goes as `Press::RecordKey` (1.107), from the press on the row, and Quit's
+  key too, in the terminal and Desktop.
+- With the keyboard in an agent, Ctrl+J put the pane away where it is the agent's new line, and
+  the keys for zoom, layouts, numbered tabs and Close Pane were typed into the agent. They are
+  the window's now.
+- A selection dragged past the edge of its text stood still. It scrolls the text at the old
+  window's pace, in code, on a page and in a program's output (`state/window/holding.rs`).
+- More of a program's output than one screen, selected, was copied as nothing: the window held
+  only what it showed. It asks for what's selected too, and copies once that has come.
+- Ctrl+1 to Ctrl+9 went to the file's tabs while the side pane had the keyboard.
+
+Three tests that took a file to have the first keys, while an agent's pane stood open, press the
+file first now that the agent has them. In the tour, scenes for surfaces only frames have (a
+comment's card over a page, a helper's Peek card) say `CELLIX_STATE=off` or open the tab, and a
+scene may match its own state twin.
+
+Unverified: recording in the packaged Desktop. Next: the comment card over a page.
