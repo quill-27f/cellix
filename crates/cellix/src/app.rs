@@ -2004,6 +2004,9 @@ struct FetchingPasted {
     waiting: std::collections::VecDeque<String>,
     /// Where those already here were written.
     got: Vec<PathBuf>,
+    /// The paste of a state window they're for, by its number, and whether it's a comment's.
+    /// That window pastes them itself, where it was when the person did.
+    window: Option<(u64, bool)>,
 }
 
 /// Where a file fetched for a paste is written in `folder`: under its own name with any
@@ -8650,6 +8653,7 @@ impl App {
             self.view.fetching_pasted = Some(FetchingPasted {
                 waiting: paths.into(),
                 got: Vec::new(),
+                window: None,
             });
             self.fetch_next_pasted();
             return;
@@ -8668,12 +8672,33 @@ impl App {
         };
         let Some(local) = fetch.waiting.pop_front() else {
             let got = std::mem::take(&mut fetch.got);
+            let window = fetch.window;
             self.view.fetching_pasted = None;
             let shown: Vec<String> = got
                 .iter()
                 .map(|path| cellix_term::clipboard::shell_escaped(&path.display().to_string()))
                 .collect();
             let folder = self.relative(&self.workspace.root().join(PASTED));
+            let names = || -> Vec<String> {
+                (got.iter().filter_map(|path| path.file_name()))
+                    .map(|name| name.to_string_lossy().into_owned())
+                    .collect()
+            };
+            if let Some((number, comment)) = window {
+                let paths: Vec<String> = got.iter().map(|p| p.display().to_string()).collect();
+                let (paths, warning) = if comment {
+                    self.store_comment_pictures(cellix_wire::Paste::Paths(paths))
+                } else {
+                    (paths, None)
+                };
+                let said = format!(
+                    "Pasted {}, fetched from your computer into {folder}",
+                    names().join(", ")
+                );
+                let said = warning.or(Some(said));
+                self.view.stored_pastes.push((number, paths, said));
+                return;
+            }
             if self.refused_paste() {
                 self.say(format!(
                     "A page is over the file, so nothing was pasted: what was fetched is in {folder}"
@@ -8681,15 +8706,10 @@ impl App {
                 return;
             }
             let pasted = self.paste_paths(&shown.join(" "));
-            let names: Vec<String> = got
-                .iter()
-                .filter_map(|path| path.file_name())
-                .map(|name| name.to_string_lossy().into_owned())
-                .collect();
             self.say(match pasted {
                 Ok(()) => format!(
                     "Pasted {}, fetched from your computer into {folder}",
-                    names.join(", ")
+                    names().join(", ")
                 ),
                 Err(why) => format!("{why}. Kept in {folder}"),
             });
@@ -8705,8 +8725,7 @@ impl App {
             }
         });
         if let Err(e) = ready {
-            self.view.fetching_pasted = None;
-            self.say(format!("Couldn't make {PASTED} for the pasted file: {e}"));
+            self.end_fetching(format!("Couldn't make {PASTED} for the pasted file: {e}"));
             return;
         }
         let name = Path::new(&local)
@@ -8723,10 +8742,48 @@ impl App {
                 ));
             }
             Err(why) => {
-                self.view.fetching_pasted = None;
-                self.say(format!("{why}, so the copied file wasn't pasted"));
+                self.end_fetching(format!("{why}, so the copied file wasn't pasted"));
             }
         }
+    }
+
+    /// Ends a paste whose files didn't come, and says why in the window it's for.
+    fn end_fetching(&mut self, why: String) {
+        let window = (self.view.fetching_pasted.take()).and_then(|fetch| fetch.window);
+        match window {
+            Some((number, _)) => (self.view.stored_pastes).push((number, Vec::new(), Some(why))),
+            None => self.say(why),
+        }
+    }
+
+    /// Fetches files copied on the person's machine for a state window's paste, `number`, as
+    /// `paste_copied_files` does for a frame's. False where they're here already, or this
+    /// terminal can't send them.
+    pub(crate) fn fetch_for_window(
+        &mut self,
+        number: u64,
+        comment: bool,
+        paths: &[String],
+    ) -> bool {
+        // A project's picture is named from its root.
+        let here = |path: &String| self.workspace.root().join(path).exists();
+        if paths.is_empty() || paths.iter().all(here) || !crate::transfer::supported() {
+            return false;
+        }
+        if self.view.fetching_pasted.is_some() {
+            let why = "Wait for the file already being fetched from your computer".to_string();
+            self.view
+                .stored_pastes
+                .push((number, Vec::new(), Some(why)));
+            return true;
+        }
+        self.view.fetching_pasted = Some(FetchingPasted {
+            waiting: paths.to_vec().into(),
+            got: Vec::new(),
+            window: Some((number, comment)),
+        });
+        self.fetch_next_pasted();
+        true
     }
 
     fn tick(&mut self) {
@@ -30502,13 +30559,12 @@ impl App {
                 self.fetch_next_pasted();
                 return;
             }
-            self.view.fetching_pasted = None;
             let why = match outcome {
                 crate::transfer::Outcome::Declined => "The terminal's user declined".to_string(),
                 crate::transfer::Outcome::Failed(why) => format!("The file transfer failed: {why}"),
                 _ => "The file transfer was cancelled".to_string(),
             };
-            self.say(format!("{why}, so the copied file wasn't pasted"));
+            self.end_fetching(format!("{why}, so the copied file wasn't pasted"));
             return;
         }
         match outcome {
@@ -62416,6 +62472,7 @@ def held():
             app.view.fetching_pasted = Some(FetchingPasted {
                 waiting: Default::default(),
                 got: vec![root.join(PASTED).join("notes.txt")],
+                window: None,
             });
             app.fetch_next_pasted();
             let fetched = said(&app);

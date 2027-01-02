@@ -2135,7 +2135,13 @@ impl Remote {
                         .then(|| crate::app::copied_elsewhere(paths)),
                     _ => None,
                 };
-                let out = (state.window).paste_data(&mut state.replica, paste, measure.as_ref());
+                let out = match paste {
+                    wire::Paste::Paths(paths) if elsewhere.is_some() => {
+                        (state.window).paste_elsewhere(&mut state.replica, paths, measure.as_ref())
+                    }
+                    paste => (state.window).paste_data(&mut state.replica, paste, measure.as_ref()),
+                };
+                let elsewhere = elsewhere.filter(|_| !state.replica.explorer.transfers);
                 if !out.is_empty() && state.window.said.is_none() {
                     state.window.said = elsewhere;
                 }

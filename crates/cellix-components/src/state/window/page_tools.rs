@@ -322,6 +322,8 @@ impl Window {
             Tool::Image => {
                 let items = vec![
                     Item::new("From This Project…", LinkPick::PagePicture),
+                    Item::new("Paste from Clipboard", LinkPick::PageClipboard)
+                        .when(replica.minor >= cellix_wire::PAGE_PICTURE_SINCE),
                     Item::new("Type a Path…", LinkPick::PagePicturePath),
                 ];
                 (3, items)
@@ -340,6 +342,7 @@ impl Window {
                 let items = vec![
                     export("Export to PDF", Command::ExportPdf),
                     export("Export to Word", Command::ExportWord),
+                    Item::new("Open in Browser", LinkPick::Run(Command::OpenInBrowser)),
                 ];
                 (3, items)
             }

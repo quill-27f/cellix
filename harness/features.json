@@ -30872,6 +30872,20 @@
     "passes": true
   },
   {
+    "id": "state-paste-copied-file",
+    "milestone": 17,
+    "title": "A file copied on the person's computer and pasted over SSH in kitty is fetched and pasted in a state window (#562)",
+    "test": "a_state_window_fetches_and_pastes_a_file_copied_on_the_terminals_machine",
+    "passes": true
+  },
+  {
+    "id": "state-page-picture-paste",
+    "milestone": 17,
+    "title": "A picture pasted on a page is kept beside the document and shown, with the keys or the toolbar, in a state window (#500)",
+    "test": "a_picture_pasted_on_a_state_page_is_kept_beside_it_and_shown",
+    "passes": true
+  },
+  {
     "id": "state-pane-left",
     "milestone": 17,
     "title": "Settings' Side pane on Left puts a state window's side pane first, hidden from the window's corner (#134)",

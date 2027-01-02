@@ -86,8 +86,8 @@ type Started = (Child, Shared<Seen>, Screen, Input, portable_pty::PtyPair);
 
 /// Starts Cellix over SSH, as the environment says, in a kitty that has paste events (the
 /// Kitty clipboard protocol, mode 5522), on the files `args` name.
-fn start_pasting(remote: &Path, local: &Path, mode: Mode, args: &[&str]) -> Started {
-    start_drawn(remote, local, mode, args, true, false)
+fn start_pasting(remote: &Path, local: &Path, mode: Mode, args: &[&str], state: bool) -> Started {
+    start_drawn(remote, local, mode, args, true, state)
 }
 
 /// Starts Cellix in a PTY whose other end is a kitty-like terminal, with `local` where the
@@ -690,6 +690,18 @@ fn wait_written(seen: &Shared<Seen>, what: &[u8]) {
 #[test]
 #[cfg(unix)]
 fn a_file_copied_on_the_terminals_machine_is_fetched_and_pasted_in_kitty() {
+    a_copied_file_is_fetched_and_pasted_drawn(false);
+}
+
+/// The same in a window drawn from data, which pastes it itself once the server has it.
+#[test]
+#[cfg(unix)]
+fn a_state_window_fetches_and_pastes_a_file_copied_on_the_terminals_machine() {
+    a_copied_file_is_fetched_and_pasted_drawn(true);
+}
+
+#[cfg(unix)]
+fn a_copied_file_is_fetched_and_pasted_drawn(state: bool) {
     let remote = tempfile::tempdir().unwrap();
     let local = tempfile::tempdir().unwrap();
     std::fs::write(remote.path().join("notes.txt"), "hello from a file\n").unwrap();
@@ -699,8 +711,13 @@ fn a_file_copied_on_the_terminals_machine_is_fetched_and_pasted_in_kitty() {
     // Its path on the person's Mac, which isn't a path here.
     let source = format!("{THEIR_HOME}my shot.png");
     assert!(!Path::new(&source).exists());
-    let (_child, seen, screen, input, _pty) =
-        start_pasting(remote.path(), local.path(), Mode::Receive, &["notes.txt"]);
+    let (_child, seen, screen, input, _pty) = start_pasting(
+        remote.path(),
+        local.path(),
+        Mode::Receive,
+        &["notes.txt"],
+        state,
+    );
     wait_for(&screen, "hello from a file");
     wait_written(&seen, b"\x1b[?5522h");
 

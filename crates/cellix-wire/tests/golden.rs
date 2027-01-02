@@ -1750,6 +1750,14 @@ fn golden_program() -> Vec<Either> {
                 bytes: vec![0, 12, 255],
             }]),
         }),
+        Either::Client(ClientMsg::StorePagePicture {
+            number: 9,
+            document: 4,
+            picture: cellix_wire::Picture {
+                mime: "image/png".into(),
+                bytes: vec![0, 12, 255],
+            },
+        }),
         Either::Server(ServerMsg::StoredPaste {
             number: 8,
             paths: vec![".cellix/pasted/chart-one.png".into()],

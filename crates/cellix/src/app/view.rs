@@ -346,6 +346,9 @@ pub struct View {
     /// Files copied on the person's machine and pasted here, being fetched by kitty's file
     /// transfer one at a time, to be pasted by their paths here once all have come.
     pub(super) fetching_pasted: Option<FetchingPasted>,
+    /// Pastes of a state window whose files have come, or won't: their numbers, the paths
+    /// here, and what to say.
+    pub(super) stored_pastes: Vec<(u64, Vec<String>, Option<String>)>,
     /// A change to smooth scrolling for the terminal loop to pick up.
     pub(super) smooth_change: Option<bool>,
     pub(super) motion_change: Option<bool>,
@@ -529,6 +532,7 @@ impl View {
             asking_clipboard: None,
             transfer: crate::transfer::Transfer::default(),
             fetching_pasted: None,
+            stored_pastes: Vec::new(),
             smooth_change: None,
             motion_change: None,
             client_notify: false,
@@ -625,6 +629,8 @@ pub struct Outgoing {
     /// Kitty's OSC 5113 packets and OSC 5522 clipboard reads, for a terminal client
     /// (`ServerMsg::Transfer`).
     pub terminal: Vec<String>,
+    /// A state window's pastes whose files have come, or won't.
+    pub stored: Vec<(u64, Vec<String>, Option<String>)>,
     /// Read transfer replies only while this view has a transfer in progress.
     pub transfer: bool,
     /// The pointer's shape over what's under it now.
@@ -1063,6 +1069,7 @@ impl App {
             file_offer: app.view.file_offer.take(),
             browser_action: app.view.browser_calls.outgoing.take(),
             terminal: std::mem::take(&mut app.view.outgoing_terminal),
+            stored: std::mem::take(&mut app.view.stored_pastes),
             transfer: app.transfer_waiting(),
             pointer: cellix_wire::Pointer::from_css(app.pointer()),
             display: cellix_wire::DisplayChange {

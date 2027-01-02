@@ -640,6 +640,13 @@ pub enum ClientMsg {
         number: u64,
         paste: Paste,
     },
+    /// A picture pasted on a document's page (1.107): kept in the images folder beside the
+    /// document. StoredPaste names it by its path from there.
+    StorePagePicture {
+        number: u64,
+        document: crate::state::ObjectId,
+        picture: Picture,
+    },
     #[serde(other)]
     Unknown,
 }

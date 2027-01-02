@@ -5,6 +5,8 @@ use cellix_render::Measure;
 use cellix_wire::state::{Action, ObjectId};
 use cellix_wire::{ClientMsg, Dropped, Paste, STORE_PASTE_SINCE};
 
+use crate::document::Insert;
+
 use super::{Hit, Out, Place, Replica, Window, question};
 pub(super) const WAIT_FOR_PICTURE: &str = "Wait for the picture before sending this comment";
 
@@ -40,6 +42,8 @@ struct Upload {
     literal: Option<String>,
     /// A picture from the clipboard, which says where it was kept.
     picture: bool,
+    /// A picture pasted on a page, which goes in as one.
+    page: bool,
 }
 
 impl Pastes {
@@ -156,6 +160,29 @@ impl Window {
             return self.paste(replica, &joined(&paths), measure);
         }
         self.paste_at(replica, target, paste)
+    }
+
+    /// Files copied on the person's computer, which aren't where this window runs. Where the
+    /// terminal can hand them over they're fetched, and their paths here are pasted where the
+    /// person was; anywhere else the paths are pasted as they are.
+    pub fn paste_elsewhere(
+        &mut self,
+        replica: &mut Replica,
+        paths: Vec<String>,
+        measure: &dyn Measure,
+    ) -> Vec<Out> {
+        let clear = self.comments.inspecting.is_none()
+            && self.launching.is_none()
+            && replica.explorer.transfers
+            && replica.minor >= cellix_wire::FETCH_COPIED_SINCE;
+        if clear
+            && !self.keeps_paste()
+            && let Some(target) = self.paste_target(replica)
+        {
+            self.said = None;
+            return self.upload(replica, target, Paste::Paths(paths));
+        }
+        self.paste_data(replica, Paste::Paths(paths), measure)
     }
 
     /// Drops follow the surface under the pointer, even with the keys in another pane.
@@ -345,6 +372,18 @@ impl Window {
         let Some(target @ Target::Comment { .. }) = self.paste_target(replica) else {
             return Vec::new();
         };
+        self.request_clipboard(target)
+    }
+
+    /// The clipboard's picture for the page in front, from its toolbar.
+    pub(super) fn request_page_clipboard(&mut self, replica: &Replica) -> Vec<Out> {
+        let Some(target @ Target::Document { .. }) = self.paste_target(replica) else {
+            return Vec::new();
+        };
+        self.request_clipboard(target)
+    }
+
+    fn request_clipboard(&mut self, target: Target) -> Vec<Out> {
         if self.pastes.waiting.len() >= super::WAITING_MOST {
             self.said = Some("Wait for the other pictures to finish uploading".into());
             return Vec::new();
@@ -356,6 +395,7 @@ impl Window {
             target,
             literal: None,
             picture: false,
+            page: false,
         });
         vec![Out::CommentPicture(number)]
     }
@@ -368,12 +408,10 @@ impl Window {
         number: u64,
         picture: Option<cellix_wire::Picture>,
     ) -> Vec<Out> {
-        let Some(at) = self
-            .pastes
-            .waiting
-            .iter()
-            .position(|u| u.number == number && matches!(u.target, Target::Comment { .. }))
-        else {
+        let Some(at) = self.pastes.waiting.iter().position(|u| {
+            let asked = matches!(u.target, Target::Comment { .. } | Target::Document { .. });
+            u.number == number && asked
+        }) else {
             return Vec::new();
         };
         let upload = self.pastes.waiting.remove(at);
@@ -402,6 +440,17 @@ impl Window {
             self.said = Some("Wait for the other files to finish uploading".into());
             return Vec::new();
         }
+        // As frames keep it: beside the document, and put in as a picture.
+        let page = match target {
+            Target::Document { id, .. }
+                if matches!(paste, Paste::Picture(_))
+                    && replica.minor >= cellix_wire::PAGE_PICTURE_SINCE
+                    && self.as_page(replica, id) =>
+            {
+                Some(id)
+            }
+            _ => None,
+        };
         self.pastes.next += 1;
         let number = self.pastes.next;
         let literal = if let Paste::Text(text) = &paste {
@@ -414,11 +463,16 @@ impl Window {
             target,
             literal,
             picture: matches!(paste, Paste::Picture(_)),
+            page: page.is_some(),
         });
-        let request = if comment {
-            ClientMsg::AttachPictures { number, paste }
-        } else {
-            ClientMsg::StorePaste { number, paste }
+        let request = match (paste, page) {
+            (Paste::Picture(picture), Some(document)) => ClientMsg::StorePagePicture {
+                number,
+                document,
+                picture,
+            },
+            (paste, _) if comment => ClientMsg::AttachPictures { number, paste },
+            (paste, _) => ClientMsg::StorePaste { number, paste },
         };
         vec![Out::Send(request)]
     }
@@ -437,6 +491,7 @@ impl Window {
             target,
             literal,
             picture,
+            page,
             ..
         } = self.pastes.waiting.remove(index);
         if paths.is_empty() && (warning.is_some() || literal.is_none()) {
@@ -468,6 +523,8 @@ impl Window {
                 self.comments.add_pictures(&paths);
             }
             self.watch_comment_pictures(replica)
+        } else if let (true, [path]) = (page, paths.as_slice()) {
+            self.page_insert(replica, Insert::Image(path.clone()))
         } else {
             let kept = (paths.first().filter(|_| picture))
                 .and_then(|path| path.rfind(".cellix/").map(|at| path[at..].to_owned()));

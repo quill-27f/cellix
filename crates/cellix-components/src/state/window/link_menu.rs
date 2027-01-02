@@ -41,6 +41,7 @@ pub enum LinkPick {
     PageTool(crate::toolbar::Tool, u16),
     PageDiagram(usize),
     PagePicture,
+    PageClipboard,
     PagePicturePath,
     /// Exports the file in front, on the server.
     Export(cellix_input::Command),
@@ -457,6 +458,7 @@ impl Window {
                 Vec::new()
             }
             LinkPick::PageTool(tool, x) => self.page_tool(replica, tool, x, measure),
+            LinkPick::PageClipboard => self.request_page_clipboard(replica),
             LinkPick::PagePicture => {
                 let out = self.browse_project_pictures(0);
                 self.picture_for = self.page_in_use(replica);

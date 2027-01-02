@@ -2230,6 +2230,7 @@ impl Core {
             | ClientMsg::Paste(_)
             | ClientMsg::Drop { .. }
             | ClientMsg::AttachPictures { .. }
+            | ClientMsg::StorePagePicture { .. }
             | ClientMsg::StorePaste { .. } => true,
             ClientMsg::Command(command) => matches!(
                 command,
@@ -2545,6 +2546,30 @@ impl Core {
                     }
                 });
             }
+            ClientMsg::StorePagePicture {
+                number,
+                document,
+                picture,
+            } => {
+                let client = &mut self.clients[index];
+                if client.state.is_some() {
+                    let stored = self.app.with_view(view, |app| {
+                        if app.page_keeps_paste() {
+                            return Err(app.take_said());
+                        }
+                        app.store_page_picture(document, &picture)
+                    });
+                    let (paths, warning) = match stored {
+                        Ok(path) => (vec![path], None),
+                        Err(why) => (Vec::new(), Some(why)),
+                    };
+                    client.send(&ServerMsg::StoredPaste {
+                        number,
+                        paths,
+                        warning,
+                    });
+                }
+            }
             ClientMsg::AttachPictures { number, paste }
             | ClientMsg::StorePaste { number, paste } => {
                 let client = &mut self.clients[index];
@@ -2554,20 +2579,35 @@ impl Core {
                     cellix_wire::STORE_PASTE_SINCE
                 };
                 if client.state.is_some() && client.minor >= since {
-                    let (paths, warning) = self.app.with_view(view, |app| {
-                        if app.page_keeps_paste() {
-                            (Vec::new(), Some(app.take_said()))
-                        } else if comment {
-                            app.store_comment_pictures(paste)
-                        } else {
-                            app.store_paste(paste)
+                    // Copied on the person's computer: kitty hands them over, and the window is
+                    // answered once they're here.
+                    let fetched = match &paste {
+                        cellix_wire::Paste::Paths(copied)
+                            if client.minor >= cellix_wire::FETCH_COPIED_SINCE =>
+                        {
+                            self.app.with_view(view, |app| {
+                                !app.page_keeps_paste()
+                                    && app.fetch_for_window(number, comment, copied)
+                            })
                         }
-                    });
-                    client.send(&ServerMsg::StoredPaste {
-                        number,
-                        paths,
-                        warning,
-                    });
+                        _ => false,
+                    };
+                    if !fetched {
+                        let (paths, warning) = self.app.with_view(view, |app| {
+                            if app.page_keeps_paste() {
+                                (Vec::new(), Some(app.take_said()))
+                            } else if comment {
+                                app.store_comment_pictures(paste)
+                            } else {
+                                app.store_paste(paste)
+                            }
+                        });
+                        client.send(&ServerMsg::StoredPaste {
+                            number,
+                            paths,
+                            warning,
+                        });
+                    }
                 }
             }
             ClientMsg::Paste(paste) => self
@@ -3119,6 +3159,13 @@ impl Core {
                 facts.transfer = out.transfer;
                 client.send(&ServerMsg::View(facts.clone()));
                 client.facts = Some(facts);
+            }
+            for (number, paths, warning) in out.stored {
+                client.send(&ServerMsg::StoredPaste {
+                    number,
+                    paths,
+                    warning,
+                });
             }
             for packet in out.terminal {
                 if packet == cellix_term::clipboard::read_request(".", None)

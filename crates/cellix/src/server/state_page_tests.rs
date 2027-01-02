@@ -1710,3 +1710,51 @@ fn a_state_page_tints_commented_words_and_a_press_on_them_lights_their_card() {
     press(&mut core, &mut a, "Nothing else");
     assert_eq!(a.state.window.lit_comment(), None);
 }
+
+/// A picture pasted on a page is kept beside the document and goes in as a picture, pasted
+/// with the keys or from the toolbar; on a page's source its path in the pasted folder is
+/// typed, as on frames.
+#[test]
+fn a_picture_pasted_on_a_state_page_is_kept_beside_it_and_shown() {
+    let (dir, mut core) = core_with(&[("README.md", README)]);
+    let mut a = StateClient::attach(&mut core, (120, 40));
+    settle(&mut core, &mut [&mut a]);
+    let mut bytes = Vec::new();
+    let png = image::ImageFormat::Png;
+    image::RgbImage::new(4, 3)
+        .write_to(&mut std::io::Cursor::new(&mut bytes), png)
+        .unwrap();
+    let picture = || cellix_wire::Picture {
+        mime: "image/png".into(),
+        bytes: bytes.clone(),
+    };
+    let images = || {
+        let names = std::fs::read_dir(dir.path().join("images")).unwrap();
+        names.count()
+    };
+    press_word(&mut a, "Last");
+    let client = &mut a.state;
+    let paste = cellix_wire::Paste::Picture(picture());
+    let out = (client.window).paste_data(&mut client.replica, paste, &*a.measure);
+    a.out(out);
+    settle(&mut core, &mut [&mut a]);
+    let text = buffer_text(&core, "README.md");
+    assert!(text.contains("\n![](images/pasted-"), "{text}");
+    assert!(!text.contains(".cellix"), "{text}");
+    assert_eq!(images(), 1);
+    assert!(!dir.path().join("images/.gitignore").exists(), "git has it");
+
+    press(&mut a, "Image");
+    press_word(&mut a, "Paste from Clipboard");
+    let number = a.picture_reads.pop().expect("the clipboard asked for");
+    let client = &mut a.state;
+    let out = (client.window).comment_clipboard(&client.replica, number, Some(picture()));
+    a.out(out);
+    settle(&mut core, &mut [&mut a]);
+    let text = buffer_text(&core, "README.md");
+    assert_eq!(text.matches("![](images/pasted-").count(), 2, "{text}");
+    assert_eq!(images(), 2);
+
+    press(&mut a, "Export");
+    assert!(text_of(&a.grid).contains("Open in Browser"));
+}
