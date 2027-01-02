@@ -34,11 +34,11 @@ pub(super) struct Painted {
 }
 
 #[derive(Debug)]
-struct Open {
-    page: Box<dyn Document>,
+pub(super) struct Open {
+    pub(super) page: Box<dyn Document>,
     /// The text it was last drawn from, and the selection.
-    doc: Doc,
-    area: Rect,
+    pub(super) doc: Doc,
+    pub(super) area: Rect,
     at: (Place, Place),
 }
 
@@ -55,7 +55,7 @@ pub(super) struct Part {
     shown: Vec<(Want, Option<figures::Picture>, Option<figures::Note>)>,
     pub(super) documents: Option<&'static dyn Documents>,
     measure: Option<Rc<dyn Measure>>,
-    open: HashMap<(usize, ObjectId), Open>,
+    pub(super) open: HashMap<(usize, ObjectId), Open>,
 }
 
 impl std::fmt::Debug for Part {

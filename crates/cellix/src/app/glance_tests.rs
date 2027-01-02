@@ -7,8 +7,8 @@ use cellix_render::{Grid, Paint};
 use cellix_review::Thread;
 use tempfile::TempDir;
 
-use super::glance::OPEN;
 use super::{App, Front};
+use cellix_components::glance::OPEN;
 
 fn screen(app: &App) -> Grid {
     let mut grid = Grid::new(app.size().0, app.size().1, app.background());
@@ -230,7 +230,7 @@ fn painted_the_card_stands_on_its_own_rows_under_the_words() {
             _ => None,
         })
         .expect("its head painted");
-    let pad = (crate::menu::PADDING * unit as f32) as i32;
+    let pad = (cellix_components::menu::PADDING * unit as f32) as i32;
     assert!(
         first - panel.y >= pad - 1,
         "half a row in: {first} under {}",

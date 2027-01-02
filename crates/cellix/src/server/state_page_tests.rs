@@ -1551,3 +1551,81 @@ fn a_state_page_runs_across_its_pane_with_the_reading_width_off() {
     let (left, right) = ends(&a);
     assert!(left <= 4 && right < 12, "across the pane: {left} {right}");
 }
+
+/// Resting on commented words with the Comments pane shut shows their comment, and a press on
+/// its card opens the pane on it, as on frames.
+#[test]
+fn a_state_page_shows_a_comments_card_where_the_pointer_rests_on_its_words() {
+    let (dir, _) = core_with(&[(
+        "note.md",
+        "# Plan\n\nThe cache goes first, then the queue.\n\nNothing else.\n",
+    )]);
+    std::fs::create_dir_all(dir.path().join(".cellix")).unwrap();
+    std::fs::write(
+        dir.path().join(".cellix/threads.json"),
+        r#"[{"id": 1, "file": "note.md", "line": 3, "quote": "goes first, then the queue.",
+            "text": "Why first? **Measure** it.", "kind": "Clarity", "resolved": false,
+            "replies": [{"author": "You", "text": "Or say why."},
+                        {"author": "Claude", "text": "Agree (Clarity): the order needs a reason."}]}]"#,
+    )
+    .unwrap();
+    for cell in [None, Some((10, 28))] {
+        let mut app = crate::App::new(dir.path().into(), (140, 40));
+        app.open(&dir.path().join("note.md")).unwrap();
+        let mut core = Core::new(app, None);
+        let mut a = StateClient::attach_with_cell(&mut core, (140, 40), cellix_wire::MINOR, cell);
+        settle_until(&mut core, &mut [&mut a], |c| {
+            c[0].state
+                .replica
+                .comments
+                .as_ref()
+                .is_some_and(|c| !c.threads.is_empty())
+                && c[0].grid.text().contains("Nothing else.")
+        });
+        let row = |a: &StateClient, words: &str| {
+            let rows: Vec<String> = a.grid.text().lines().map(Into::into).collect();
+            rows.iter().position(|l| l.contains(words)).unwrap() as f32
+        };
+        let y = row(&a, "first");
+        let left = a.state.window.layout().panes[0].x;
+        let shown = |a: &StateClient| a.grid.text().contains("Open in Comments");
+        let rest = |a: &mut StateClient, kind, x: f32, y: f32| {
+            a.input(Input::Mouse {
+                kind,
+                x,
+                y,
+                steps: 1,
+                mods: Mods::default(),
+            });
+            a.draw();
+        };
+        // Past the words on their own row there's none.
+        rest(&mut a, MouseKind::Move, 120.5, y + 0.5);
+        assert!(!shown(&a), "{}", a.grid.text());
+        let x = (u32::from(left)..120)
+            .map(|x| x as f32 + 0.5)
+            .find(|&x| {
+                rest(&mut a, MouseKind::Move, x, y + 0.5);
+                shown(&a)
+            })
+            .expect("the words under the pointer");
+        rest(&mut a, MouseKind::Move, x + 2.0, y + 0.5);
+        let text = a.grid.text();
+        for words in ["You · Clarity · #1", "Measure it.", "1 more reply"] {
+            assert!(text.contains(words), "{words}: {text}");
+        }
+        assert!(!text.contains("**"), "{text}");
+        assert!(a.state.window.layout().side.is_none());
+
+        // On the card it stays; a press opens the pane, with the words selected.
+        rest(&mut a, MouseKind::Move, x + 2.0, y + 2.5);
+        assert!(shown(&a), "{}", a.grid.text());
+        rest(&mut a, MouseKind::Left, x + 2.0, y + 2.5);
+        settle(&mut core, &mut [&mut a]);
+        assert!(a.state.window.layout().side.is_some() && !a.state.window.side.focused);
+        assert!(a.grid.text().contains("Or say why."), "{}", a.grid.text());
+        assert!(!shown(&a), "{}", a.grid.text());
+        let view = a.state.window.panes[a.state.window.focus].view();
+        assert_eq!((view.anchor, view.caret), (Some((2, 10)), (2, 37)));
+    }
+}

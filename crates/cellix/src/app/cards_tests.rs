@@ -662,7 +662,7 @@ fn the_card_over_the_page_says_a_verdict_as_the_pane_does() {
         !text.contains("1 reply"),
         "the one reply is in view: {text}"
     );
-    assert!(text.contains(super::glance::OPEN), "{text}");
+    assert!(text.contains(cellix_components::glance::OPEN), "{text}");
     // In the pane, the same word on its chip, then who.
     show_comments(&mut app);
     let text = screen(&app).text();

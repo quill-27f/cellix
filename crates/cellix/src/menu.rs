@@ -9,7 +9,7 @@ use cellix_input::Command;
 use crate::palette::keys_of;
 use crate::toolbar::Tool;
 
-pub use cellix_components::menu::{Choice, PADDING};
+pub use cellix_components::menu::Choice;
 
 /// A row of a frame window's menu.
 pub type Item = cellix_components::menu::Item<Action>;

@@ -30851,6 +30851,13 @@
     "passes": true
   },
   {
+    "id": "state-comment-glance",
+    "milestone": 17,
+    "title": "A comment's card over its words on a page while the Comments pane is shut, in a state window (#565)",
+    "test": "a_state_page_shows_a_comments_card_where_the_pointer_rests_on_its_words",
+    "passes": true
+  },
+  {
     "id": "state-pane-left",
     "milestone": 17,
     "title": "Settings' Side pane on Left puts a state window's side pane first, hidden from the window's corner (#134)",

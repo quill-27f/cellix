@@ -23,6 +23,7 @@ pub mod find;
 pub mod find_screen;
 pub mod foot;
 pub mod give;
+pub mod glance;
 mod graph;
 pub mod groups;
 pub mod icons;

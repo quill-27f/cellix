@@ -23,6 +23,7 @@ mod editing;
 mod finding;
 mod folds;
 mod foot;
+mod glance;
 mod go_to_line;
 mod holding;
 mod language;
@@ -2255,6 +2256,7 @@ impl Window {
         }
         self.offers.clear();
         if !floats {
+            self.draw_glance(grid, look, replica);
             self.draw_offer(grid, look, replica);
             self.draw_consent(grid, look, replica);
         }
@@ -2925,6 +2927,9 @@ impl Window {
                 return self.menu_input(replica, input, measure).unwrap_or_default();
             }
             return self.comment_draft_input(replica, input, measure);
+        }
+        if let Some(out) = self.glance_input(replica, input, measure) {
+            return out;
         }
         if let Some(out) = self.comment_shortcut(replica, input, measure) {
             return out;

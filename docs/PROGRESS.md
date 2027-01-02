@@ -12680,6 +12680,13 @@ The `71-state-track-*` scenes wait for the page rather than the source's marks, 
 - A project opened again with its agent running started with the keyboard in the file, so the first words typed for the agent went into it. A state window now starts in the agent in front, as frames do; a file named at the command line keeps the keyboard (`a_state_windows_first_keys_go_to_the_agent_in_front`, found by the tour's `m1-prompt-keys-reopened`).
 - Scenes corrected for the new window: a question's buttons are painted a row over their cells, so `286` pressed under Stop and Quit; Undo is pressed, as Enter is Cancel where work would go; a helper's row opens its own tab; To-dos leaves a proposal in view. `term.py` now keeps a failed scene's whole screen, and the input trace says where a press landed.
 
+## 2027-01-02: A comment's card over its words in a state window (#565)
+
+Resting the pointer on commented words on a page shows their comment while the Comments pane is
+shut, and a press on the card opens the pane on it, as the old window does. The card's layout and
+drawing moved to `cellix_components::glance`, which both windows use; each says where the words
+stand. A narrow window's picture list for a reply has a test of its own too.
+
 ## 2027-01-02: The side pane dragged under the file in a state window (#513)
 
 A tab of the pane dragged over the file's lower half left the pane where it was and selected the
@@ -12727,4 +12734,4 @@ file first now that the agent has them. In the tour, scenes for surfaces only fr
 comment's card over a page, a helper's Peek card) say `CELLIX_STATE=off` or open the tab, and a
 scene may match its own state twin.
 
-Unverified: recording in the packaged Desktop. Next: the comment card over a page.
+Unverified: recording in the packaged Desktop.

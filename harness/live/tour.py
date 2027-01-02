@@ -6695,14 +6695,12 @@ with scene_home.tour_root(binary) as made:
     # proportional label's narrow letters share cells at the new base.
     quote = ON("weights sum") if CELLS else [["weights", 5, 0, 0, True]]
     glance = [["wait", 1.5], ["move", *quote], ["until", "Open in Comments"], ["wait", 0.6]]
-    # The card over a page is frames' alone so far.
-    frames = {"CELLIX_STATE": "off"}
-    shoot("50-comment-glance", glance, NOTE_FILE, size="150x44", cellix=True, env=frames)
-    shoot("50-comment-glance-light", glance, NOTE_FILE, size="150x44", background="eff1f5", cellix=True, env=frames)
+    shoot("50-comment-glance", glance, NOTE_FILE, size="150x44", cellix=True)
+    shoot("50-comment-glance-light", glance, NOTE_FILE, size="150x44", background="eff1f5", cellix=True)
     # A press on the card opens the Comments on that comment.
     shoot("50-comment-glance-open", [*glance, ["click", *ON("Open in Comments", 2)],
                                      ["until", "Check My"], ["wait", 1.0]], NOTE_FILE,
-          size="150x44", cellix=True, env=frames)
+          size="150x44", cellix=True)
     shoot("50-plan-versions", comments, "docs/PLAN.md", size="150x44", cellix=True)
     # Narrow beside the editor: a pill that can't share its header's row goes under it.
     shoot("50-plan-versions-narrow", comments, "docs/PLAN.md", size="96x44", cellix=True)

@@ -484,7 +484,7 @@ fn nothing_under_a_tab_row_stands_within_8_px_of_its_line() {
     });
     let over = (words.expect("its first row") - panel.y) as f32 / UNIT as f32;
     assert!(
-        (over - crate::menu::PADDING).abs() < 0.02,
+        (over - cellix_components::menu::PADDING).abs() < 0.02,
         "{over} rows over its first row"
     );
     app.view.overlay = Overlay::None;

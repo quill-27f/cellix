@@ -40150,7 +40150,7 @@ mod tests {
         });
         let over = (words.expect("its first row") - menu.y) as f32 / 64.0;
         assert!(
-            (over - crate::menu::PADDING).abs() < 0.1,
+            (over - cellix_components::menu::PADDING).abs() < 0.1,
             "{over} rows over its first row"
         );
     }
