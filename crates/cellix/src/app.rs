@@ -8,6 +8,7 @@ use cellix_components::support::{Client as UiClient, Feature, Support};
 use cellix_components::tab_drag;
 use cellix_components::{dialog, layout_form, selection, tabs};
 use cellix_wire::files::Open;
+use cellix_wire::offer::LINGER_TITLE;
 use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
 use std::io;
@@ -318,6 +319,9 @@ pub(crate) use cellix_components::measures::status_icon;
 /// more than between two of the details, so the words don't read as one of them.
 const STATUS_GAP: f32 = 2.0;
 
+/// Said where no agent has run, so none has a transcript.
+const NO_TRANSCRIPT: &str = "Start an agent in the side pane first, then open its transcript";
+
 /// `words` as they fit in `room` cells: whole, or cut after a whole word and ended with an
 /// ellipsis (a single long word is cut short of the room instead).
 fn cut_at_word(words: &str, room: usize) -> String {
@@ -350,6 +354,9 @@ const OFFER_BUTTONS: [&str; 3] = ["Install", "Not Now", "Never"];
 /// In the order they stand, the answer last, rightmost, as on every card that asks.
 const LINGER_BUTTONS: [&str; 3] = ["Not Now", "Copy Command", "Turn On"];
 const LINGER_WIDTH: u16 = 52;
+const LINGER_WORDS: &str = "This server ends your programs when you log out, so agents and shells \
+                            would stop with the SSH connection. Turning on lingering keeps them \
+                            running.";
 /// Pixels between a card's box for a command and the command in it. The box stands on the
 /// card's insets, `CARD_INSET` from its edges, and ends where the buttons do. Outside the
 /// words' column by 16 px it stood 8 px inside the card's edges and read as a strip across it
@@ -627,13 +634,7 @@ struct Suggest {
     from: Option<usize>,
 }
 
-/// What the status bar says while a proposed change waits out of view.
-const CHANGE_WAITS: &str = "A proposed change waits";
-/// The same, where the bar has no room for it.
-const CHANGE_WAITS_SHORT: &str = "Change waits";
-
-/// What's said as a change comes, and not once it's out of view.
-const PROPOSING: &str = "Claude Code is proposing a change";
+use cellix_components::foot::{CHANGE_WAITS, CHANGE_WAITS_SHORT, PROPOSING};
 
 /// What's said to an answer for a change that has gone, or that a new version replaced.
 const WITHDRAWN: &str = "That change was withdrawn";
@@ -1504,6 +1505,28 @@ fn threads_waiting(inbox: &crate::inbox::Inbox) -> bool {
     (inbox.items.iter()).any(|w| w.kind == Waits::Reply)
 }
 
+impl cellix_components::find_screen::Screen for App {
+    fn size(&self) -> (u16, u16) {
+        self.view.size
+    }
+
+    fn ground(&self) -> Style {
+        self.view.theme.sidebar
+    }
+
+    fn parts(&self, looked: Looked, tall: bool, rows: &[usize]) -> Vec<(Rect, usize, usize)> {
+        self.looked_parts(looked, tall, rows)
+    }
+
+    fn scroll(&mut self, looked: Looked, part: usize, top: usize) {
+        self.looked_scroll(looked, part, top);
+    }
+
+    fn draw(&self, grid: &mut Grid, looked: Looked, tall: bool) {
+        self.looked_draw(grid, looked, tall);
+    }
+}
+
 impl App {
     /// Forgets what this window was shown of its cards and its page's rows: drawn at another
     /// size, what it showed stands elsewhere, so a press waits for a frame shown at the new one
@@ -1981,6 +2004,9 @@ struct FetchingPasted {
     waiting: std::collections::VecDeque<String>,
     /// Where those already here were written.
     got: Vec<PathBuf>,
+    /// The paste of a state window they're for, by its number, and whether it's a comment's.
+    /// That window pastes them itself, where it was when the person did.
+    window: Option<(u64, bool)>,
 }
 
 /// Where a file fetched for a paste is written in `folder`: under its own name with any
@@ -2174,13 +2200,6 @@ const RECENTLY_OPENED: &str = "RECENTLY OPENED";
 const ALL_FILES: &str = "FILES";
 /// How thick the pane's edge is drawn while it's dragged, in rows; half of it in columns.
 const DRAG_LINE: f32 = 0.12;
-/// Rows a list in the side pane is drawn into for Find to read all it holds.
-const LIST_ROWS: u16 = 600;
-/// Most matches marked on one row of a list.
-const LIST_MATCHES: usize = 64;
-/// A mark behind painted letters: its share of the row, and how far it reaches past them.
-const MARK_HEIGHT: f32 = 0.76;
-const MARK_AIR: f32 = 0.1;
 
 /// Where a comment's words are in the file an editor holds, as chars from its start.
 fn quote_range(editor: &Editor, thread: &Thread) -> Option<(usize, usize)> {
@@ -2202,20 +2221,6 @@ pub(crate) use cellix_components::measures::wrap_words;
 fn under_strip(screen: Rect) -> Rect {
     let air = u16::from(screen.h > 1);
     Rect::new(screen.x, screen.y + air, screen.w, screen.h - air)
-}
-
-/// A row's letters across `rect` and the column each stands in: a wide letter takes two
-/// columns and is one letter.
-fn row_chars(grid: &Grid, rect: Rect, y: u16) -> (String, Vec<u16>) {
-    let mut text = String::new();
-    let mut columns = Vec::new();
-    for x in rect.x..rect.right().min(grid.width()) {
-        if let Some(letter) = grid.cell(x, y).symbol.chars().next() {
-            text.push(letter);
-            columns.push(x);
-        }
-    }
-    (text, columns)
 }
 
 /// The extensions of files shown as a picture, never as text.
@@ -2961,6 +2966,9 @@ pub struct App {
     #[cfg(unix)]
     terminal_driver: browser_actions::terminal::Driver,
     /// No browser would open and terminal-browser isn't here, so the corner card offers it.
+    /// Notebooks whose cells were run with a Python that has no Jupyter, and what installs it:
+    /// offered on a state window's card, as a menu is on frames.
+    jupyter_offers: Vec<(PathBuf, Vec<String>)>,
     browser_offer: bool,
     /// terminal-browser's installer, running, and what it said.
     browser_install: Option<BrowserInstall>,
@@ -2988,6 +2996,8 @@ pub struct App {
     /// The number of the quit that waits for what was just started, with `quit` taken back
     /// meanwhile (`hold_quit`). Gone once it's taken back for good (`retire_quit`).
     quit_held: Option<u64>,
+    /// This is the document-review exercise's workspace, which opens at its comment.
+    exercising: bool,
 }
 
 impl App {
@@ -3190,6 +3200,7 @@ impl App {
             browser_socket: None,
             #[cfg(unix)]
             terminal_driver: Default::default(),
+            jupyter_offers: Vec::new(),
             browser_offer: false,
             browser_install: None,
             browser_failure: None,
@@ -3314,6 +3325,7 @@ impl App {
             quit_scope: None,
             quit_by: None,
             quit_held: None,
+            exercising: false,
         };
         app.measure_header();
         app.agents.docked = app.docked();
@@ -3341,6 +3353,7 @@ impl App {
                 editor.go_to_line(thread.line, area);
             }
         }
+        self.exercising = true;
         self.dock.open = true;
         self.dock.show_comments();
         self.dock.focused = false;
@@ -4412,6 +4425,7 @@ impl App {
     /// This notebook's kernel, started if it needs to be.
     fn kernel_for_notebook(&mut self) -> Option<PathBuf> {
         let file = self.active_file()?;
+        self.jupyter_offers.retain(|(path, _)| *path != file);
         if !self.kernels.contains_key(&file) {
             let folder = file.parent().map(Path::to_path_buf).unwrap_or_default();
             let editor = self.editors.get(self.active())?;
@@ -4846,6 +4860,9 @@ impl App {
             "ipykernel".to_string(),
             "jupyter_client".to_string(),
         ];
+        self.jupyter_offers.retain(|(path, _)| path != file);
+        self.jupyter_offers
+            .push((file.to_path_buf(), install.clone()));
         let items = vec![
             MenuItem::new(
                 "Install Jupyter in the Side Pane",
@@ -5990,6 +6007,12 @@ impl App {
     }
 
     fn ide_call(&mut self, call: IdeCall) {
+        self.ide_called(call);
+        #[cfg(test)]
+        crate::server::state_harness::served(self);
+    }
+
+    fn ide_called(&mut self, call: IdeCall) {
         let args = &call.args;
         let text_arg = |name: &str| args[name].as_str().unwrap_or_default().to_string();
         let answer = match call.tool.as_str() {
@@ -8630,6 +8653,7 @@ impl App {
             self.view.fetching_pasted = Some(FetchingPasted {
                 waiting: paths.into(),
                 got: Vec::new(),
+                window: None,
             });
             self.fetch_next_pasted();
             return;
@@ -8648,12 +8672,33 @@ impl App {
         };
         let Some(local) = fetch.waiting.pop_front() else {
             let got = std::mem::take(&mut fetch.got);
+            let window = fetch.window;
             self.view.fetching_pasted = None;
             let shown: Vec<String> = got
                 .iter()
                 .map(|path| cellix_term::clipboard::shell_escaped(&path.display().to_string()))
                 .collect();
             let folder = self.relative(&self.workspace.root().join(PASTED));
+            let names = || -> Vec<String> {
+                (got.iter().filter_map(|path| path.file_name()))
+                    .map(|name| name.to_string_lossy().into_owned())
+                    .collect()
+            };
+            if let Some((number, comment)) = window {
+                let paths: Vec<String> = got.iter().map(|p| p.display().to_string()).collect();
+                let (paths, warning) = if comment {
+                    self.store_comment_pictures(cellix_wire::Paste::Paths(paths))
+                } else {
+                    (paths, None)
+                };
+                let said = format!(
+                    "Pasted {}, fetched from your computer into {folder}",
+                    names().join(", ")
+                );
+                let said = warning.or(Some(said));
+                self.view.stored_pastes.push((number, paths, said));
+                return;
+            }
             if self.refused_paste() {
                 self.say(format!(
                     "A page is over the file, so nothing was pasted: what was fetched is in {folder}"
@@ -8661,15 +8706,10 @@ impl App {
                 return;
             }
             let pasted = self.paste_paths(&shown.join(" "));
-            let names: Vec<String> = got
-                .iter()
-                .filter_map(|path| path.file_name())
-                .map(|name| name.to_string_lossy().into_owned())
-                .collect();
             self.say(match pasted {
                 Ok(()) => format!(
                     "Pasted {}, fetched from your computer into {folder}",
-                    names.join(", ")
+                    names().join(", ")
                 ),
                 Err(why) => format!("{why}. Kept in {folder}"),
             });
@@ -8685,8 +8725,7 @@ impl App {
             }
         });
         if let Err(e) = ready {
-            self.view.fetching_pasted = None;
-            self.say(format!("Couldn't make {PASTED} for the pasted file: {e}"));
+            self.end_fetching(format!("Couldn't make {PASTED} for the pasted file: {e}"));
             return;
         }
         let name = Path::new(&local)
@@ -8703,10 +8742,48 @@ impl App {
                 ));
             }
             Err(why) => {
-                self.view.fetching_pasted = None;
-                self.say(format!("{why}, so the copied file wasn't pasted"));
+                self.end_fetching(format!("{why}, so the copied file wasn't pasted"));
             }
         }
+    }
+
+    /// Ends a paste whose files didn't come, and says why in the window it's for.
+    fn end_fetching(&mut self, why: String) {
+        let window = (self.view.fetching_pasted.take()).and_then(|fetch| fetch.window);
+        match window {
+            Some((number, _)) => (self.view.stored_pastes).push((number, Vec::new(), Some(why))),
+            None => self.say(why),
+        }
+    }
+
+    /// Fetches files copied on the person's machine for a state window's paste, `number`, as
+    /// `paste_copied_files` does for a frame's. False where they're here already, or this
+    /// terminal can't send them.
+    pub(crate) fn fetch_for_window(
+        &mut self,
+        number: u64,
+        comment: bool,
+        paths: &[String],
+    ) -> bool {
+        // A project's picture is named from its root.
+        let here = |path: &String| self.workspace.root().join(path).exists();
+        if paths.is_empty() || paths.iter().all(here) || !crate::transfer::supported() {
+            return false;
+        }
+        if self.view.fetching_pasted.is_some() {
+            let why = "Wait for the file already being fetched from your computer".to_string();
+            self.view
+                .stored_pastes
+                .push((number, Vec::new(), Some(why)));
+            return true;
+        }
+        self.view.fetching_pasted = Some(FetchingPasted {
+            waiting: paths.to_vec().into(),
+            got: Vec::new(),
+            window: Some((number, comment)),
+        });
+        self.fetch_next_pasted();
+        true
     }
 
     fn tick(&mut self) {
@@ -11806,7 +11883,10 @@ impl App {
                 }
                 match restore(&root, &commit) {
                     Ok(count) => {
-                        self.say(format!("Restored {count} files, and saved a point to redo"));
+                        let files = if count == 1 { "file" } else { "files" };
+                        self.say(format!(
+                            "Restored {count} {files}, and saved a point to redo"
+                        ));
                     }
                     Err(why) => self.say_not_undone(&why),
                 }
@@ -12611,7 +12691,7 @@ impl App {
 
     /// The parts of a screen Find looks through, each scrolling on its own: its place, how
     /// far it's scrolled and the furthest it goes. `tall` is every part from its top in a
-    /// grid `LIST_ROWS` tall, which is how all a screen holds is read. `rows` is how many
+    /// grid `cellix_components::find_screen::ROWS` tall, which is how all a screen holds is read. `rows` is how many
     /// rows each part held when it was read, for a part with no end of its own.
     fn looked_parts(
         &self,
@@ -12621,7 +12701,7 @@ impl App {
     ) -> Vec<(Rect, usize, usize)> {
         let stretch = |rect: Rect| {
             if tall {
-                Rect::new(rect.x, 0, rect.w, LIST_ROWS)
+                Rect::new(rect.x, 0, rect.w, cellix_components::find_screen::ROWS)
             } else {
                 rect
             }
@@ -12677,7 +12757,7 @@ impl App {
     fn looked_draw(&self, grid: &mut Grid, looked: Looked, tall: bool) {
         let stretch = |rect: Rect| {
             if tall {
-                Rect::new(rect.x, 0, rect.w, LIST_ROWS)
+                Rect::new(rect.x, 0, rect.w, cellix_components::find_screen::ROWS)
             } else {
                 rect
             }
@@ -12707,246 +12787,45 @@ impl App {
         }
     }
 
-    /// Every row the screen Find is on holds, part by part and each from its top, with how
-    /// many rows each part has: what Find looks through there. A part longer than
-    /// `LIST_ROWS` is read that far.
-    fn looked_rows(&mut self, looked: Looked) -> (Vec<String>, Vec<usize>) {
-        let parts = self.looked_parts(looked, false, &[]);
-        for part in 0..parts.len() {
-            self.looked_scroll(looked, part, 0);
-        }
-        let mut grid = Grid::new(self.view.size.0, LIST_ROWS, self.view.theme.sidebar);
-        self.looked_draw(&mut grid, looked, true);
-        let (mut rows, mut counts) = (Vec::new(), Vec::new());
-        for (rect, ..) in self.looked_parts(looked, true, &[]) {
-            let mut part: Vec<String> = (rect.y..rect.bottom().min(LIST_ROWS))
-                .map(|y| row_chars(&grid, rect, y).0)
-                .collect();
-            while part.last().is_some_and(|row| row.trim().is_empty()) {
-                part.pop();
-            }
-            counts.push(part.len());
-            rows.extend(part);
-        }
-        for (part, (_, top, _)) in parts.iter().enumerate() {
-            self.looked_scroll(looked, part, *top);
-        }
-        (rows, counts)
-    }
-
     /// Searches the screen Find is on for the query as it stands: all it holds, each part
     /// from its top.
     fn search_list(&mut self) {
-        let Overlay::Find(find) = &self.view.overlay else {
-            return;
-        };
-        let (rows, parts) = self.looked_rows(find.looked);
-        if let Overlay::Find(find) = &mut self.view.overlay {
-            find.search(&rows.join("\n"), 0);
-            find.rows = rows;
-            find.parts = parts;
+        let mut overlay = std::mem::replace(&mut self.view.overlay, Overlay::None);
+        if let Overlay::Find(find) = &mut overlay {
+            cellix_components::find_screen::search(self, find);
         }
+        self.view.overlay = overlay;
         self.show_list_match();
     }
 
-    /// Scrolls the part the match Find is on stands in so the match shows, a third of the
-    /// way down where it goes that far. Each part scrolls in its own rows, so the place is
-    /// found by looking.
+    /// Scrolls the part the match Find is on stands in so the match shows.
     fn show_list_match(&mut self) {
         let overlay = std::mem::replace(&mut self.view.overlay, Overlay::None);
-        if let Overlay::Find(find) = &overlay
-            && let Some((part, ..)) = find.listed_matches().get(find.current)
-        {
-            let (looked, part) = (find.looked, *part);
-            let parts = self.looked_parts(looked, false, &find.parts);
-            if let Some(&(rect, was, last)) = parts.get(part) {
-                let wanted = rect.y + rect.h / 3;
-                // The row the match shows on with the part scrolled to `top`, if it shows.
-                let shows = |app: &mut Self, top: usize| -> Option<u16> {
-                    app.looked_scroll(looked, part, top);
-                    let mut grid =
-                        Grid::new(app.view.size.0, app.view.size.1, app.view.theme.sidebar);
-                    app.looked_draw(&mut grid, looked, false);
-                    let on = app.listed_marks(&grid, find).into_iter().find(|m| m.3);
-                    on.map(|(y, ..)| y)
-                };
-                // Where a part scrolls a row at a time, the match's own row says how far,
-                // and a long diff isn't drawn once for every row it has.
-                let above = usize::from(rect.h / 3);
-                let guess = find
-                    .row_in_part(find.current)
-                    .saturating_sub(above)
-                    .min(last);
-                let mut best = shows(self, guess).map(|y| (y.abs_diff(wanted), guess));
-                if best.is_none() {
-                    for top in 0..=last.min(usize::from(LIST_ROWS)) {
-                        match (shows(self, top), best) {
-                            (Some(y), _) => {
-                                let off = y.abs_diff(wanted);
-                                if best.is_none_or(|(least, _)| off < least) {
-                                    best = Some((off, top));
-                                }
-                            }
-                            // Past the tops that show it.
-                            (None, Some(_)) => break,
-                            (None, None) => {}
-                        }
-                    }
-                }
-                self.looked_scroll(looked, part, best.map_or(was, |(_, top)| top));
-            }
+        if let Overlay::Find(find) = &overlay {
+            cellix_components::find_screen::show(self, find);
         }
         self.view.overlay = overlay;
     }
 
-    /// Each match in view on the screen Find is on, as it's drawn on `grid`: its row, its
-    /// first column, its columns, and whether it's the one Find is on. Which of all a part's
-    /// matches these are is told from their order, since a part's rows aren't the screen's.
-    fn listed_marks(&self, grid: &Grid, find: &Find) -> Vec<(u16, u16, u16, bool)> {
-        let Ok(matcher) = find.options.matcher(&find.query) else {
-            return Vec::new();
-        };
-        let all = find.listed_matches();
-        let mut marks = Vec::new();
-        let parts = self.looked_parts(find.looked, false, &find.parts);
-        for (part, (rect, ..)) in parts.into_iter().enumerate() {
-            let mut seen = Vec::new();
-            for y in rect.y..rect.bottom().min(grid.height()) {
-                let (text, columns) = row_chars(grid, rect, y);
-                let found = cellix_core::pattern::char_ranges(&matcher, &text, LIST_MATCHES);
-                for (start, end) in found {
-                    if end <= start || end > columns.len() {
-                        continue;
-                    }
-                    let letters: String = text.chars().skip(start).take(end - start).collect();
-                    let x = columns[start];
-                    seen.push((y, x, columns[end - 1] + 1 - x, (start, letters)));
-                }
-            }
-            // This part's matches, each with its place among all of them.
-            let own: Vec<(usize, &(usize, usize, String))> = all
-                .iter()
-                .enumerate()
-                .filter(|(_, m)| m.0 == part)
-                .collect();
-            let fits = |from: usize| {
-                seen.iter().enumerate().all(|(i, mark)| {
-                    own.get(from + i)
-                        .is_some_and(|(_, m)| m.1 == mark.3.0 && m.2 == mark.3.1)
-                })
-            };
-            let on = own.iter().position(|(index, _)| *index == find.current);
-            // Where their order fits more than one run of the part's, the one Find is in.
-            let runs: Vec<usize> = (0..own.len()).filter(|from| fits(*from)).collect();
-            let from = runs
-                .iter()
-                .copied()
-                .find(|from| on.is_some_and(|on| (*from..from + seen.len()).contains(&on)))
-                .or(runs.first().copied());
-            for (i, (y, x, w, _)) in seen.into_iter().enumerate() {
-                let it = from.zip(on).is_some_and(|(from, on)| from + i == on);
-                marks.push((y, x, w, it));
-            }
-        }
-        marks
-    }
-
-    /// Marks what Find found in the pane's list: the cells, and behind what's painted over
-    /// them, since text set in pixels doesn't stand on its cells' columns.
+    /// Marks what Find found in the pane's list.
     fn mark_listed(&self, grid: &mut Grid, find: &Find) {
-        for (y, x, w, on) in self.listed_marks(grid, find) {
-            // The one Find is on is the blue, ringed where there are pixels, as in a file.
-            let (color, ring) = if on {
-                (self.view.theme.current_match(), Some(self.view.theme.focus))
-            } else {
-                (self.view.theme.found, None)
-            };
-            let spot = Rect::new(x, y, w, 1);
-            // One or the other: painted letters aren't over their cells, so a mark on the
-            // cells too would show beside them. Code is its cells' own letters in pixels too.
-            let painted = !self.view.measure.in_cells() && grid.cell(x, y).style.painted;
-            if painted {
-                self.mark_painted(grid, spot, (color, ring));
-            } else {
-                grid.set_style(spot, |style| Style { bg: color, ..style });
-                if let Some(ring) = ring.filter(|_| !self.view.measure.in_cells()) {
-                    let shape = Bounds::cells(f32::from(x), f32::from(y), f32::from(w), 1.0);
-                    grid.panel(shape, 4, None, Some(ring));
+        let marks = cellix_components::find_screen::marks(self, grid, find);
+        cellix_components::find_screen::mark(
+            grid,
+            &marks,
+            (&*self.view.measure, &self.view.theme),
+            |index| {
+                // What the status bar painted is moved later with the bar's row, by its place in
+                // the paint, which the mark has just moved along: left as it was, the pane's foot
+                // line went down with the bar and the bar's last words stayed.
+                let (from, to) = self.view.status_paint.get();
+                if index <= from {
+                    self.view.status_paint.set((from + 1, to + 1));
+                } else if index < to {
+                    self.view.status_paint.set((from, to + 1));
                 }
-            }
-        }
-    }
-
-    /// Puts a mark behind the painted letters that stand in `spot`'s cells: the run of text
-    /// painted on that row whose letters those are, measured to where they start and end.
-    fn mark_painted(&self, grid: &mut Grid, spot: Rect, (color, ring): (Rgb, Option<Rgb>)) {
-        let unit = cellix_render::UNIT;
-        let letters: Vec<char> = (spot.x..spot.right())
-            .filter_map(|x| grid.cell(x, spot.y).symbol.chars().next())
-            .collect();
-        let row = i32::from(spot.y) * unit;
-        let mut place = None;
-        for (index, paint) in grid.paint.iter().enumerate() {
-            let Paint::Text {
-                x,
-                y,
-                text,
-                font,
-                align_right,
-                centred: false,
-                ..
-            } = paint
-            else {
-                continue;
-            };
-            // On this row, or lifted a little in it.
-            if (*y - row).abs() > unit / 2 {
-                continue;
-            }
-            let wide = |text: &str| self.view.measure.width(text, *font);
-            let right = *x as f32 / unit as f32;
-            let left = if *align_right {
-                right - wide(text)
-            } else {
-                right
-            };
-            let chars: Vec<char> = text.chars().collect();
-            // Its first letter's cell is at or just after where it's painted from.
-            let found = [left.floor(), left.ceil(), left.ceil() + 1.0]
-                .into_iter()
-                .filter_map(|first| usize::try_from(i32::from(spot.x) - first as i32).ok())
-                .find(|from| chars.get(*from..from + letters.len()) == Some(&letters[..]));
-            if let Some(from) = found {
-                let before: String = chars[..from].iter().collect();
-                let these: String = letters.iter().collect();
-                place = Some((index, left + wide(&before), wide(&these), *y));
-                break;
-            }
-        }
-        let Some((index, at, wide, y)) = place else {
-            return;
-        };
-        let top = y as f32 / unit as f32 + (1.0 - MARK_HEIGHT) / 2.0;
-        let bounds = Bounds::cells(at - MARK_AIR, top, wide + MARK_AIR * 2.0, MARK_HEIGHT);
-        let mark = Paint::Panel {
-            bounds,
-            radius: 8,
-            fill: Some(color),
-            border: ring,
-            shadow: false,
-            dashed: false,
-            inset: false,
-        };
-        grid.insert_paint(index, mark);
-        // What the status bar painted is moved later with the bar's row, by its place in the
-        // paint, which the mark has just moved along: left as it was, the pane's foot line
-        // went down with the bar and the bar's last words stayed.
-        let (from, to) = self.view.status_paint.get();
-        if index <= from {
-            self.view.status_paint.set((from + 1, to + 1));
-        } else if index < to {
-            self.view.status_paint.set((from, to + 1));
-        }
+            },
+        );
     }
 
     /// Searches the open file for the query as it stands.
@@ -15373,7 +15252,7 @@ impl App {
     /// worth keeping, so it runs under no host.
     fn spawn_browser(&mut self, argv: &[String], folder: &Path) -> io::Result<usize> {
         let env = self.session_env(&[], None);
-        let size = self.session_size().unwrap_or((80, 24));
+        let size = self.start_size();
         let session = Session::start_browser(argv, &env, folder, size, self.cell_size())?;
         self.dock.sessions.push(session);
         self.ask_about_logout();
@@ -15390,7 +15269,7 @@ impl App {
         folder: &Path,
         member: Option<crate::hold::Member>,
     ) -> io::Result<usize> {
-        let size = self.session_size().unwrap_or((80, 24));
+        let size = self.start_size();
         self.spawn_sized_session(name, argv, env, folder, member, size)
     }
 
@@ -15531,7 +15410,7 @@ impl App {
         // Of this launch, never of one that took its place meanwhile.
         let job = crate::hold::job_of(&socket, token.as_deref());
         let name = job.as_ref().map_or(ready.name, |job| job.name.clone());
-        let size = self.session_size().unwrap_or((80, 24));
+        let size = self.start_size();
         let Ok(mut session) = Session::join(&name, ready.held, size, self.cell_size()) else {
             self.ledger.not_joined(ready.id);
             return None;
@@ -15784,7 +15663,7 @@ impl App {
             self.say(if running {
                 "The agent hasn't reported its session yet. Send it a prompt, then try again"
             } else {
-                "Start an agent in the side pane first, then open its transcript"
+                NO_TRANSCRIPT
             });
             return;
         };
@@ -16932,7 +16811,7 @@ impl App {
             if record.unsure && existing.is_some_and(|i| !self.dock.sessions[i].exited) {
                 continue;
             }
-            let size = self.session_size().unwrap_or((80, 24));
+            let size = self.start_size();
             let mut session = Session::stopped(record, size, self.cell_size());
             if let Some(i) = existing {
                 session.renamed = self.dock.sessions[i].renamed.take();
@@ -17088,8 +16967,7 @@ impl App {
 
     /// What the logout card says, besides its title and command.
     fn linger_detail(&self) -> Vec<String> {
-        let text = "This server ends your programs when you log out, so agents and shells \
-                    would stop with the SSH connection. Turning on lingering keeps them running.";
+        let text = LINGER_WORDS;
         let width = self.linger_frame().1;
         self.wrap(text, f32::from(width.saturating_sub(4)))
     }
@@ -17299,7 +17177,7 @@ impl App {
             ..base
         };
         let right = area.right().saturating_sub(2);
-        let title = "Agents here stop when you disconnect";
+        let title = LINGER_TITLE;
         grid.label(area.x + 2, area.y + 1, title, strong, right);
         let detail = self.linger_detail();
         for (i, line) in detail.iter().enumerate() {
@@ -17366,6 +17244,23 @@ impl App {
         grid.lift_since(words, -drop);
     }
 
+    /// Turns lingering on, so what runs here outlives the connection, and says what came of it.
+    fn turn_linger_on(&mut self) {
+        let user = user_name();
+        let mut program = self.linger_command.clone();
+        program.push(user.clone());
+        self.linger = Linger::Settled;
+        match crate::linger::turn_on(&program) {
+            Ok(()) => {
+                self.say("Lingering is on: what runs here keeps running when you disconnect");
+            }
+            Err(why) => self.say(format!(
+                "loginctl said: {why}. Someone with admin rights can run sudo {}",
+                crate::linger::command(&user)
+            )),
+        }
+    }
+
     /// A press on the logout card. Returns whether the card took it.
     fn click_linger(&mut self, mouse: MouseEvent) -> bool {
         if !self.offering_linger() {
@@ -17384,19 +17279,7 @@ impl App {
             .position(|(cells, x)| on_large_button((x, row), cells.chars().count() as u16, at));
         let user = user_name();
         match hit.map(|index| LINGER_BUTTONS[index]) {
-            Some("Turn On") => {
-                let mut program = self.linger_command.clone();
-                program.push(user.clone());
-                self.linger = Linger::Settled;
-                match crate::linger::turn_on(&program) {
-                    Ok(()) => self
-                        .say("Lingering is on: what runs here keeps running when you disconnect"),
-                    Err(why) => self.say(format!(
-                        "loginctl said: {why}. Someone with admin rights can run sudo {}",
-                        crate::linger::command(&user)
-                    )),
-                }
-            }
+            Some("Turn On") => self.turn_linger_on(),
             Some("Copy Command") => {
                 let command = crate::linger::command(&user);
                 self.clipboard = command.clone();
@@ -18272,6 +18155,24 @@ impl App {
             (screen.w.saturating_sub(air).max(1), screen.h),
             self.program_zoom(),
         ))
+    }
+
+    /// The size a program starts at: its pane's. A window drawn from data has the pane itself,
+    /// so it's the size it last gave a program, or for its first what the pane has once open.
+    /// Started at another, a shell is told a new size as its prompt stands, and its readline
+    /// writes the line being typed again.
+    pub(super) fn start_size(&mut self) -> (u16, u16) {
+        let size = if self.view.behalf.is_none() {
+            self.session_size()
+        } else {
+            self.view.program_size.or_else(|| {
+                let open = std::mem::replace(&mut self.dock.open, true);
+                let size = self.session_size();
+                self.dock.open = open;
+                size
+            })
+        };
+        size.unwrap_or((80, 24))
     }
 
     /// Keeps each session as big as the pane it's in.
@@ -23552,6 +23453,12 @@ impl App {
 
     /// Runs requests from the socket thread.
     pub fn serve(&mut self, request: Request) {
+        self.served(request);
+        #[cfg(test)]
+        crate::server::state_harness::served(self);
+    }
+
+    fn served(&mut self, request: Request) {
         match request {
             Request::Browser {
                 json,
@@ -30655,13 +30562,12 @@ impl App {
                 self.fetch_next_pasted();
                 return;
             }
-            self.view.fetching_pasted = None;
             let why = match outcome {
                 crate::transfer::Outcome::Declined => "The terminal's user declined".to_string(),
                 crate::transfer::Outcome::Failed(why) => format!("The file transfer failed: {why}"),
                 _ => "The file transfer was cancelled".to_string(),
             };
-            self.say(format!("{why}, so the copied file wasn't pasted"));
+            self.end_fetching(format!("{why}, so the copied file wasn't pasted"));
             return;
         }
         match outcome {
@@ -34714,7 +34620,7 @@ impl App {
         let update = self.status_update();
         let edge = self.end_items().map(|e| {
             let right = update.map_or(e.words_end, |(at, _)| {
-                f32::from(at) + 1.0 - self.view.measure.width("   ", STATUS_FONT)
+                cellix_components::foot::before_update(self.view.measure.as_ref(), at)
             });
             right - f32::from(self.view.status_room.get().1)
         });
@@ -35355,24 +35261,26 @@ impl App {
         self.installed.program = Some(program);
     }
 
-    /// The offer to restart this workspace's server for a newer Cellix installed, as #95's
-    /// Desktop offers for its own, in the brief's words: what's installed, and what a press
-    /// restarts, since a bare Restart could be the window's or the machine's. Shorter in a
-    /// narrow window. None while there's none newer.
+    /// Looks at it now, as the loop does now and then.
+    #[cfg(test)]
+    pub(crate) fn look_at_installed(&mut self) {
+        self.installed.look();
+    }
+
+    /// The offer to restart this workspace's server for a newer Cellix installed. None while
+    /// there's none newer.
     fn update_words(&self) -> Option<(String, &'static str)> {
         let version = self.installed.newer.as_ref()?;
-        let said = if self.compact() {
-            format!("{version} · ")
-        } else {
-            format!("Cellix {version} installed · ")
-        };
-        Some((said, "Restart Server"))
+        Some(cellix_components::foot::update_words(
+            version,
+            self.compact(),
+        ))
     }
 
     /// Where the offer sits in the status bar, as (start, end) columns: first of the items at
     /// its right end, which the file's details and a message stop short of.
     pub(crate) fn status_update(&self) -> Option<(u16, u16)> {
-        let (said, press) = self.update_words()?;
+        let words = self.update_words()?;
         let next = self
             .status_sign()
             .or_else(|| self.status_workspaces())
@@ -35383,47 +35291,25 @@ impl App {
             Some((at, _)) => at.saturating_sub(1),
             None => self.status_last(),
         };
-        // Measured as one, as it's painted: by its parts, each rounded up, it kept up to two
-        // columns more than it needs before the icons.
-        let width = self.status_span(&format!("{said}{press}")) + 2;
-        Some((end.saturating_sub(width), end))
+        let measure = self.view.measure.as_ref();
+        Some(cellix_components::foot::update_spot(measure, end, &words))
     }
 
     /// The offer: what's installed in the bar's words, and Restart Server in the accent, as a
     /// button.
     fn draw_status_update(&self, grid: &mut Grid, (at, end): (u16, u16), y: u16) -> Bounds {
-        let theme = &self.view.theme;
-        let bar = theme.status;
-        let hovered = self
-            .view
-            .hover
-            .is_some_and(|h| h.1 == y && h.0 >= at && h.0 < end);
-        let Some((said, press)) = self.update_words() else {
+        let hovered = (self.view.hover).is_some_and(|h| h.1 == y && h.0 >= at && h.0 < end);
+        let Some(words) = self.update_words() else {
             return Bounds::cells(at as f32, y as f32, 0.0, 0.0);
         };
-        // Fitted to its words, with as much air after Restart as before Cellix: by the
-        // columns kept for it, the chip ran on past the word.
-        let words = self.view.measure.width(&said, STATUS_FONT)
-            + self.view.measure.width(press, STATUS_FONT);
-        let (top, bottom) = self.foot_chip();
-        let left = at as f32 + 0.4;
-        let right = (at as f32 + 1.0 + words + 0.7).min(end as f32 - 0.4);
-        let chip = Bounds::cells(left, y as f32 + top, right - left, bottom - top);
-        if let Some(fill) = self.status_fill(hovered, false) {
-            grid.panel(chip, 22, Some(fill), None);
-        }
-        let style = Style {
-            fg: if hovered { theme.text.fg } else { bar.fg },
-            ..bar
-        };
-        let cell = grid.label_at(f32::from(at + 1), at + 1, y, &said, style, end, 90);
-        let x = f32::from(at + 1) + self.view.measure.width(&said, STATUS_FONT);
-        let accent = Style {
-            fg: theme.accent,
-            ..bar
-        };
-        grid.label_at(x, cell, y, press, accent, end, 90);
-        chip
+        let measure = self.view.measure.as_ref();
+        cellix_components::foot::draw_update(
+            grid,
+            ((at, end), y),
+            &words,
+            (hovered, self.status_fill(hovered, false)),
+            (&self.view.theme, measure, self.one_row_foot()),
+        )
     }
 
     /// Settings' button: the sliders, the bell's size and in its kind of chip, on the tint
@@ -40065,10 +39951,9 @@ mod tests {
         }
         git(&a, &["update-ref", "refs/cellix/turns/0000000001", "HEAD"]);
         app.run(Command::UndoTurn);
-        assert_eq!(
-            &*app.message.borrow(),
-            "Turns saved before 0.41.2 can't be undone safely; use git"
-        );
+        let text = screen(&app).text();
+        let said = "Turns saved before 0.41.2 can't be undone safely; use git";
+        assert!(text.contains(said), "{text}");
     }
 
     #[test]
@@ -40323,7 +40208,7 @@ mod tests {
         });
         let over = (words.expect("its first row") - menu.y) as f32 / 64.0;
         assert!(
-            (over - crate::menu::PADDING).abs() < 0.1,
+            (over - cellix_components::menu::PADDING).abs() < 0.1,
             "{over} rows over its first row"
         );
     }
@@ -44717,7 +44602,8 @@ chmod +x terminal-browser"#,
         assert!(runs_on, "one paragraph: {card:#?}");
         let (x, y) = find(&screen(&app), "Copy Command");
         app.handle(mouse(MouseKind::Left, x + 1, y));
-        assert_eq!(app.clipboard, "brew install jdtls");
+        let copied = app.view.outgoing_clipboard.take();
+        assert_eq!(copied.as_deref(), Some("brew install jdtls"));
         let text = screen(&app).text();
         assert!(!text.contains("Java support"), "answered");
         // The card's gone, and the bar says what to do next.
@@ -61779,7 +61665,12 @@ def held():
         let y = app.welcome_top() + 2;
         let area = app.welcome_box();
         let rect = Rect::new(area.x, y, app.main_area().right() - area.x, 2);
-        let lead = [y, y + 1].map(|row| row_chars(&grid, rect, row).0.trim().to_owned());
+        let lead = [y, y + 1].map(|row| {
+            cellix_components::find_screen::row_chars(&grid, rect, row)
+                .0
+                .trim()
+                .to_owned()
+        });
         assert_eq!(lead.join(" ").trim(), app.welcome_lead());
         let names: Vec<_> = app.welcome_rows().iter().map(|row| row.1).collect();
         assert!(!names.contains(&"Start an Agent"), "{names:?}");
@@ -62276,7 +62167,7 @@ def held():
 
         app.handle(Event::Key(KeyEvent::plain(Key::Esc)));
         let grid = screen(&app);
-        let (text, _) = row_chars(&grid, pane, pane.y + 1);
+        let (text, _) = cellix_components::find_screen::row_chars(&grid, pane, pane.y + 1);
         assert!(text.starts_with("a queue here"), "{text:?}");
     }
 
@@ -62584,6 +62475,7 @@ def held():
             app.view.fetching_pasted = Some(FetchingPasted {
                 waiting: Default::default(),
                 got: vec![root.join(PASTED).join("notes.txt")],
+                window: None,
             });
             app.fetch_next_pasted();
             let fetched = said(&app);

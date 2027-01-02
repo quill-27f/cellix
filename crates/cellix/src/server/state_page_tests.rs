@@ -1526,3 +1526,235 @@ fn page_keys_move_the_caret_and_down_keeps_its_column_in_a_state_window() {
     let chosen = a.state.window.panes[0].selection();
     assert_eq!(chosen, Some(((2, 0), (2 + page, 0))));
 }
+
+/// With Settings' Reading width off a page runs across its pane, as on frames, and with it on
+/// it stands in the middle.
+#[test]
+fn a_state_page_runs_across_its_pane_with_the_reading_width_off() {
+    let text = "word ".repeat(200);
+    let (_dir, mut core, mut a) = opened(&text, (170, 30));
+    let ends = |a: &StateClient| {
+        let area = a.state.window.layout().panes[0];
+        let rows = page_of(&a.grid, area);
+        let row = rows
+            .iter()
+            .find(|row| row.contains("word"))
+            .expect("its text");
+        let start = row.chars().take_while(|c| *c == ' ').count() as u16;
+        (start, area.w - row.chars().count() as u16)
+    };
+    let (left, right) = ends(&a);
+    assert!(left > 8 && right > 8, "in the middle: {left} {right}");
+    core.app_mut().settings.reading_width = Some(false);
+    core.stale_all();
+    settle(&mut core, &mut [&mut a]);
+    let (left, right) = ends(&a);
+    assert!(left <= 4 && right < 12, "across the pane: {left} {right}");
+}
+
+/// Resting on commented words with the Comments pane shut shows their comment, and a press on
+/// its card opens the pane on it, as on frames.
+#[test]
+fn a_state_page_shows_a_comments_card_where_the_pointer_rests_on_its_words() {
+    let (dir, _) = core_with(&[(
+        "note.md",
+        "# Plan\n\nThe cache goes first, then the queue.\n\nNothing else.\n",
+    )]);
+    std::fs::create_dir_all(dir.path().join(".cellix")).unwrap();
+    std::fs::write(
+        dir.path().join(".cellix/threads.json"),
+        r#"[{"id": 1, "file": "note.md", "line": 3, "quote": "goes first, then the queue.",
+            "text": "Why first? **Measure** it.", "kind": "Clarity", "resolved": false,
+            "replies": [{"author": "You", "text": "Or say why."},
+                        {"author": "Claude", "text": "Agree (Clarity): the order needs a reason."}]}]"#,
+    )
+    .unwrap();
+    for cell in [None, Some((10, 28))] {
+        let mut app = crate::App::new(dir.path().into(), (140, 40));
+        app.open(&dir.path().join("note.md")).unwrap();
+        let mut core = Core::new(app, None);
+        let mut a = StateClient::attach_with_cell(&mut core, (140, 40), cellix_wire::MINOR, cell);
+        settle_until(&mut core, &mut [&mut a], |c| {
+            c[0].state
+                .replica
+                .comments
+                .as_ref()
+                .is_some_and(|c| !c.threads.is_empty())
+                && c[0].grid.text().contains("Nothing else.")
+        });
+        let row = |a: &StateClient, words: &str| {
+            let rows: Vec<String> = a.grid.text().lines().map(Into::into).collect();
+            rows.iter().position(|l| l.contains(words)).unwrap() as f32
+        };
+        let y = row(&a, "first");
+        let left = a.state.window.layout().panes[0].x;
+        let shown = |a: &StateClient| a.grid.text().contains("Open in Comments");
+        let rest = |a: &mut StateClient, kind, x: f32, y: f32| {
+            a.input(Input::Mouse {
+                kind,
+                x,
+                y,
+                steps: 1,
+                mods: Mods::default(),
+            });
+            a.draw();
+        };
+        // Past the words on their own row there's none.
+        rest(&mut a, MouseKind::Move, 120.5, y + 0.5);
+        assert!(!shown(&a), "{}", a.grid.text());
+        let x = (u32::from(left)..120)
+            .map(|x| x as f32 + 0.5)
+            .find(|&x| {
+                rest(&mut a, MouseKind::Move, x, y + 0.5);
+                shown(&a)
+            })
+            .expect("the words under the pointer");
+        rest(&mut a, MouseKind::Move, x + 2.0, y + 0.5);
+        let text = a.grid.text();
+        for words in ["You · Clarity · #1", "Measure it.", "1 more reply"] {
+            assert!(text.contains(words), "{words}: {text}");
+        }
+        assert!(!text.contains("**"), "{text}");
+        assert!(a.state.window.layout().side.is_none());
+
+        // On the card it stays; a press opens the pane, with the words selected.
+        rest(&mut a, MouseKind::Move, x + 2.0, y + 2.5);
+        assert!(shown(&a), "{}", a.grid.text());
+        rest(&mut a, MouseKind::Left, x + 2.0, y + 2.5);
+        settle(&mut core, &mut [&mut a]);
+        assert!(a.state.window.layout().side.is_some() && !a.state.window.side.focused);
+        assert!(a.grid.text().contains("Or say why."), "{}", a.grid.text());
+        assert!(!shown(&a), "{}", a.grid.text());
+        let view = a.state.window.panes[a.state.window.focus].view();
+        assert_eq!((view.anchor, view.caret), (Some((2, 10)), (2, 37)));
+    }
+}
+
+/// A page tints the words its open comments are about, and a press on them lights that
+/// comment in an open side pane, bringing the Comments forward from what else it showed. A
+/// press elsewhere puts the light out, and a pane that's shut stays shut, as on frames.
+#[test]
+fn a_state_page_tints_commented_words_and_a_press_on_them_lights_their_card() {
+    let (dir, _) = core_with(&[(
+        "note.md",
+        "# Plan\n\nThe cache goes first, then the queue.\n\nNothing else.\n",
+    )]);
+    std::fs::create_dir_all(dir.path().join(".cellix")).unwrap();
+    std::fs::write(
+        dir.path().join(".cellix/threads.json"),
+        r#"[{"id": 1, "file": "note.md", "line": 3, "quote": "goes first, then the queue.",
+             "text": "Why first?", "resolved": false},
+            {"id": 2, "file": "note.md", "line": 3, "quote": "queue",
+             "text": "Which queue?", "resolved": false},
+            {"id": 3, "file": "note.md", "line": 5, "quote": "Nothing",
+             "text": "Settled.", "resolved": true}]"#,
+    )
+    .unwrap();
+    let mut app = crate::App::new(dir.path().into(), (160, 40));
+    app.open(&dir.path().join("note.md")).unwrap();
+    let mut core = Core::new(app, None);
+    let mut a = StateClient::attach(&mut core, (160, 40));
+    settle_until(&mut core, &mut [&mut a], |c| {
+        let shown = c[0].state.replica.comments.as_ref();
+        shown.is_some_and(|c| c.threads.len() == 3) && c[0].grid.text().contains("Nothing else")
+    });
+    let place = |a: &StateClient, words: &str| {
+        let text = a.grid.text();
+        let found =
+            (text.lines().enumerate()).find_map(|(y, row)| Some((row.find(words)?, y, row)));
+        let (at, y, row) = found.unwrap_or_else(|| panic!("no {words:?} in {text}"));
+        (row[..at].chars().count() as u16, y as u16)
+    };
+    let tint = a.state.window.theme.tint;
+    let ground = |a: &StateClient, words: &str| {
+        let (x, y) = place(a, words);
+        a.grid.cell(x, y).style.bg
+    };
+    assert_eq!(ground(&a, "goes first"), tint);
+    assert_ne!(ground(&a, "The cache"), tint, "words before the quote");
+    assert_ne!(ground(&a, "Nothing else"), tint, "a resolved comment's");
+
+    let press = |core: &mut Core, a: &mut StateClient, words: &str| {
+        let (x, y) = place(a, words);
+        for kind in [MouseKind::Left, MouseKind::Up] {
+            let (x, y) = (f32::from(x) + 2.5, f32::from(y) + 0.5);
+            let mods = Mods::default();
+            a.input(Input::Mouse {
+                kind,
+                x,
+                y,
+                steps: 1,
+                mods,
+            });
+        }
+        settle(core, &mut [a]);
+        a.draw();
+    };
+    // Shut, the pane stays so.
+    press(&mut core, &mut a, "goes first");
+    assert!(a.state.window.layout().side.is_none());
+    assert_eq!(a.state.window.lit_comment(), Some(1));
+
+    let ports = cellix_input::Command::ShowPorts;
+    let window = &mut a.state.window;
+    let out = window.command(&mut a.state.replica, ports, &*a.measure);
+    a.out(out.unwrap());
+    settle(&mut core, &mut [&mut a]);
+    assert!(a.state.window.layout().side.is_some());
+    assert!(!a.grid.text().contains("Which queue?"), "{}", a.grid.text());
+    // The shortest, where one comment's words are inside another's.
+    press(&mut core, &mut a, "queue.");
+    assert_eq!(a.state.window.lit_comment(), Some(2));
+    assert!(a.grid.text().contains("Which queue?"), "{}", a.grid.text());
+    assert!(!a.state.window.side.focused, "the keys stay in the file");
+    press(&mut core, &mut a, "Nothing else");
+    assert_eq!(a.state.window.lit_comment(), None);
+}
+
+/// A picture pasted on a page is kept beside the document and goes in as a picture, pasted
+/// with the keys or from the toolbar; on a page's source its path in the pasted folder is
+/// typed, as on frames.
+#[test]
+fn a_picture_pasted_on_a_state_page_is_kept_beside_it_and_shown() {
+    let (dir, mut core) = core_with(&[("README.md", README)]);
+    let mut a = StateClient::attach(&mut core, (120, 40));
+    settle(&mut core, &mut [&mut a]);
+    let mut bytes = Vec::new();
+    let png = image::ImageFormat::Png;
+    image::RgbImage::new(4, 3)
+        .write_to(&mut std::io::Cursor::new(&mut bytes), png)
+        .unwrap();
+    let picture = || cellix_wire::Picture {
+        mime: "image/png".into(),
+        bytes: bytes.clone(),
+    };
+    let images = || {
+        let names = std::fs::read_dir(dir.path().join("images")).unwrap();
+        names.count()
+    };
+    press_word(&mut a, "Last");
+    let client = &mut a.state;
+    let paste = cellix_wire::Paste::Picture(picture());
+    let out = (client.window).paste_data(&mut client.replica, paste, &*a.measure);
+    a.out(out);
+    settle(&mut core, &mut [&mut a]);
+    let text = buffer_text(&core, "README.md");
+    assert!(text.contains("\n![](images/pasted-"), "{text}");
+    assert!(!text.contains(".cellix"), "{text}");
+    assert_eq!(images(), 1);
+    assert!(!dir.path().join("images/.gitignore").exists(), "git has it");
+
+    press(&mut a, "Image");
+    press_word(&mut a, "Paste from Clipboard");
+    let number = a.picture_reads.pop().expect("the clipboard asked for");
+    let client = &mut a.state;
+    let out = (client.window).comment_clipboard(&client.replica, number, Some(picture()));
+    a.out(out);
+    settle(&mut core, &mut [&mut a]);
+    let text = buffer_text(&core, "README.md");
+    assert_eq!(text.matches("![](images/pasted-").count(), 2, "{text}");
+    assert_eq!(images(), 2);
+
+    press(&mut a, "Export");
+    assert!(text_of(&a.grid).contains("Open in Browser"));
+}

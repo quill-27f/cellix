@@ -34,11 +34,11 @@ pub(super) struct Painted {
 }
 
 #[derive(Debug)]
-struct Open {
-    page: Box<dyn Document>,
+pub(super) struct Open {
+    pub(super) page: Box<dyn Document>,
     /// The text it was last drawn from, and the selection.
-    doc: Doc,
-    area: Rect,
+    pub(super) doc: Doc,
+    pub(super) area: Rect,
     at: (Place, Place),
 }
 
@@ -55,7 +55,7 @@ pub(super) struct Part {
     shown: Vec<(Want, Option<figures::Picture>, Option<figures::Note>)>,
     pub(super) documents: Option<&'static dyn Documents>,
     measure: Option<Rc<dyn Measure>>,
-    open: HashMap<(usize, ObjectId), Open>,
+    pub(super) open: HashMap<(usize, ObjectId), Open>,
 }
 
 impl std::fmt::Debug for Part {
@@ -150,12 +150,10 @@ impl Window {
 
     /// Whether `id` is shown as its page or as its source, where this window can show either.
     pub(super) fn page_or_source(&self, replica: &Replica, id: ObjectId) -> Option<bool> {
-        let plan = replica.shell.plan.as_deref();
         let tab = replica.shell.tabs.iter().find(|t| t.id == id)?;
         let facts = tab.facts.as_ref()?;
         let can = !self.vim.enabled()
             && !self.remote.wraps(id)
-            && plan.is_none_or(|p| p.document != id)
             && (self.page.documents).is_some_and(|with| with.opens(&tab.path))
             && (!facts.tracking || replica.minor >= cellix_wire::state::MARKED_SINCE)
             && (replica.doc(id)).is_some_and(|d| {
@@ -171,6 +169,27 @@ impl Window {
                     && (!paper || d.paper.is_some())
             });
         can.then_some(facts.writing)
+    }
+
+    /// Whether the page of `id` in the pane with the keyboard is drawn from its `revision`.
+    /// None where it's shown as its source.
+    pub(super) fn page_is_of(
+        &self,
+        replica: &Replica,
+        id: ObjectId,
+        revision: u64,
+    ) -> Option<bool> {
+        self.as_page(replica, id).then(|| {
+            (self.page.open.get(&(self.focus, id)))
+                .is_some_and(|open| open.doc.head.revision == revision)
+        })
+    }
+
+    /// Whether the file is read here and never changed.
+    pub(super) fn read_only(&self, replica: &Replica, id: ObjectId) -> bool {
+        (replica.shell.tabs.iter().find(|t| t.id == id))
+            .and_then(|tab| tab.facts.as_ref())
+            .is_some_and(|facts| facts.read_only)
     }
 
     pub(super) fn writing_page(&self, replica: &Replica, id: ObjectId) -> bool {
@@ -242,6 +261,7 @@ impl Window {
         open.area = area;
         open.page.set_zoom(zoom, area);
         open.page.set_line_numbers(replica.shell.page_numbers);
+        open.page.set_reading_width(!replica.shell.wide_pages);
         open.page.mark(&found);
         open.page.changed(&changed);
         let path = (replica.shell.tabs.iter().find(|t| t.id == id)).map(|t| t.path.as_str());
@@ -254,6 +274,10 @@ impl Window {
             })
             .collect();
         open.page.commented(&commented);
+        let quoted: Vec<(u64, u64)> = (super::glance::words(replica, id, &open.doc).into_iter())
+            .map(|(_, words)| words)
+            .collect();
+        open.page.quoted(&quoted);
         // The keys go to Ask's field while its card is open, and so does the caret.
         let keys = keys && self.ask.is_none();
         open.page.draw(grid, area, theme, focused && keys);

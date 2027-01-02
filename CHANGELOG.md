@@ -4,7 +4,24 @@ All notable changes to Cellix. Versions follow semver; each one is on the [relea
 
 ## [Unreleased]
 
+## [0.42.0] - 2027-01-02
+
+Save your notebooks and let running cells finish before restarting your workspace servers to use the update. A window and its server both need this version for the new way of drawing; with an older one on either end the window works as before.
+
+### Changed
+- **Windows draw themselves.** A window now keeps the text it shows and draws it where you sit, in the terminal and in Desktop. What you type and scroll shows at once, without a trip to the workspace's server. You'll notice it most in Desktop with a workspace on an SSH or Vitrine machine. With `ssh` in a terminal and `cellix` run there, the window is on that machine too, so each key still makes the trip. The workspace's server still holds the files, agents and unsaved edits, and confirms each change. `CELLIX_STATE=off` goes back to windows the server draws.
+- **Each window has its own place.** Two windows on one workspace can show different files, scroll positions, side panes and pages.
+- Not yet in the new windows: Markdown, papers and notebooks open as their source with Vim keys on, and pages over 256 KiB do too. Several selections on a page are edited but only the last is marked.
+
 ### Fixed
+- **An agent's write to a file you have open changes only the lines it wrote.** Your caret, scroll position and comments stay on their words.
+- **A research to-do goes to the project on screen.** With several tracked projects, one could be added to the workspace's own instead.
+- **Outdent keeps the caret on its letter.**
+- **Hints and the right-click menu stand in the right column** on a line with emoji.
+- In Review, a comment on a removed line stands under that line, and long function names end in "…".
+- **Find marks the match it's on** in Review and the side pane's lists. Where several lines looked alike, it could mark the next one.
+- "1 conflict left in this file" no longer reads "1 conflicts left".
+- The install card and others in the corner no longer show a strip of their colour above their top line.
 - In PDF tabs, Ctrl+L goes to a page and PageUp and PageDown scroll by one view with two rows of overlap. Ctrl+L still goes to a line in text files. (#495)
 
 ## [0.41.9] - 2026-12-30

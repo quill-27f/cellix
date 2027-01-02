@@ -20,6 +20,11 @@ pub const JUST_THERE: &str =
 pub const CHANGED: &str =
     "That change moved or changed before your press: nothing done, look again";
 
+/// Whether `said` is why a press on Review did nothing.
+pub fn refusal(said: &str) -> bool {
+    [TO_THE_END, ALL_OF_IT, ALL_OF_CHANGE, JUST_THERE, CHANGED].contains(&said)
+}
+
 /// A page as a draw put it on the screen, waiting to be presented.
 #[derive(Clone, Debug)]
 pub struct Drawn {

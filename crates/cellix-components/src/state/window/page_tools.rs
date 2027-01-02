@@ -67,7 +67,10 @@ impl Window {
             && self.over().is_none()
             && tabs.w >= toolbar::MIN_WIDTH;
         let id = self.file().filter(|_| room)?;
-        (self.as_page(replica, id) && self.writing_page(replica, id))
+        // A page that's only read has nothing for them to do, and a plan's has its answers.
+        let plan = (replica.shell.plan.as_deref()).is_some_and(|plan| plan.document == id);
+        let changes = !self.read_only(replica, id) && !plan;
+        (changes && self.as_page(replica, id) && self.writing_page(replica, id))
             .then(|| Rect::new(tabs.x, 1, tabs.w, 1))
     }
 
@@ -319,6 +322,8 @@ impl Window {
             Tool::Image => {
                 let items = vec![
                     Item::new("From This Project…", LinkPick::PagePicture),
+                    Item::new("Paste from Clipboard", LinkPick::PageClipboard)
+                        .when(replica.minor >= cellix_wire::PAGE_PICTURE_SINCE),
                     Item::new("Type a Path…", LinkPick::PagePicturePath),
                 ];
                 (3, items)
@@ -337,6 +342,7 @@ impl Window {
                 let items = vec![
                     export("Export to PDF", Command::ExportPdf),
                     export("Export to Word", Command::ExportWord),
+                    Item::new("Open in Browser", LinkPick::Run(Command::OpenInBrowser)),
                 ];
                 (3, items)
             }

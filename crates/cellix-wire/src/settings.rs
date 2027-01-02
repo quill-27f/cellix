@@ -174,6 +174,12 @@ pub enum Press {
     /// A font picked in the window's own list (1.107).
     UseFont(String),
     UseFontSize(u16),
+    /// A key pressed while a command's new keys are recorded (1.107): every key is one of
+    /// them, even those that would otherwise quit or close.
+    RecordKey {
+        key: crate::Key,
+        mods: crate::Mods,
+    },
     /// A press from a newer window this server doesn't know.
     #[serde(untagged)]
     Unknown(rmpv::Value),
@@ -181,6 +187,9 @@ pub enum Press {
 
 /// From here a window picks a font in a list of its own.
 pub const FONTS_SINCE: u16 = 107;
+
+/// From here a window sends the keys pressed for a command.
+pub const RECORDS_SINCE: u16 = 107;
 
 /// The settings as they stand, as the page draws them.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

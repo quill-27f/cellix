@@ -7167,6 +7167,62 @@ fn shows_typed(
     text_of(held.mirror.grid()).contains(text)
 }
 
+/// A file opened from a shell as a window comes, its first picture sent and its greeting not
+/// yet known to have arrived, is in front there, not only a tab.
+#[test]
+fn a_file_opened_as_a_state_window_arrives_comes_to_its_front() {
+    use super::state_harness::{StateClient, core_with, settle};
+    let (dir, mut core) = core_with(&[("a.txt", "first words\n"), ("b.txt", "other words\n")]);
+    let (end, mut client, holder) = slow_pipe(true);
+    let state = cellix_wire::state::VERSION;
+    let said = super::state_harness::hello(cellix_wire::MINOR, state, (120, 30));
+    client.send(&said).unwrap();
+    core.connect(Box::new(end)).unwrap();
+    assert_eq!((core.clients.len(), core.arriving.len()), (0, 1));
+    let sizing = core.app.sizing_view();
+    let (opened, _said) = std::sync::mpsc::channel();
+    let path = dunce::canonicalize(dir.path()).unwrap().join("b.txt");
+    let request = cellix_agent::Request::Open { path, opened };
+    (core.app).with_view(sizing, |app| app.serve(request));
+    holder.release();
+    let mut a = StateClient::over(client, (120, 30));
+    settle(&mut core, &mut [&mut a]);
+    let text = a.grid.text();
+    assert!(
+        text.contains("other words") && !text.contains("first words"),
+        "{text}"
+    );
+}
+
+/// Nor is it lost where the window's own file, as the one it was started on, comes to its front
+/// in the same batch.
+#[test]
+fn a_file_from_a_shell_beside_a_state_windows_own_comes_to_its_front() {
+    use super::state_harness::{StateClient, core_with, settle};
+    let (dir, mut core) = core_with(&[("a.txt", "first words\n"), ("b.txt", "other words\n")]);
+    let mut a = StateClient::attach(&mut core, (120, 30));
+    settle(&mut core, &mut [&mut a]);
+    let root = dunce::canonicalize(dir.path()).unwrap();
+    let own = core.app.state_id_of(&root.join("a.txt")).unwrap();
+    let link = core.clients[0].state.as_mut().unwrap();
+    (link.programs.pending).push(cellix_wire::state::Change::Opened {
+        id: own,
+        line: None,
+    });
+    let sizing = core.app.sizing_view();
+    let (opened, _said) = std::sync::mpsc::channel();
+    let path = root.join("b.txt");
+    let request = cellix_agent::Request::Open { path, opened };
+    (core.app).with_view(sizing, |app| app.serve(request));
+    core.stale_all();
+    settle(&mut core, &mut [&mut a]);
+    let text = a.grid.text();
+    assert!(
+        text.contains("other words") && !text.contains("first words"),
+        "{text}"
+    );
+}
+
 /// A window that comes back keeps the place its earlier connection has until its greeting has
 /// reached it whole: one whose greeting fails, at whichever message, takes nothing from the
 /// earlier one, and one that has it takes its place (#411).

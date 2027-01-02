@@ -2,13 +2,16 @@
 //! document can decide it. Its answer names the request it presented.
 use std::time::Instant;
 
-use cellix_render::{Grid, Measure, Rect, Style};
+use cellix_render::{Bounds, Font, Grid, Measure, Rect, Style};
 use cellix_wire::setup::Mode;
 use cellix_wire::state::{Action, Plan, PlanDecision};
 use cellix_wire::{Input, Key, MouseKind};
 
 use super::{LinkPick, Out, QUESTION_WAIT, Replica, Window};
-use crate::{field::TextBox, measures, palette};
+use crate::{dialog, field::TextBox, measures, palette, settings_page};
+
+/// As wide as today's card, where its words need no more.
+const CARD_WIDTH: u16 = 62;
 
 #[derive(Debug, Clone, Copy)]
 enum Button {
@@ -24,6 +27,8 @@ pub(super) struct Bar {
     pending: Option<Plan>,
     mode: Option<Mode>,
     hits: Vec<(Rect, Button)>,
+    /// Where its card stood, for the machines' menu to open over.
+    card: Rect,
     drawn: bool,
     since: Option<Instant>,
     /// An open palette must never answer a request that arrived behind it.
@@ -83,6 +88,25 @@ impl Bar {
     }
 }
 
+const MODES: [Mode; 2] = [Mode::Subagents, Mode::Team];
+
+/// The two choices' widths, as Settings sizes a row of choices: their words at a note's size
+/// with room either side; on the cell tier, a cell either side.
+fn mode_widths(measure: &dyn Measure) -> [u16; 2] {
+    MODES.map(|mode| {
+        let label = mode.label();
+        let letters = label.chars().count() as u16;
+        if measure.in_cells() {
+            return letters + 2;
+        }
+        let font = Font {
+            size: 90,
+            ..Font::default()
+        };
+        ((measure.width(label, font) + 2.4).ceil() as u16).max(letters)
+    })
+}
+
 impl Window {
     /// Reserve space below the editor so every line can still be scrolled into view.
     pub(super) fn plan_rows(&self, width: u16) -> u16 {
@@ -98,23 +122,54 @@ impl Window {
         if self.file() != Some(plan.document) {
             return 3;
         }
-        let rows = if plan.preview.is_some() {
-            if width < 72 { 9 } else { 7 }
-        } else {
-            4
+        // The card, and a row clear over and under it.
+        self.card_rows(plan, width) + 2
+    }
+
+    /// The card's rows: what approving starts has a second row to wrap onto in a narrow part.
+    fn card_rows(&self, plan: &Plan, width: u16) -> u16 {
+        let rows = match plan.preview {
+            Some(_) if width < 72 => 7,
+            Some(_) => 6,
+            None => 3,
         };
-        rows + u16::from(self.plan.remote && width < 44)
+        rows + self.stacked(width)
+    }
+
+    /// Whether the file in front is the plan that waits.
+    pub(super) fn plan_in_front(&self) -> bool {
+        (self.plan.pending.as_ref()).is_some_and(|p| self.file() == Some(p.document))
+    }
+
+    /// Stands in for the tabs while the plan in front waits, because this is the one thing to do.
+    pub(super) fn draw_plan_banner(&self, grid: &mut Grid, row: Rect) {
+        let Some(plan) = &self.plan.pending else {
+            return;
+        };
+        let theme = &self.theme;
+        let dot = Bounds::cells(f32::from(row.x) + 1.0, f32::from(row.y) + 0.34, 0.45, 0.32);
+        grid.panel(dot, 16, Some(theme.attention), None);
+        let strong = Style {
+            bold: true,
+            fg: theme.heading,
+            ..theme.tab
+        };
+        let dim = Style {
+            fg: theme.status.fg,
+            ..theme.tab
+        };
+        let words = format!("{} is waiting on this plan", plan.author);
+        let end = grid.label(row.x + 2, row.y, &words, strong, row.right());
+        let hint = "Edit it directly, or comment on any line";
+        grid.label(end + 2, row.y, hint, dim, row.right());
     }
 
     fn plan_area(&self) -> Rect {
         let layout = self.layout();
-        let height = self.plan_rows(layout.tabs.w);
-        Rect::new(
-            layout.tabs.x,
-            layout.status.y.saturating_sub(height),
-            layout.tabs.w,
-            height,
-        )
+        // Over a side pane under the file, not under it.
+        let foot = (layout.side.filter(|s| s.under)).map_or(layout.status.y, |s| s.divider.y);
+        let height = (self.plan_rows(layout.tabs.w)).min(foot.saturating_sub(1 + self.strip_row()));
+        Rect::new(layout.tabs.x, foot - height, layout.tabs.w, height)
     }
 
     fn plan_ready(&self, replica: &Replica) -> bool {
@@ -128,7 +183,8 @@ impl Window {
             && replica.doc(plan.document).is_some_and(|doc| {
                 doc.known
                     && doc.head.revision == plan.revision
-                    && doc.line(self.panes[self.focus].view().top).is_some()
+                    && (self.page_is_of(replica, plan.document, plan.revision))
+                        .unwrap_or_else(|| doc.line(self.panes[self.focus].view().top).is_some())
             })
     }
 
@@ -155,22 +211,40 @@ impl Window {
             return;
         };
         let theme = &self.theme;
+        let cells = measure.in_cells();
+        let open = self.file() == Some(plan.document);
+        // Over another file it's a strip of its own; over the plan, a card low on its sheet.
+        let card = if open {
+            self.plan_card(plan, area, measure)
+        } else {
+            area
+        };
+        let ground = if open {
+            theme.popup
+        } else {
+            palette::overlay_theme(theme, measure).popup
+        };
         let base = Style {
             fg: theme.text.fg,
-            bg: theme.popup,
+            bg: ground,
             ..theme.bar
         };
         let dim = Style {
             fg: theme.status.fg,
             ..base
         };
-        grid.fill(area, base);
-        let x = area.x + 2;
-        let right = area.right() - 2;
-        let y = area.y + 1;
+        if open {
+            grid.fill(area, theme.text);
+            dialog::popup(grid, card, theme);
+        } else {
+            grid.fill(area, base);
+        }
+        let x = card.x + 2;
+        let right = card.right().saturating_sub(2);
+        let y = card.y + 1;
         let ready = self.plan_ready(replica);
-        let open = self.file() == Some(plan.document);
         let mut buttons = Vec::new();
+        let mut modes = Vec::new();
         let mut add = |label: &str, at: u16, row: u16, button, primary| {
             let cells = measures::button_cells(label, measure);
             let spot = Rect::new(at, row, cells.chars().count() as u16, 1);
@@ -181,60 +255,59 @@ impl Window {
         };
         let mut complete = true;
         if !open {
-            let next = add("Review plan", x, y, Button::Open, false);
+            let next = add("Review plan", x, y, Button::Open, true);
             if next < right {
                 grid.label(next, y, &format!("{} is waiting", plan.author), dim, right);
             }
         } else {
-            let title = format!("{} is waiting on this plan", plan.author);
-            grid.label(
-                x,
-                y,
-                &measures::clip_as(&title, (right - x) as f32, Default::default(), measure),
-                base,
-                right,
-            );
             if let Some((words, _)) = &plan.preview {
-                let width = f32::from(right - x);
+                let width = f32::from(right.saturating_sub(x));
                 let lines =
                     measures::wrap_words(words, width, &|s| measure.width(s, Default::default()));
-                let compact = area.w < 72;
-                let rows = if compact { 2 } else { 1 };
-                complete = lines.len() <= rows;
-                for (i, line) in lines.iter().take(rows).enumerate() {
-                    grid.label(x, y + 1 + i as u16, line, base, right);
+                let rows = card.h.saturating_sub(5 + self.stacked(area.w)).min(2);
+                complete = lines.len() <= usize::from(rows);
+                for (i, line) in lines.iter().take(usize::from(rows)).enumerate() {
+                    grid.label(x, y + i as u16, line, base, right);
                 }
-                let row = y + if compact { 4 } else { 3 };
+                // The sentence stands on the card's own rows; the choice under it is lowered a
+                // quarter row, so it stands clear of both the sentence and the rule.
+                let row = y + lines.len().min(usize::from(rows)) as u16;
+                let rule = Bounds::cells(
+                    f32::from(x),
+                    f32::from(row + 1) + 0.5,
+                    f32::from(right.saturating_sub(x)),
+                    0.0,
+                );
+                grid.hairline(rule, theme.border);
+                let from = grid.painted_so_far();
                 let mut next = x;
-                for mode in [Mode::Subagents, Mode::Team] {
-                    next = add(
-                        mode.label(),
-                        next,
-                        row,
-                        Button::Choose(mode),
-                        self.plan.mode == Some(mode),
-                    );
+                for (mode, width) in MODES.into_iter().zip(mode_widths(measure)) {
+                    let spot = Rect::new(next, row, width, 1);
+                    modes.push((spot, mode.label(), self.plan.mode == Some(mode), mode));
+                    next += width;
                 }
-                if let Some(mode) = self.plan.mode {
-                    let (at, row) = if compact { (x, row + 1) } else { (next, row) };
-                    if at < right {
-                        grid.label(
-                            at,
-                            row,
-                            &measures::clip_as(
-                                mode.line(),
-                                (right - at) as f32,
-                                Default::default(),
-                                measure,
-                            ),
-                            dim,
-                            right,
-                        );
-                    }
+                let shown: Vec<_> = modes.iter().map(|m| (m.0, m.1, m.2)).collect();
+                // Quietly picked: Approve is the card's one primary fill.
+                let hover = self.hover.filter(|_| ready);
+                settings_page::draw_segments_quiet(
+                    grid,
+                    &shown,
+                    (hover, theme.popup, cells),
+                    theme,
+                );
+                if let Some(mode) = self.plan.mode
+                    && next + 2 < right
+                {
+                    let room = f32::from(right - next - 2);
+                    let line = measures::clip_as(mode.line(), room, Default::default(), measure);
+                    grid.label(next + 2, row, &line, dim, right);
+                }
+                if !cells {
+                    grid.lift_since(from, -0.25);
                 }
             }
-            let row = area.bottom() - 2;
-            if !complete || self.size.1 < area.h + 5 {
+            let row = card.bottom().saturating_sub(2);
+            if !complete || area.h < self.plan_rows(area.w) {
                 grid.label(x, row, "Enlarge to review the plan", dim, right);
                 return;
             }
@@ -242,7 +315,7 @@ impl Window {
                 end.saturating_sub(measures::button_cells(label, measure).chars().count() as u16)
             };
             let approve = left("Approve", right);
-            let together = self.plan.remote && area.w >= 44;
+            let together = self.plan.remote && self.stacked(area.w) == 0;
             let on = left(
                 "Approve on…",
                 if together {
@@ -288,7 +361,7 @@ impl Window {
             let mut fill = if primary && live {
                 theme.button
             } else {
-                theme.quiet_button(theme.popup)
+                theme.quiet_button(ground)
             };
             if live && self.hover.is_some_and(|(x, y)| rect.contains(x, y)) {
                 fill = theme.quiet_button(fill);
@@ -309,6 +382,37 @@ impl Window {
                 self.plan.hits.push((rect, button));
             }
         }
+        if clear {
+            let modes = modes.into_iter().map(|m| (m.0, Button::Choose(m.3)));
+            self.plan.hits.extend(modes);
+        }
+        self.plan.card = card;
+    }
+
+    /// Rows the buttons take past their one, where Approve on… has one of its own.
+    fn stacked(&self, width: u16) -> u16 {
+        u16::from(self.plan.remote && width < 48)
+    }
+
+    /// The plan's card, low in the middle of its sheet: as wide as its words paint with either
+    /// choice's line, two cells clear of the sheet's sides.
+    fn plan_card(&self, plan: &Plan, area: Rect, measure: &dyn Measure) -> Rect {
+        let text = |t: &str| measure.width(t, Font::default()).ceil() as u16;
+        let most = area.w.saturating_sub(4);
+        let mut width = CARD_WIDTH;
+        let mut height = self.card_rows(plan, area.w);
+        if let Some((words, _)) = &plan.preview {
+            let line = text(Mode::Subagents.line()).max(text(Mode::Team.line()));
+            let choice = mode_widths(measure).iter().sum::<u16>() + 2 + line;
+            width = width.max(text(words).max(choice) + 4);
+            if text(words) + 4 <= most {
+                height = 6 + self.stacked(area.w);
+            }
+        }
+        let width = width.min(most);
+        let height = height.min(area.h.saturating_sub(1));
+        let x = area.x + (area.w - width) / 2;
+        Rect::new(x, area.bottom() - height - 1, width, height)
     }
 
     pub(super) fn plan_mouse(&mut self, replica: &mut Replica, input: &Input) -> Option<Vec<Out>> {
@@ -464,16 +568,8 @@ impl Window {
         }
         let screen = Rect::new(0, 0, self.size.0, self.size.1);
         let bounds = Menu::new((x, 0), items.clone(), measure, screen).area();
-        // Keep the menu close to the button wherever the space above it
-        // is free. Leave the author and the team preview readable.
-        let bar = self.plan_area();
-        let beside_title = self.plan.pending.as_ref().is_some_and(|p| {
-            let title = format!("{} is waiting on this plan", p.author);
-            p.preview.is_none()
-                && f32::from(bounds.x.saturating_sub(bar.x + 4))
-                    >= measure.width(&title, Default::default())
-        });
-        let bottom = if beside_title { spot.y } else { bar.y };
+        // Over the card, which stays readable.
+        let bottom = self.plan.card.y;
         let y = bottom.saturating_sub(bounds.h).max(1);
         let mut menu = Menu::new((x, y), items, measure, screen);
         menu.over(f32::from(x), measure, screen);

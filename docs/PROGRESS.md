@@ -12640,6 +12640,164 @@ The `71-state-track-*` scenes wait for the page rather than the source's marks, 
     out for a file with no columns. The tour's left-pane scenes found it.
   - The sidebar's button: over Settings and Project setup too, and at the foot of the rail on cells, where it stays to bring
     the sidebar back. Two tests looked for it under the views, where it was by mistake.
+- #472, the default: a terminal and a Desktop window offer state unless `CELLIX_STATE=off`. Unit tests take frames unless they ask.
+  - The whole terminal suite on the new window, 2027-01-02: everything passes but one, a real fault. A program started from a
+    state window began at 80x24, as the server has no pane of its own open, and took its pane's size at the first key: a shell
+    then wrote the line being typed twice. It starts at the size the window last gave a program, or what the pane has once open.
+    That test failed 2 of 6 times before and passes 12 of 12.
+  - The Agents layout chosen with nothing running went back to a pane at the next word from the server. It stays.
+  - 21 App tests that passed on the state route had stopped: the suite's stand-in for the server never said which program a
+    press started (`Launched`). It goes by the server's own rule now (`state::launches`), and a program a test starts itself
+    opens its pane.
+- Settings' Reading width off now lets a state window's pages run across their pane, as on frames (`wide_pages` in the
+  shell, 1.107). Every other display setting was checked against what the window is told, and reaches it.
+  - The stand-in didn't follow the App as the server does either, so no proposed change ever opened Review there: both call
+    `Link::follow` now. That showed two faults. A proposed change put aside, or behind Settings, was said nowhere in a state
+    window while its agent waited: the bar says so in today's words, and a press shows it. And Ctrl+G over Settings, Compass
+    or Project setup opened Review behind the page: it takes the page's place.
+  - Running a cell where Python has no Jupyter offered nothing in a state window: the corner card offers it now, naming the
+    command, over that notebook only. Opening a transcript with no agent says to start one first.
+  - A plan that waits for an answer showed as its Markdown source in a state window: it shows as its page, as on frames, and
+    Approve answers only for the version its page was drawn from. Three tests of a plan's wrapped source ask for the source now.
+  - Ctrl+F in a state window looks through Review, an agent's Task page and the side pane's Comments, Agents, Ports and
+    Problems, as on frames: it did nothing there. Both windows use one algorithm (`find_screen`). In both, where lines alike
+    came at even distances, as one word in several changes does, it could mark the next match in place of its own: it goes by
+    the rows round each now.
+  - What a command came to, such as "1 conflict left in this file", is said in the state window that ran it: most commands'
+    words were dropped. That line also said "1 conflicts left", on frames too.
+    `a_document_command_runs_on_the_document_named` took any word as a refusal: it asks for "Saved a.txt" and no refusal now.
+  - A state window never offered to restart the server for a newer Cellix installed (#116): its bar does now, with today's
+    words and button (`Shell.newer`, 1.107; drawn by `foot::draw_update` in both).
+  - Nor did one say that a server ends agents at logout, which is told over SSH: the corner's card does now, with Turn On,
+    Copy Command and Not Now. Its command stands in the words rather than in a box of its own.
+  - From the ui-expert's review of these, in both windows: a corner card showed a 5 px strip of itself over its top line; a
+    command at its words' end stood 16 px over its buttons, not 24; and a button under Find's bar stuck out at its right.
 - Tests changed for what the new window shows by design: a change accepted only once read to its end, a server's window that
   takes state and not frames, each window's own file in front, and Review plan before Approve.
 - Left: files copied on the person's computer and pasted over kitty's SSH aren't fetched there as on frames.
+- A state window showed the writing tools over an agent's transcript and let typing show until the server refused it. The server now says which files are only read (`Facts.read_only`), the window keeps the tools off them, and off a plan waiting for its answer, and refuses typing itself (`a_state_window_only_reads_a_transcript`).
+  `a_card_has_a_dialogs_air_round_it` measured from a command's letters, not its box, so it read 30 px where the box stands 24: it counts the box now.
+- A project opened again with its agent running started with the keyboard in the file, so the first words typed for the agent went into it. A state window now starts in the agent in front, as frames do; a file named at the command line keeps the keyboard (`a_state_windows_first_keys_go_to_the_agent_in_front`, found by the tour's `m1-prompt-keys-reopened`).
+- Scenes corrected for the new window: a question's buttons are painted a row over their cells, so `286` pressed under Stop and Quit; Undo is pressed, as Enter is Cancel where work would go; a helper's row opens its own tab; To-dos leaves a proposal in view. `term.py` now keeps a failed scene's whole screen, and the input trace says where a press landed.
+
+## 2027-01-02: The App suite once more on the state route (#471)
+
+3,310 of 4,182 pass there, 15 more than last time. Two newly failed. One was a fault of this
+morning's linger card: Copy Command on a language's card gave the linger card's advice and left
+the card up. The other read the frame App's message; both tests now read what a person sees.
+"Restored 1 files" reads "Restored 1 file".
+
+Every failure that checks words on the screen (about 160) was then looked at by hand. Most set the
+old window's own state or look before background work is done. Three were faults, now fixed: Commit
+in Review didn't check that what's staged is what it had shown (#193); a file with every change kept
+still said "Keep what you want"; and Show Agents with nothing running opened a shell, not the agents
+to start and how they work.
+
+The Linux check of 0.42.0's tree then failed in six tests. Three were the new window's faults, now
+fixed: a file opened by `cellix open` as a window starts got a tab and didn't come to the front,
+since the window followed only its own file where both came in one batch, and one opened between its
+first picture and its greeting went to the view that stands for no window; the server's "Claude
+Code is proposing a change", told late, took the place of why a press on that change did nothing (the
+press itself was refused); and the corner's offer of a language's support covered the Install and
+Retry of a browser that couldn't start, and the words suggested at the caret in a low window. The
+tests now set the offer themselves, so they don't go by what this Mac has installed. The other tests
+were corrected for a machine without texlab or a browser, and none checks less: one offer is put off
+where it would cover the rows read, and a link's opener is a stand-in.
+
+## 2027-01-02: The spacing baseline for the state route, and a card off the tab row (#472)
+
+Every new spacing finding of the whole tour (512, in 281 different places) was looked at. One was a
+fault: a permission card filling a pane under the file ran over its tab row's line. It starts under
+it now. The rest are menus over words, selections, formulas, charts and PDF tables, and were
+accepted with `AIR_ACCEPT=1`.
+
+## 2027-01-02: Words about a withdrawn change are kept in a state window (#563)
+
+Words typed to reject a change were lost when its agent took it back. They now go to that window's
+clipboard and the bar says so, as in the old window.
+
+## 2027-01-02: Pictures pasted on a page in a state window (#500)
+
+They went to the ignored `.cellix/pasted` and the page got a path in words. Now, as in the old
+window, they're kept in `images/` beside the document and put in as pictures
+(`ClientMsg::StorePagePicture`, 1.107). The toolbar's Picture menu has Paste from Clipboard, and
+Export has Open in Browser.
+
+## 2027-01-02: A file copied on your computer, pasted over SSH in a state window (#562)
+
+In kitty the old window fetched it over the terminal's file transfer; the new one pasted a path
+that isn't on that machine. The window now sends the paths with the paste's number (wire 1.107,
+`FETCH_COPIED_SINCE`), the server fetches each into `.cellix/pasted` and answers, and the window
+pastes them where the caret was, into a file, a program or a comment. Driven through the real
+binary with a stand-in kitty; not checked in a real kitty.
+
+## 2027-01-02: Commented words are tinted in a state window (#134)
+
+The new window marked a commented line with its diamond but didn't tint the words, and a press on
+them lit no card. Both work as in the old window: the shortest comment holding the caret is lit,
+an open side pane comes to the Comments with its card in view, and a shut pane stays shut. Found by
+comparing the two windows' pictures of the comment card. Two tour scenes pressed the wrong place:
+`50-state-picture-list-compact` (emoji before the words on its row) and `scale-*-200` (the gear's
+letter is under another icon's).
+
+## 2027-01-02: Sidebar views over a page in a narrow state window (#134)
+
+The tour's `267-change-aside-todos-narrow` found it: Show To-dos over Review at 96 columns showed
+nothing, and Outline and Source Control did the same. Only the tree and search opened as a drawer
+there. Their commands now open one on the first press, though the view was the last one shown.
+
+## 2027-01-02: A comment's card over its words in a state window (#565)
+
+Resting the pointer on commented words on a page shows their comment while the Comments pane is
+shut, and a press on the card opens the pane on it, as the old window does. The card's layout and
+drawing moved to `cellix_components::glance`, which both windows use; each says where the words
+stand. A narrow window's picture list for a reply has a test of its own too.
+
+## 2027-01-02: The side pane dragged under the file in a state window (#513)
+
+A tab of the pane dragged over the file's lower half left the pane where it was and selected the
+document. It puts the pane under the file now, and at the window's edge back beside it, with the
+old window's words and wash. Where it stands and its rows are in `layouts::Standing`, `Saved` and
+`Save` (1.107), so a restart and a saved layout keep them. The sidebar runs to the window's foot
+beside a pane under the file. Still missing: putting the pane's tabs in another order.
+
+Desktop's `desktop_state_window_keeps_its_place_across_a_slow_reconnect` waits for the Timeline
+before it takes its picture: an answer that came between that and the dropped link failed it.
+
+## 2027-01-02: A plan's answers on their card in a state window (#134)
+
+Pictures of the same plan in both windows showed the state window had a strip of its own across
+the foot: loose gaps, two solid buttons where one is a setting, no edge in light themes, and in a
+narrow window it stood under the agent's pane, apart from its plan. It is the old window's card
+now, on the plan's own sheet, and "An agent is waiting on this plan" stands where the tabs do.
+Review plan, over another file, is on a tinted strip and is its one solid button.
+
+Review plan also said "Not something this server does": the window had asked for the plan's map
+before it knew the plan reads as a page. That request is no longer refused.
+
+`the_state_plan_bar_starts_only_independent_steps_on_the_chosen_team` presses `Team`, which is a
+segment now, not a button. `TOUR_ROUTE=off` takes the plan's scenes in the old window to compare.
+
+## 2027-01-02: Recording keys, an agent's keys and held drags in a state window (#134)
+
+The whole tour with state windows as the default found three things the tests had not:
+
+- Settings couldn't record a command's keys: the server waited for them and the window sent
+  none. Each key now goes as `Press::RecordKey` (1.107), from the press on the row, and Quit's
+  key too, in the terminal and Desktop.
+- With the keyboard in an agent, Ctrl+J put the pane away where it is the agent's new line, and
+  the keys for zoom, layouts, numbered tabs and Close Pane were typed into the agent. They are
+  the window's now.
+- A selection dragged past the edge of its text stood still. It scrolls the text at the old
+  window's pace, in code, on a page and in a program's output (`state/window/holding.rs`).
+- More of a program's output than one screen, selected, was copied as nothing: the window held
+  only what it showed. It asks for what's selected too, and copies once that has come.
+- Ctrl+1 to Ctrl+9 went to the file's tabs while the side pane had the keyboard.
+- Try a Document Review opened its workspace with the comments shut (`Shell.opens_comments`, 1.107).
+
+Three tests that took a file to have the first keys, while an agent's pane stood open, press the
+file first now that the agent has them. In the tour, scenes for surfaces only frames have (a
+comment's card over a page, a helper's Peek card) say `CELLIX_STATE=off` or open the tab, and a
+scene may match its own state twin.
+
+Unverified: recording in the packaged Desktop.

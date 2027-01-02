@@ -82,8 +82,11 @@ pub(super) struct Part {
     /// File, revision and count behind the displayed Next and bulk buttons.
     suggestions: Option<(cellix_wire::state::ObjectId, u64, usize)>,
     pub(super) lit: Option<u32>,
+    /// The comment whose words on a page the pointer rests on (`glance`).
+    pub(super) glance: Option<super::glance::Glance>,
     pub(super) target: Option<(u32, u64)>,
-    discussion: Option<u32>,
+    /// The card to bring into view at the next draw.
+    pub(super) discussion: Option<u32>,
     pub(super) want: Option<(cellix_wire::state::ObjectId, cellix_wire::state::Lines)>,
     drawn: Option<Picture>,
     presented: Option<Picture>,
@@ -109,6 +112,10 @@ fn panel(area: SideArea) -> Rect {
 }
 
 impl Part {
+    pub(super) fn scroll_to(&mut self, top: usize) {
+        self.top = top;
+    }
+
     fn picture(&self, shown: &Shown, file: Option<String>, pane: Rect) -> Picture {
         Picture {
             revision: shown.revision,
@@ -425,6 +432,37 @@ impl Window {
         self.comments.top = 0;
     }
 
+    /// The list as Find reads it: its place, its scroll and how far it goes.
+    pub(super) fn look_comments(
+        &self,
+        replica: &Replica,
+        area: SideArea,
+        measure: &dyn Measure,
+        grid: Option<&mut Grid>,
+    ) -> Option<(Rect, usize, usize)> {
+        let shown = replica.comments.as_ref()?;
+        let (pane, top) = (panel(area), self.comments.top);
+        let file = path(self, replica);
+        let sized = (area, measure);
+        let last =
+            self.comments
+                .with_list(shown, file.as_deref(), self.short_cards(), sized, |list| {
+                    let last = threads::last_top(pane, list, measure);
+                    if let Some(grid) = grid {
+                        threads::draw(
+                            grid,
+                            pane,
+                            list,
+                            top.min(last),
+                            None,
+                            (measure, &self.theme),
+                        );
+                    }
+                    last
+                });
+        Some((pane, top, last))
+    }
+
     pub(super) fn draw_comments(
         &mut self,
         replica: &Replica,
@@ -596,7 +634,11 @@ impl Window {
 
     /// Follow the same words as the frame editor. The file or some of
     /// its lines can still be on the way. Only this pane should jump.
-    fn show_card(&mut self, replica: &Replica, card: &cellix_wire::comments::Card) -> Vec<Out> {
+    pub(super) fn show_card(
+        &mut self,
+        replica: &Replica,
+        card: &cellix_wire::comments::Card,
+    ) -> Vec<Out> {
         let t = &card.thread;
         self.comments.lit = Some(t.id);
         self.comments.resolved |= t.resolved;

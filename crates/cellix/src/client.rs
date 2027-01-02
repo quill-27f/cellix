@@ -481,7 +481,10 @@ impl Space {
     pub fn keep_keys_in_file(&mut self) {
         match self {
             Self::Local(app) => app.as_person(|app| app.keep_keys_in_file()),
-            Self::Remote(remote) => remote.command(WireCommand::KeepKeysInFile),
+            Self::Remote(remote) => {
+                remote.file_named = true;
+                remote.command(WireCommand::KeepKeysInFile);
+            }
         }
     }
 
@@ -1623,6 +1626,8 @@ pub struct Remote {
     /// The window drawn from the workspace's data, once the server started the state route
     /// (#115). Until then, and without it, the window shows the server's frames.
     state: RefCell<Option<state::Client>>,
+    /// A file was named as it opened, until its state window is made.
+    file_named: bool,
     /// Where the state window stood on the connection before, for this one's state window to
     /// stand there once its server starts the route.
     kept: Option<state::Kept>,
@@ -1786,6 +1791,7 @@ impl Remote {
             },
             settings,
             state: RefCell::new(None),
+            file_named: false,
             kept: None,
             frames_only: false,
             foot_paint: Cell::new((0, 0)),
@@ -2020,6 +2026,12 @@ impl Remote {
             .is_some_and(state::Client::started)
     }
 
+    /// Whether the keys pressed are a command's new ones, which Settings records.
+    fn recording_keys(&self) -> bool {
+        self.facts.recording_shortcut
+            || (self.state.borrow().as_ref()).is_some_and(state::Client::recording_keys)
+    }
+
     fn open_pending_compass(&mut self, waited: bool) {
         let Some(CompassOpen { root, preview }) = &self.pending_compass else {
             return;
@@ -2062,8 +2074,10 @@ impl Remote {
         }
         let size = self.size();
         let kept = &mut self.kept;
+        let named = self.file_named;
         let state = (self.state.get_mut()).get_or_insert_with(|| {
             state::Client::resuming(size, kept.take())
+                .keeping_keys_in_file(named)
                 .with_card_markdown(&crate::card_page::Pages)
                 .with_documents(&crate::held_page::HeldPages)
         });
@@ -2121,7 +2135,13 @@ impl Remote {
                         .then(|| crate::app::copied_elsewhere(paths)),
                     _ => None,
                 };
-                let out = (state.window).paste_data(&mut state.replica, paste, measure.as_ref());
+                let out = match paste {
+                    wire::Paste::Paths(paths) if elsewhere.is_some() => {
+                        (state.window).paste_elsewhere(&mut state.replica, paths, measure.as_ref())
+                    }
+                    paste => (state.window).paste_data(&mut state.replica, paste, measure.as_ref()),
+                };
+                let elsewhere = elsewhere.filter(|_| !state.replica.explorer.transfers);
                 if !out.is_empty() && state.window.said.is_none() {
                     state.window.said = elsewhere;
                 }
@@ -2201,7 +2221,7 @@ impl Remote {
         match event {
             // Quit asked here is this window's: with other windows on the workspace it goes
             // alone, and only the last asks what Quit asks of the workspace.
-            Event::Key(key) if quit_key(&self.keys, key, self.facts.recording_shortcut) => {
+            Event::Key(key) if quit_key(&self.keys, key, self.recording_keys()) => {
                 self.run(Command::Quit);
             }
             // A numbered tab's key is one a server older than 1.28 cannot read: it gets nothing,
@@ -2504,7 +2524,13 @@ impl Remote {
                     compass: spots.compass,
                     bell: spots.bell,
                     tail: spots.tail(),
-                    full: App::status_room_for(measure, quit, !self.desktop, compass, 0),
+                    full: App::status_room_for(
+                        measure,
+                        quit,
+                        !self.desktop,
+                        compass,
+                        spots.update.map_or(0, |(at, end)| end - at + 1),
+                    ),
                 })
             }
             None => Some(self.facts.status_items.clone()),
@@ -3670,18 +3696,15 @@ impl Remote {
     }
 }
 
-/// The state version this window offers: none unless `CELLIX_STATE=on`, until the state
-/// route draws every surface (#115 step 6).
+/// The state version this window offers: none with `CELLIX_STATE=off`, which has the server
+/// draw its frames, as one from before the state route does (#115 step 6). A unit test's
+/// windows take frames unless it asks for state.
 fn state_offered() -> u16 {
     #[cfg(test)]
-    if OFFER_STATE.with(Cell::get) {
-        return wire::state::VERSION;
-    }
-    if std::env::var("CELLIX_STATE").as_deref() == Ok("on") {
-        wire::state::VERSION
-    } else {
-        0
-    }
+    let on = OFFER_STATE.with(Cell::get) || std::env::var("CELLIX_STATE").as_deref() == Ok("on");
+    #[cfg(not(test))]
+    let on = std::env::var("CELLIX_STATE").as_deref() != Ok("off");
+    if on { wire::state::VERSION } else { 0 }
 }
 
 /// `drawn` in `grid`'s place at `grid`'s size, from its top left: what it lacks is `ground`.
@@ -3710,7 +3733,7 @@ fn fit(drawn: &Grid, grid: &mut Grid, ground: Style) {
 
 #[cfg(test)]
 thread_local! {
-    /// A test's windows on this thread offer state, as `CELLIX_STATE=on` would.
+    /// A test's windows on this thread offer state, as a real one does.
     pub(crate) static OFFER_STATE: Cell<bool> = const { Cell::new(false) };
 }
 

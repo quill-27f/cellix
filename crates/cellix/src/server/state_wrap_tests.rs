@@ -299,6 +299,8 @@ fn find_lets_the_wheel_and_thumb_pass_the_match_until_f3() {
             })
             .collect::<String>();
         let (_dir, mut core) = core_with(&[("defs.tex", &text)]);
+        // On a machine without texlab its offer would cover the rows read here.
+        core.app_mut().no_offer_for_test("LaTeX");
         let mut a = StateClient::attach(&mut core, (52, 16));
         settle(&mut core, &mut [&mut a]);
         if wrap {

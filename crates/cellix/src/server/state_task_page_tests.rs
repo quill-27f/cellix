@@ -315,3 +315,22 @@ fn the_panel_button_stays_over_a_task_in_a_narrow_window() {
     settle(&mut core, &mut [&mut a]);
     assert_ne!(mark(&a), before, "{}", a.grid.text());
 }
+
+/// Find over an agent's task looks through the task's words, as on frames, and never the file
+/// behind it.
+#[test]
+fn find_in_a_state_window_looks_through_the_task_page() {
+    let (_dir, mut core) = worked();
+    let mut a = StateClient::attach(&mut core, (150, 44));
+    settle(&mut core, &mut [&mut a]);
+    open(&mut core, &mut a);
+    a.key(Key::Char('f'), true);
+    a.typed("refund");
+    settle(&mut core, &mut [&mut a]);
+    let text = a.grid.text();
+    assert!(text.contains("1 of "), "{text}");
+    assert!(text.contains("Add a refund route"), "{text}");
+    a.key(Key::Esc, false);
+    settle(&mut core, &mut [&mut a]);
+    assert!(!a.grid.text().contains("1 of "), "{}", a.grid.text());
+}

@@ -30697,10 +30697,248 @@
     "passes": true
   },
   {
+    "id": "state-program-start-size",
+    "milestone": 17,
+    "title": "A program started in a state window starts at its pane's size, so a shell doesn't write its line twice (#134)",
+    "test": "a_program_starts_at_its_panes_size_in_a_state_window",
+    "passes": true
+  },
+  {
+    "id": "state-agents-layout-empty",
+    "milestone": 17,
+    "title": "The Agents layout stays in a state window with nothing running (#134)",
+    "test": "a_state_windows_agents_layout_stays_with_nothing_running",
+    "passes": true
+  },
+  {
+    "id": "state-change-waits",
+    "milestone": 17,
+    "title": "A state window says that a proposed change put aside waits, and a press shows it (#134)",
+    "test": "a_change_put_aside_is_said_to_wait_in_a_state_window",
+    "passes": true
+  },
+  {
+    "id": "state-offers-jupyter",
+    "milestone": 17,
+    "title": "A state window offers to install Jupyter where running a cell needs it (#134)",
+    "test": "a_state_window_offers_jupyter_where_running_a_cell_needs_it",
+    "passes": true
+  },
+  {
+    "id": "state-transcript-first",
+    "milestone": 17,
+    "title": "A state window says to start an agent first where there's no transcript to open (#134)",
+    "test": "a_state_window_says_to_start_an_agent_before_its_transcript",
+    "passes": true
+  },
+  {
+    "id": "state-plan-page",
+    "milestone": 17,
+    "title": "A plan that waits is read, edited and approved on its page in a state window (#134)",
+    "test": "a_plan_is_read_edited_and_approved_on_its_page_in_a_state_window",
+    "passes": true
+  },
+  {
+    "id": "state-conflict-left",
+    "milestone": 17,
+    "title": "A state window says what settling a conflict leaves (#134)",
+    "test": "settling_a_conflict_in_a_state_window_says_what_is_left",
+    "passes": true
+  },
+  {
+    "id": "state-task-find",
+    "milestone": 17,
+    "title": "Find looks through an agent's task in a state window (#134)",
+    "test": "find_in_a_state_window_looks_through_the_task_page",
+    "passes": true
+  },
+  {
+    "id": "state-step-comments",
+    "milestone": 17,
+    "title": "Next Comment goes through a file's comments in order in a state window (#134)",
+    "test": "a_state_window_goes_through_a_files_comments_in_their_order",
+    "passes": true
+  },
+  {
+    "id": "state-review-find",
+    "milestone": 17,
+    "title": "Find looks through Review in a state window (#134)",
+    "test": "find_in_a_state_window_looks_through_review",
+    "passes": true
+  },
+  {
+    "id": "state-list-find",
+    "milestone": 17,
+    "title": "Find looks through the side pane's lists in a state window (#134)",
+    "test": "find_in_a_state_window_looks_through_the_comments_list",
+    "passes": true
+  },
+  {
+    "id": "state-newer-installed",
+    "milestone": 17,
+    "title": "A state window's bar offers to restart the server for a newer Cellix installed (#134)",
+    "test": "a_newer_cellix_installed_is_offered_in_a_state_window",
+    "passes": true
+  },
+  {
+    "id": "state-logout-card",
+    "milestone": 17,
+    "title": "A state window says where logging out would stop its agents, and offers to keep them (#134)",
+    "test": "a_state_window_offers_to_keep_agents_running_past_logout",
+    "passes": true
+  },
+  {
+    "id": "corner-card-strip",
+    "milestone": 17,
+    "title": "A corner card shows nothing of itself over its own top line (#134)",
+    "test": "a_corner_card_leaves_no_strip_over_its_top_line",
+    "passes": true
+  },
+  {
+    "id": "state-read-only-page",
+    "milestone": 17,
+    "title": "A state window has no writing tools over a page that is only read, and typing there says why (#134)",
+    "test": "a_state_window_only_reads_a_transcript",
+    "passes": true
+  },
+  {
+    "id": "state-first-keys-agent",
+    "milestone": 17,
+    "title": "A state window opened again starts with the keyboard in the agent in front (#134)",
+    "test": "a_state_windows_first_keys_go_to_the_agent_in_front",
+    "passes": true
+  },
+  {
+    "id": "state-held-drag",
+    "milestone": 17,
+    "title": "A selection held past the edge of its text scrolls it in a state window (#134)",
+    "test": "a_state_windows_held_drag_scrolls_what_its_selecting",
+    "passes": true
+  },
+  {
+    "id": "state-agent-keys",
+    "milestone": 17,
+    "title": "An agent in a state window has Ctrl+J, and the window its own keys (#134)",
+    "test": "a_state_windows_agent_has_ctrl_j_and_the_window_its_own_keys",
+    "passes": true
+  },
+  {
+    "id": "state-record-keys",
+    "milestone": 17,
+    "title": "Settings records a command's new keys in a state window (#134)",
+    "test": "a_state_window_records_a_commands_new_keys",
+    "passes": true
+  },
+  {
+    "id": "state-plan-card",
+    "milestone": 17,
+    "title": "A plan's answers stand on a card in its own part of a state window, and who waits on the tab row (#134)",
+    "test": "a_state_windows_plan_card_stands_over_the_pane_under_its_file",
+    "passes": true
+  },
+  {
+    "id": "state-map-quiet",
+    "milestone": 17,
+    "title": "A state window's own request for a map a page can't have is no error to the person (#134)",
+    "test": "a_state_window_says_nothing_where_a_page_has_no_map",
+    "passes": true
+  },
+  {
+    "id": "state-pane-drag-under",
+    "milestone": 17,
+    "title": "The side pane dragged under the file, and back beside it, in a state window (#513)",
+    "test": "a_state_windows_pane_is_dragged_under_its_file_and_back",
+    "passes": true
+  },
+  {
+    "id": "state-comment-glance",
+    "milestone": 17,
+    "title": "A comment's card over its words on a page while the Comments pane is shut, in a state window (#565)",
+    "test": "a_state_page_shows_a_comments_card_where_the_pointer_rests_on_its_words",
+    "passes": true
+  },
+  {
+    "id": "state-drawer-over-page",
+    "milestone": 17,
+    "title": "To-dos, Outline and Source Control open as a drawer over a page such as Review in a narrow state window (#134)",
+    "test": "a_sidebar_views_command_opens_a_drawer_over_a_page_in_a_narrow_window",
+    "passes": true
+  },
+  {
+    "id": "state-commented-words",
+    "milestone": 17,
+    "title": "A page tints the words comments are about, and a press on them lights their card, in a state window (#134)",
+    "test": "a_state_page_tints_commented_words_and_a_press_on_them_lights_their_card",
+    "passes": true
+  },
+  {
+    "id": "state-paste-copied-file",
+    "milestone": 17,
+    "title": "A file copied on the person's computer and pasted over SSH in kitty is fetched and pasted in a state window (#562)",
+    "test": "a_state_window_fetches_and_pastes_a_file_copied_on_the_terminals_machine",
+    "passes": true
+  },
+  {
+    "id": "state-page-picture-paste",
+    "milestone": 17,
+    "title": "A picture pasted on a page is kept beside the document and shown, with the keys or the toolbar, in a state window (#500)",
+    "test": "a_picture_pasted_on_a_state_page_is_kept_beside_it_and_shown",
+    "passes": true
+  },
+  {
+    "id": "state-withdrawn-words",
+    "milestone": 17,
+    "title": "Words typed to reject a change its agent takes back go to the clipboard in a state window (#563)",
+    "test": "words_typed_to_reject_a_withdrawn_change_go_to_a_state_windows_clipboard",
+    "passes": true
+  },
+  {
+    "id": "state-offer-copy",
+    "milestone": 17,
+    "title": "Copy Command on a language's card copies its command and closes the card in a state window (#471)",
+    "test": "copying_a_languages_install_command_answers_its_card_in_a_state_window",
+    "passes": true
+  },
+  {
+    "id": "state-commit-shown",
+    "milestone": 17,
+    "title": "Commit in a state window's Review refuses what was staged since it was shown (#193, #471)",
+    "test": "commit_in_a_state_windows_review_refuses_what_was_staged_since_it_was_shown",
+    "passes": true
+  },
+  {
+    "id": "state-empty-pane-agents",
+    "milestone": 17,
+    "title": "The side pane shown with nothing in it has the agents to start and how they work in a state window (#471)",
+    "test": "an_empty_side_pane_shows_the_agents_to_start_in_a_state_window",
+    "passes": true
+  },
+  {
+    "id": "state-opened-on-arrival",
+    "milestone": 17,
+    "title": "A file opened from a shell as a state window arrives comes to its front (#134)",
+    "test": "a_file_opened_as_a_state_window_arrives_comes_to_its_front",
+    "passes": true
+  },
+  {
+    "id": "state-opened-beside-own",
+    "milestone": 17,
+    "title": "A file opened from a shell comes to a state window's front also where the window's own comes with it (#134)",
+    "test": "a_file_from_a_shell_beside_a_state_windows_own_comes_to_its_front",
+    "passes": true
+  },
+  {
     "id": "state-pane-left",
     "milestone": 17,
     "title": "Settings' Side pane on Left puts a state window's side pane first, hidden from the window's corner (#134)",
     "test": "a_state_windows_side_pane_stands_at_the_left",
+    "passes": true
+  },
+  {
+    "id": "state-reading-width",
+    "milestone": 17,
+    "title": "Settings' Reading width off lets a state window's pages run across their pane (#134)",
+    "test": "a_state_page_runs_across_its_pane_with_the_reading_width_off",
     "passes": true
   },
   {

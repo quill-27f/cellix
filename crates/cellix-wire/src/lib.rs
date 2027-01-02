@@ -155,6 +155,11 @@ pub const MAJOR: u16 = 1;
 pub const MINOR: u16 = 107;
 pub const ATTACH_PICTURES_SINCE: u16 = 70;
 pub const STORE_PASTE_SINCE: u16 = 48;
+/// A state window may paste files by their paths on the person's own computer: the server
+/// fetches them over the terminal before it answers.
+pub const FETCH_COPIED_SINCE: u16 = 107;
+/// `ClientMsg::StorePagePicture`.
+pub const PAGE_PICTURE_SINCE: u16 = 107;
 /// The first minor whose window knows a line in the lists of agents that is no agent
 /// (`AgentRow::heading`).
 pub const LEADS_SINCE: u16 = 46;

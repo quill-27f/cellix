@@ -1873,6 +1873,14 @@ fn a_state_window_answers_a_whole_proposal_from_the_palette() {
                 "{}",
                 client.grid.text()
             );
+            // What the server says of the change itself may come after the press.
+            let said = core.app().said_count().1;
+            assert_eq!(said, cellix_components::foot::PROPOSING);
+            core.clients[0].state.as_mut().unwrap().tell(said);
+            core.stale_all();
+            settle(&mut core, &mut [&mut client]);
+            let text = text_of(&client.grid);
+            assert!(text.contains(why), "{text}");
             assert!(reply.try_recv().is_err());
             let area = client.state.window.review.area;
             for _ in 0..60 {
@@ -2316,4 +2324,201 @@ fn reject_on_a_proposals_title_asks_why_in_a_state_window() {
         std::fs::read_to_string(dir.path().join("long.txt")).unwrap(),
         tree
     );
+}
+
+/// The agent takes its change back while the person types why they reject it: the words go to
+/// that window's clipboard and the bar says so, as on frames, and the next change starts empty.
+#[test]
+fn words_typed_to_reject_a_withdrawn_change_go_to_a_state_windows_clipboard() {
+    let (_dir, mut core, tree) = repo(18, 18);
+    let mut a = StateClient::attach(&mut core, (124, 40));
+    let mut b = StateClient::attach(&mut core, (124, 40));
+    core.app_mut().arm_dialogs();
+    settle(&mut core, &mut [&mut a, &mut b]);
+    let asks = "Why reject it? Enter rejects, Esc keeps it";
+    for (typed, next) in [("too much", false), ("", false), ("too little", true)] {
+        let all = tree.replace("row 001", "row 001 proposed");
+        let (caller, _reply) = core.app_mut().propose_to(Path::new("long.txt"), &all);
+        core.stale_all();
+        settle_until(&mut core, &mut [&mut a, &mut b], |c| {
+            text_of(&c[0].grid).contains("row 001 proposed")
+        });
+        std::thread::sleep(Duration::from_millis(700));
+        a.draw();
+        press_first(&mut a, "[Reject]");
+        settle(&mut core, &mut [&mut a, &mut b]);
+        assert!(text_of(&a.grid).contains(asks), "{}", text_of(&a.grid));
+        if !typed.is_empty() {
+            a.typed(typed);
+        }
+        a.draw();
+        // Another is waiting behind it, so the next one's page takes its place at once.
+        let behind = next.then(|| {
+            let other = tree.replace("row 002", "row 002 proposed");
+            core.app_mut().propose_to(Path::new("long.txt"), &other)
+        });
+        drop(caller);
+        core.app_mut().drop_left_changes();
+        core.stale_all();
+        settle_until(&mut core, &mut [&mut a, &mut b], |c| {
+            !text_of(&c[0].grid).contains("row 001 proposed")
+        });
+        let said = "What you typed is on the clipboard";
+        let copied = std::mem::take(&mut a.copied);
+        if typed.is_empty() {
+            assert!(copied.is_empty(), "{copied:?}");
+            assert!(!text_of(&a.grid).contains(said));
+        } else {
+            assert_eq!(copied, [typed]);
+            assert!(text_of(&a.grid).contains(said), "{}", text_of(&a.grid));
+        }
+        assert!(b.copied.is_empty(), "only the window that typed them");
+        if behind.is_some() {
+            assert!(!text_of(&a.grid).contains(asks));
+            std::thread::sleep(Duration::from_millis(700));
+            a.draw();
+            press_first(&mut a, "[Reject]");
+            settle(&mut core, &mut [&mut a, &mut b]);
+            let text = text_of(&a.grid);
+            assert!(text.contains(asks) && !text.contains(typed), "{text}");
+        }
+    }
+}
+
+/// A proposed change put aside, or behind Settings, is said to wait, shorter where the bar has
+/// little room, and a press on the words or Ctrl+G shows it: the agent waits for the answer.
+#[test]
+fn a_change_put_aside_is_said_to_wait_in_a_state_window() {
+    use cellix_components::foot::{CHANGE_WAITS, CHANGE_WAITS_SHORT, PROPOSING};
+    for (width, words) in [
+        (150, "A proposed change waits · Ctrl+G shows it"),
+        (74, CHANGE_WAITS),
+        (38, CHANGE_WAITS_SHORT),
+    ] {
+        let (dir, mut core) = core_with(&[("a.rs", "one\ntwo\n")]);
+        let mut a = StateClient::attach(&mut core, (width, 36));
+        settle(&mut core, &mut [&mut a]);
+        let _answer = (core.app_mut()).propose_to(&dir.path().join("a.rs"), "one\nthree\n");
+        core.stale_all();
+        settle(&mut core, &mut [&mut a]);
+        let shown = |a: &StateClient| a.grid.text().contains("End of proposed changes");
+        let foot = |a: &StateClient| a.grid.row_text(35);
+        assert!(shown(&a), "{}", a.grid.text());
+        assert!(!foot(&a).contains(CHANGE_WAITS_SHORT), "{}", foot(&a));
+        a.key(Key::Esc, false);
+        settle(&mut core, &mut [&mut a]);
+        assert!(!shown(&a), "{}", a.grid.text());
+        assert!(foot(&a).contains(words), "{width}: {}", foot(&a));
+        assert!(!foot(&a).contains(PROPOSING), "{width}: {}", foot(&a));
+        let window = &mut a.state.window;
+        let out = window.command(&mut a.state.replica, Command::OpenSettings, &*a.measure);
+        a.out(out.unwrap());
+        settle(&mut core, &mut [&mut a]);
+        // With no caret's place beside it a longer wording may fit.
+        let waits = "hange waits";
+        assert!(foot(&a).contains(waits), "over Settings: {}", foot(&a));
+        press_word(&mut a, waits);
+        settle(&mut core, &mut [&mut a]);
+        assert!(shown(&a), "{width}: a press shows it: {}", a.grid.text());
+        // Once more over Settings, by its key.
+        let window = &mut a.state.window;
+        let out = window.command(&mut a.state.replica, Command::OpenSettings, &*a.measure);
+        a.out(out.unwrap());
+        settle(&mut core, &mut [&mut a]);
+        assert!(!shown(&a) && foot(&a).contains(waits), "{}", foot(&a));
+        a.key(Key::Char('g'), true);
+        settle(&mut core, &mut [&mut a]);
+        assert!(
+            shown(&a),
+            "{width}: its key over Settings: {}",
+            a.grid.text()
+        );
+        a.key(Key::Esc, false);
+        settle(&mut core, &mut [&mut a]);
+        a.key(Key::Char('g'), true);
+        settle(&mut core, &mut [&mut a]);
+        assert!(shown(&a), "{width}: its key shows it");
+    }
+}
+
+/// Ctrl+F in Review looks through all its page holds, as on frames, past the rows in view: it
+/// counts, scrolls to each match and marks it, and Esc closes the bar and not Review.
+#[test]
+fn find_in_a_state_window_looks_through_review() {
+    for size in [(130, 30), (74, 24)] {
+        let (_dir, mut core, _new) = repo(200, 40);
+        let mut a = StateClient::attach(&mut core, size);
+        settle(&mut core, &mut [&mut a]);
+        open_review(&mut core, &mut a);
+        settle(&mut core, &mut [&mut a]);
+        a.key(Key::Char('f'), true);
+        a.typed("changed");
+        settle(&mut core, &mut [&mut a]);
+        assert!(a.grid.text().contains("1 of 5"), "{}", a.grid.text());
+        let marked = |a: &StateClient| {
+            let blue = a.state.window.theme.current_match();
+            (0..a.grid.height())
+                .find(|&y| (0..a.grid.width()).any(|x| a.grid.cell(x, y).style.bg == blue))
+        };
+        let mut seen = Vec::new();
+        for n in 1..=5 {
+            let text = a.grid.text();
+            assert!(text.contains(&format!("{n} of 5")), "{text}");
+            let row = marked(&a).unwrap_or_else(|| panic!("{n} isn't marked: {text}"));
+            let row = a.grid.row_text(row);
+            assert!(row.contains("changed"), "{row}");
+            seen.push(row);
+            a.key(Key::Enter, false);
+            settle(&mut core, &mut [&mut a]);
+        }
+        seen.dedup();
+        assert_eq!(seen.len(), 5, "each its own: {seen:?}");
+        assert!(a.grid.text().contains("1 of 5"), "round to the first");
+        a.key(Key::Esc, false);
+        settle(&mut core, &mut [&mut a]);
+        assert!(!a.grid.text().contains("1 of 5"));
+        assert!(a.state.window.review.id.is_some(), "Review stays");
+        assert!(marked(&a).is_none());
+    }
+}
+
+/// Commit takes what this window's Review showed as staged, or nothing (#193): another file
+/// staged in its place since, by an agent say, isn't asked about, and the next press, with the
+/// list read again, is. Once every change is kept the page says the file is staged.
+#[test]
+fn commit_in_a_state_windows_review_refuses_what_was_staged_since_it_was_shown() {
+    let (dir, mut core, tree) = repo(18, 18);
+    let mut a = StateClient::attach(&mut core, (150, 40));
+    settle(&mut core, &mut [&mut a]);
+    open_review(&mut core, &mut a);
+    press_first(&mut a, "[Keep]");
+    settle_until(&mut core, &mut [&mut a], |c| {
+        let text = text_of(&c[0].grid);
+        text.contains("Commit · 1 staged") && text.contains("This file is staged")
+    });
+    let staged = || cellix_review::index_text(dir.path(), Path::new("long.txt"));
+    assert_eq!(staged(), tree);
+    press_first(&mut a, "[Commit · 1 staged]");
+    settle_until(&mut core, &mut [&mut a], |c| {
+        text_of(&c[0].grid).contains("Commit message")
+    });
+    a.key(Key::Esc, false);
+    settle(&mut core, &mut [&mut a]);
+
+    git(dir.path(), &["reset", "-q", "--", "long.txt"]);
+    std::fs::write(dir.path().join("other.txt"), "theirs\n").unwrap();
+    git(dir.path(), &["add", "other.txt"]);
+    press_first(&mut a, "[Commit · 1 staged]");
+    settle_until(&mut core, &mut [&mut a], |c| {
+        text_of(&c[0].grid).contains("changed since Review showed it")
+    });
+    assert!(!text_of(&a.grid).contains("Commit message"));
+    settle_until(&mut core, &mut [&mut a], |c| {
+        // Read again, the file has its Keep back.
+        text_of(&c[0].grid).contains("[Keep]")
+    });
+    press_first(&mut a, "[Commit · 1 staged]");
+    settle_until(&mut core, &mut [&mut a], |c| {
+        text_of(&c[0].grid).contains("Commit message")
+    });
 }

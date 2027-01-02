@@ -1,7 +1,7 @@
 //! The card in the window's corner that offers to install what the file in front, or the browser,
 //! needs (1.107).
 use cellix_render::{Grid, Rect};
-use cellix_wire::offer::{Answer, Offer, SINCE};
+use cellix_wire::offer::{Answer, COPY_COMMAND, LINGER_TITLE, Offer, SINCE};
 use cellix_wire::state::Action;
 use cellix_wire::{Input, MouseKind};
 
@@ -70,6 +70,22 @@ impl Window {
         let edges = stopped::Edges::new(look, &layout, (self.size.0, agents, in_pane));
         let surface = self.card_surface(look, Some(&edges));
         let card = Card::new(&surface, place, &offer);
+        // It waits while it would cover what the person is at: the card of a browser that
+        // couldn't start, with its Install and Retry, or the words suggested as they type.
+        let covers = |other: Rect| {
+            let area = card.area;
+            area.x < other.right()
+                && other.x < area.right()
+                && area.y < other.bottom()
+                && other.y < area.bottom()
+        };
+        if [self.stopped_area(), self.suggest_area()]
+            .into_iter()
+            .flatten()
+            .any(covers)
+        {
+            return;
+        }
         card.draw(&surface, &offer, grid);
         // No caret shows through it.
         if grid.cursor.is_some_and(|(x, y)| card.area.contains(x, y)) {
@@ -110,6 +126,12 @@ impl Window {
         let Some(answer) = answer else {
             return Some(Vec::new());
         };
+        if answer.title == LINGER_TITLE && answer.button == COPY_COMMAND {
+            let command = offer.words.split('`').nth(1)?.to_string();
+            self.said =
+                Some("Copied. Run it in a terminal here, then disconnect as you like".into());
+            return Some(vec![Out::Clipboard(command)]);
+        }
         // Once for each time it's drawn.
         self.offers.clear();
         Some(self.act_on(replica, file, Action::Offer(answer)))

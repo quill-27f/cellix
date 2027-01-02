@@ -331,6 +331,9 @@ EXPECT = {
 # TOUR_LIST=1 when scenes are added: too low a count puts every scene past it in the last part,
 # which then runs out of the guard's time (0.11.0's tour lost ten scenes that way).
 SCENES_IN_ALL = 1381 if CELLS else 1405
+# The window the plan's state scenes are taken in: TOUR_ROUTE=off takes them in the one the server
+# draws, to compare the two.
+ROUTE = os.environ.get("TOUR_ROUTE", "on")
 # Scenes come to, shot, and those that never reached their surface.
 SEEN, SHOT, FAILED = [0], [], []
 # The scene shot last, with its picture's digest and what it was taken from; and this one's.
@@ -367,7 +370,9 @@ def wrong(name, steps):
         return "the screen said nothing"
     digest = hashlib.sha1(pixels).hexdigest()
     before = LAST[0]
-    if before and before[1] == digest and before[2] != steps:
+    # A scene and its state twin are the same window since that became the default.
+    twins = before and before[0].replace("-state-", "-") == name.replace("-state-", "-")
+    if before and before[1] == digest and before[2] != steps and not twins:
         return f"its picture is {before[0]}'s, from other steps"
     LAST[1] = (name, digest, steps)
     return None
@@ -1575,8 +1580,10 @@ pub struct Full;
     # In a proportional card the bold word has its own painted run.
     bridge = (ON("bridge", 0, 0, -1) + ON("bridge", 6, 0, -1) if CELLS else
               [["bridge", -0.5, 0, -1, True], ["bridge", 4.5, 0, -1, True]])
-    on_passage = [["until", "We reached"], ["drag", *ON("bridge", 0), *ON("bridge", 6)]]
-    comment_menu = [*on_passage, ["right", *ON("bridge", 2)], ["until", "Add Comment"]]
+    # By the line's own run where it's painted: the word's letters are narrower than cells.
+    passage = (lambda at: ON("bridge", at)) if CELLS else (lambda at: [["We reached", 11 + at * 0.75, 0, 0, True]])
+    on_passage = [["until", "We reached"], ["drag", *passage(0), *passage(6)]]
+    comment_menu = [*on_passage, ["right", *passage(2)], ["until", "Add Comment"]]
     new_comment = [*comment_menu, ["click", *ON("Add Comment")], ["until", "Enter sends"]]
     from_palette = [*on_passage, *command("Add Comment", F1), ["until", "Enter sends"]]
     typed_comment = [*new_comment, ["keys", "Which crossing?"], ["until", "Which crossing?"]]
@@ -1600,7 +1607,8 @@ pub struct Full;
     attach = [["paste", f"'{photo}'"], ["until", ".cellix/pasted"], ["wait", 1.2]]
     picture_menu = [["click", *(ON(":) ▣", 3) if CELLS else ON("👍", 8 * 3 + 5))],
                     ["until", "From This Project"]]
-    picker_steps = [*picture_menu, ["click", *ON("From This Project")], ["until", "rain map.svg"]]
+    # Emoji on the same row take two columns each and count as one letter before the words.
+    picker_steps = [*picture_menu, ["click", *ON("From This Project", 8)], ["until", "rain map.svg"]]
     saved_picture = [*attach, ["keys", "\r"], ["gone", "Enter sends"],
                      ["until", "At the bridge before eight"], ["wait", 1.2]]
     inspect_picture = [["click", *(ON(".cellix/pasted") if CELLS else ON("At the bridge", 7, 3))],
@@ -1735,6 +1743,8 @@ pub struct Full;
         ("50-state-comments-quote", [*cards, ["click", *ON("What time")], ["until", "Ln 3"]], "148x44", DARK),
         ("50-state-comments-light", cards, "148x44", "eff1f5"),
         ("50-state-comments-narrow", cards, "64x34", DARK),
+        ("50-state-comments-find", [*cards, ["click", *ON("2 of yours")], ["keys", CTRL("f")], ["keys", "the"],
+                                    ["until", "1 of"], ["wait", 0.4]], "148x44", DARK),
         ("50-state-comments-expanded", [*cards, ["click", *ON("What time")], ["until", "Resolve"]], "64x34", DARK),
         ("50-state-comments-menu", by_order, "148x44", DARK),
         ("50-state-comments-sorted", [*by_order, ["click", *ON("Newest first")], ["wait", 0.5]], "148x44", "eff1f5"),
@@ -2189,10 +2199,11 @@ def stop_and_resume(scratch):
     agents = [*command("Open Claude Code"), ["until", "claude (stand-in)"], ["wait", 0.6],
               *command("Open Codex"), ["until", "codex (stand-in)"], ["wait", 1.5]]
     later = ["287-stopped-by-quit", "287-stopped-by-quit-light"]
+    # A question's buttons are painted a row over the cells that hold their words.
     shoot("286-quit-keeps-conversations", [*agents, ["keys", CTRL("q")], ["until", "Stop and Quit"],
                                            ["wait", 0.4]],
           CODE_FILE, size="150x44", setup_for=later, **space,
-          after=[["press", *ON("Stop and Quit", 5, -0.5, -1)], ["exit"]])
+          after=[["click", *ON("Stop and Quit", 5, 0 if CELLS else -1, -1)], ["exit"]])
     # Let the real quit finish saving both conversations. Killing the hosts
     # left the server up, with the old window's question over the new one.
     resumed = [["until", "Stopped when you quit"], ["until", "Resume All"], ["gone", "Stop and Quit"]]
@@ -2259,10 +2270,11 @@ def handoff_scenes(scratch):
     relay, path, other = handoff_machines(scratch)
     cache = tempfile.mkdtemp(prefix="cx")
     space = {"env": {"XDG_CACHE_HOME": cache, "PATH": path}}
-    waiting = [["wait", 1.0], ["run", f"'{binary}' plan PLAN.md >/dev/null 2>&1 &"],
-               ["until", "Approve on…"], ["wait", 0.6]]
-    pending = [*waiting[:2], ["until", "Review plan"], ["wait", 0.5]]
+    pending = [["wait", 1.0], ["run", f"'{binary}' plan PLAN.md >/dev/null 2>&1 &"],
+               ["until", "Review plan"], ["wait", 0.5]]
     ready = [*pending, ["click", *ON("Review plan")], ["until", "Send back"], ["wait", 0.6]]
+    if ROUTE == "off":  # There the plan opens by itself.
+        ready = [*pending[:-2], ["until", "Send back"], ["wait", 0.6]]
     feedback = [*ready, ["click", *ON("Send back")], ["until", "What should change?"], ["keys", "Check the filename"], ["wait", 0.5]]
     choose = [*ready, ["click", *ON("Approve on…")], ["until", "gpu-rig"], ["wait", 0.5]]
     receive = [*choose, ["click", *ON("build-box", 1, 0, -1)], ["until", "Editing src/relay.rs"],
@@ -2276,15 +2288,12 @@ def handoff_scenes(scratch):
         ("301-state-plan-compact", choose, {"size": "64x34"}),
         ("302-state-agent-on-machine", receive, {}),
     ]:
-        env = {"XDG_CACHE_HOME": tempfile.mkdtemp(prefix="cx"), "PATH": path, "CELLIX_STATE": "on"}
+        env = {"XDG_CACHE_HOME": tempfile.mkdtemp(prefix="cx"), "PATH": path, "CELLIX_STATE": ROUTE}
         shoot(name, steps, "src/relay.rs", cwd=relay, size=extra.pop("size", "150x44"), env=env, **extra)
-    shoot("300-plan-run-on", waiting, "src/relay.rs", cwd=relay, size="150x44", **space)
-    menu = [*waiting, ["click", *ON("Approve on…")], ["until", "gpu-rig"], ["wait", 0.4]]
-    shoot("301-plan-run-on-menu", menu, "src/relay.rs", cwd=relay, size="150x44", **space)
-    sent = [*menu, ["click", *ON("build-box", 1, 0, -1)], ["until", "Editing src/relay.rs"],
-            ["until", "build-box · Cl"], ["wait", 0.6]]
+    shoot("300-plan-run-on", ready, "src/relay.rs", cwd=relay, size="150x44", **space)
+    shoot("301-plan-run-on-menu", choose, "src/relay.rs", cwd=relay, size="150x44", **space)
     later = ["303-agent-on-machine-menu", "304-not-connected"]
-    shoot("302-agent-on-machine", sent, "src/relay.rs", cwd=relay, size="150x44",
+    shoot("302-agent-on-machine", receive, "src/relay.rs", cwd=relay, size="150x44",
           setup_for=later, **space)
     shoot("303-agent-on-machine-menu",
           [["wait", 1.0], ["until", "build-box · Cl"], ["right", *ON("build-box · Cl")],
@@ -2541,7 +2550,7 @@ def acp_scenes(scratch):
         ("254-state-acp-restore", [*zoomed, ["resize", 100, 25], ["until", "make check"],
                                    ["click", ["⤡"]], ["until", "⤢"], ["wait", 1.2]], check),
         ("254-state-acp-tip", [*state_edit, ["resize", 100, 14], ["move", ["⤢"]],
-                               ["until", "Maximize pane"]], check),
+                               ["until", "Maximize or"]], check),
         ("254-state-acp-checkpoint", offered, {"env": delayed, "size": "200x40"}),
         ("254-state-acp-checkpoint-narrow", offered,
          {"env": delayed, "size": "96x32", "background": "eff1f5"}),
@@ -3129,10 +3138,8 @@ def lead_scenes(scratch):
     folded_list = [*listed, ["click", *ON("claude-1", 7)], ["until", "\u25b8 2"], ["wait", 0.6]]
     folded_list_cells = [*listed, ["click", *ON("claude-1", 9)], ["until", "\u25b8 2"], ["wait", 0.6]]
     # A helper with a tab of its own, which starts with its lead's colour.
-    tabbed = [*listed, ["click", *ON("gate", 1, 0, -1)], ["until", "Open in Tab"],
-              ["click", *ON("Open in Tab")], ["gone", "Open in Tab"], ["wait", 1.0]]
-    orchid = [*listed, ["click", *ON("desk", 1, 0, -1)], ["until", "Open in Tab"],
-              ["click", *ON("Open in Tab")], ["gone", "Open in Tab"], ["wait", 1.0]]
+    tabbed = [*listed, ["click", *ON("gate", 1, 0, -1)], ["until", "got: "], ["wait", 1.0]]
+    orchid = [*listed, ["click", *ON("desk", 1, 0, -1)], ["until", "got: "], ["wait", 1.0]]
     tabbed_layout = [*tabbed, *command("Layout: Agents", F1), ["until", "WORKSPACES"], ["wait", 1.2]]
     # A helper of a helper, and a third lead, which wears the first's colour again.
     deeper = [["run", f"rm -f '{tools}/probe'"], *started,
@@ -3206,10 +3213,12 @@ def waiting_change_scenes(scratch):
              ["wait", 0.8]]
     reason = [*there, ["click", *ON("Reject")], ["until", "Why reject"],
               ["keys", "Keep the original retry rule"], ["wait", 0.5]]
-    shown = [*command("Open Claude Code", F1), ["until", "[Accept]"], ["wait", 0.8]]
-    todos = [*shown, *command("Show To-dos", F1), ["until", waits], ["wait", 0.8]]
+    shown = [*command("Open Claude Code", F1), ["until", "Accept"], ["until", "Retried once"],
+             ["wait", 0.8]]
+    # The sidebar's list leaves the proposal in view; Settings covers it, and its bar says so.
+    todos = [*shown, *command("Show To-dos", F1), ["until", "No to-dos yet"], ["wait", 0.8]]
     settings = [*shown, *command("Open Settings", F1), ["until", waits], ["wait", 0.8]]
-    back = [*todos, ["click", [waits]], ["until", "[Accept]"], ["wait", 0.8]]
+    back = [*settings, ["click", [waits]], ["until", "Accept"], ["wait", 0.8]]
     light = {"background": "eff1f5"}
     # A proposal on an open state Review. Two hunks let a decision remain visible
     # before the last answer goes back to the program.
@@ -3223,7 +3232,8 @@ def waiting_change_scenes(scratch):
     # program away before using the editor's command palette at 64 columns.
     proposal = [*launched, ["click", *ON("VecDeque")], *inspect]
     returned = [*launched, ["keys", CTRL("j")], ["until", "VecDeque"], *inspect]
-    accepted = [*proposal, ["click", *ON("Accept")], ["until", "Accepted"], ["wait", 0.6]]
+    # The first Accept is the whole file's: the second answers the first change alone.
+    accepted = [*proposal, ["click", *ON("Accept", 1, 0, 1)], ["until", "Accepted"], ["wait", 0.6]]
     # Exercise a resize with the pending proposal and its controls in view.
     compact = [*proposal, ["resize", 64, 40], ["until", "Retried once"], ["until", "Accept"], ["wait", 0.6]]
     for name, steps, extra in [
@@ -3344,6 +3354,10 @@ def reviewer_scenes(scratch):
                                      {"size": "72x34", "background": "eff1f5"}),
         ("175-state-review-settings", [*menu, ["click", *ON("Set up more")],
                                        ["until", "Your agents"], ["wait", 0.5]], {}),
+        ("175-state-review-find", [*menu[:2], ["click", *ON("queue.rs")], ["until", "Returned when"], ["keys", CTRL("f")], ["keys", "full"], ["until", "1 of"],
+                                   ["keys", "\r"], ["until", "2 of"], ["wait", 0.4]], {}),
+        ("175-state-review-find-light", [*menu[:2], ["click", *ON("queue.rs")], ["until", "Returned when"], ["keys", CTRL("f")], ["keys", "full"], ["until", "1 of"],
+                                         ["wait", 0.4]], {"background": "eff1f5"}),
         ("176-review-suggested", found, {}),
         ("176-review-suggested-light", found, {"background": "eff1f5"}),
         ("176-state-review-suggested", found, {}),
@@ -4029,7 +4043,8 @@ def undo_left_scenes(scratch):
                 ["click", ["Undo Turn"]], ["until", "Undo turn 2?"]])
         steps = [["wait", 1.0], *ask, ["wait", 0.6],
                  *([["resize", *to], ["wait", 0.6]] if to else []),
-                 ["keys", "\r"], ["until", "couldn't be"], ["wait", 0.6]]
+                 # Enter's answer is Cancel where work would go, so Undo is pressed.
+                 ["click", *ON("Undo", 1, 0 if CELLS else -1, -1)], ["until", "couldn't be"], ["wait", 0.6]]
         shoot(name, steps, cwd=root, env={"XDG_CACHE_HOME": tempfile.mkdtemp(prefix="cxt")}, **look)
 
     few = ["src/reader.rs", "src/generated_bindings.rs", "NOTES.md"]
@@ -4871,13 +4886,13 @@ def approved_brief_scene(scratch, brief):
                ["until", "Approving starts"]]
     for name, steps, extra in [
         ("310-state-plan-team", [["click", *ON("Team")], ["until", "Roles message"]], {"background": "eff1f5"}),
-        ("310-state-plan-compact", [["resize", 64, 40], ["until", "Independent of the others."]], {}),
+        ("310-state-plan-compact", [["resize", 64, 40], ["until", "Steps"], ["wait", 0.8]], {}),
         ("310-state-plan-feedback", [["resize", 64, 40], ["wait", 0.5], ["click", *ON("Send back")],
                                      ["until", "What should change?"], ["keys", "Check for empty rows"]], {"background": "eff1f5"}),
         ("310-state-plan-cells", [], {"CELLIX_TIER": "cells"}),
         ("310-state-plan-wide", [], {"size": "200x46"}),
     ]:
-        plan_env = {"PATH": f"{idle}:{os.environ['PATH']}", "CELLIX_STATE": "on"}
+        plan_env = {"PATH": f"{idle}:{os.environ['PATH']}", "CELLIX_STATE": ROUTE}
         if "CELLIX_TIER" in extra:
             plan_env["CELLIX_TIER"] = extra.pop("CELLIX_TIER")
         shoot(name, [*planned, ["wait", 0.5], *steps, ["wait", 0.6]], cwd=root, size=extra.pop("size", "150x44"), env=plan_env, **extra)
@@ -5158,7 +5173,7 @@ def bar_counts(scratch):
     path = {"PATH": f"{tools}:{os.environ['PATH']}"}
     asks = {**path, "CELLIX_TOUR_ASKS": "1"}
     for look, light in [("", {}), ("-light", {"background": "eff1f5"})]:
-        shoot(f"148-state-bar-one-needs-you{look}", [*one, *file, ["until", "An agent needs you (1)"]],
+        shoot(f"148-state-bar-one-needs-you{look}", [*ask, *file, ["until", "An agent needs you (1)"]],
               CODE_FILE, env={**asks, "CELLIX_STATE": "on"}, size="150x44", **light)
         shoot(f"148-bar-none-needs-you{look}", [*one, *file], CODE_FILE, env=path, size="150x44", **light)
         shoot(f"148-bar-one-needs-you{look}", [*ask, *file, ["until-painted", "An agent needs you (1)"]],
@@ -5868,7 +5883,7 @@ with scene_home.tour_root(binary) as made:
            ["keys", "\r"], ["wait", 0.5], ["keys", F1], ["wait", 0.4]]
     shoot("09-commands-recent", ran, CODE_FILE)
     # Past the twelfth row, the list follows the pick and a thumb says where it is.
-    shoot("09-commands-scrolled", [["keys", F1], ["until", PALETTE_UP], *[["keys", "\x1b[6~"]] * 12, ["wait", 0.4]],
+    shoot("09-commands-scrolled", [["keys", F1], ["until", PALETTE_UP], *[["keys", "\x1b[6~"]] * 16, ["wait", 0.4]],
           CODE_FILE)
     # The same palette in a window drawn from the workspace's state (#115): its commands are
     # those that edit the file in front, and the window's own.
@@ -5997,13 +6012,12 @@ with scene_home.tour_root(binary) as made:
                   ["wait", 0.4]]
     shoot("199-agents-background", background, CODE_FILE, env=agents_env)
     shoot("199-agents-peek", [*background, ["click", *ON("claude-1 pricing")],
-                              ["until", "Open in Tab"], ["wait", 0.4]], CODE_FILE, env=agents_env)
+                              ["wait", 1.0]], CODE_FILE, env=agents_env)
     shoot("199-agents-maximized-peek", [*full, ["right", *ON("claude-1")],
                                         ["until", "Send to Background"],
                                         ["click", *ON("Send to Background")],
                                         ["gone", "Send to Background"],
-                                        ["click", *ON("claude-1 pricing")],
-                                        ["until", "Open in Tab"], ["wait", 0.4]],
+                                        ["click", *ON("claude-1 pricing")], ["wait", 1.0]],
           CODE_FILE, env=agents_env)
     # No agent on PATH, and the login shell's PATH couldn't be read: Start says what it looked
     # for and where, and why the list may be short. 0.36.0 said "No agents turned on" in
@@ -6168,7 +6182,9 @@ with scene_home.tour_root(binary) as made:
             os.makedirs(f"{ROOT}/.cellix", exist_ok=True)
             with open(sized, "w") as f:
                 json.dump({"interface_size": percent}, f)
-            shoot(f"scale-{width}-{percent}", settings, CODE_FILE, size=window,
+            # At twice the size the gear's letter is under another icon's in the screen's text.
+            there = [*command("Open Settings", F1), ["wait", 1.0]] if percent == 200 else settings
+            shoot(f"scale-{width}-{percent}", there, CODE_FILE, size=window,
                   cellix=True, expect="own zoom" if CELLS else "200%")
     # Keep Explorer, the sheet and a real PTY visible together. Repeat the
     # file's opening lines at the same indentation for a direct type comparison.
@@ -6455,7 +6471,8 @@ with scene_home.tour_root(binary) as made:
     os.makedirs(f"{ROOT}/.cellix", exist_ok=True)
     with open(f"{ROOT}/.cellix/settings.json", "w") as f:
         json.dump({"keymap": "vim"}, f)
-    normal = [["wait", 3.0], ["double", *SOFTMAX], ["wait", 0.5],
+    # A state window shows a page's source under Vim's keys.
+    normal = [["wait", 3.0], ["double", *ON("softmax", 3)], ["wait", 0.5],
               ["click", *ON("Comment (Alt")], ["until", "Enter sends"],
               ["keys", "Is this true for multi-head attention"], ["keys", "\\e"], ["until", "NORMAL"],
               ["keys", "b"], ["wait", 0.8]]
@@ -6738,7 +6755,7 @@ with scene_home.tour_root(binary) as made:
           NOTE_FILE, size="150x44", cellix=True)
     # Narrow, as Claude Code docks it, where cards are short until one is lit.
     # The addressed comment is third in document order, below the dock's first screen.
-    shoot("57-flow-dock", [*open_comments, ["wheel", *ON("Always exactly"), 4],
+    shoot("57-flow-dock", [*open_comments, ["wheel", *ON("weights sum to one"), 4],
                            ["until", "Addressed by"], ["wait", 1.0]], NOTE_FILE, size="64x40", cellix=True)
     os.makedirs(f"{ROOT}/.cellix", exist_ok=True)
     with open(f"{ROOT}/.cellix/threads.json", "w") as f:
@@ -7147,7 +7164,7 @@ with scene_home.tour_root(binary) as made:
          [*state_outline, ["until", "Footnotes"], ["click", *ON("Footnotes")]], "Ln 202", light),
         ("74-state-outline-paper", PAPER, state_paper, "Proofs", {}),
         ("74-state-outline-chapter", PAPER,
-         [*state_paper, ["click", *ON("Results")]], "This section lives in its own file", light),
+         [*state_paper, ["click", *ON("Results")]], "results.t", light),
         ("74-state-outline-empty", without_headings, state_outline, "No headings here", {}),
         ("74-state-outline-narrow", WRITING, state_outline, "Callouts", {"size": "58x32"}),
     ]:
@@ -7625,6 +7642,8 @@ with scene_home.tour_root(binary) as made:
                         # Also exercise a press with a file list beside the diff.
                         with open(os.path.join(where, "z-note.txt"), "w") as f:
                             f.write("Another change\n")
+                    else:
+                        env["CELLIX_STATE"] = "off"
                     shoot(name, [*review, ["until", "Keep"], ["wait", 0.6], *presses, ["wait", 0.6]],
                           path, size=size, cwd=where, env=env, **({"background": "eff1f5"} if light else {}))
     # A secondary press on a web address a terminal printed: the link's menu under the

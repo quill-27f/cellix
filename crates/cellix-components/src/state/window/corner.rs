@@ -42,7 +42,7 @@ impl Window {
     /// Whether they lead the row of the pane under the file, as they do in a window about as
     /// narrow as Claude Code leaves Cellix, where one that shows or hides the pane is all that
     /// stands at the top right.
-    fn icons_lead(&self) -> bool {
+    pub(super) fn icons_lead(&self) -> bool {
         self.size.0 < crate::page_menu::DOCK_WIDTH
             && !self.agents_layout()
             && self.layout().side.is_none_or(|side| side.under)
@@ -154,7 +154,8 @@ impl Window {
     }
 
     /// Hides the side pane, what runs in it going on, or shows it where it was left. With
-    /// nothing in it, it opens as Ctrl+J opens it, on a terminal.
+    /// nothing in it, it opens on the agents there are to start and how they work, as on frames.
+    /// An older server has no list of them: then on a terminal, as Ctrl+J does.
     pub(super) fn toggle_side(&mut self, replica: &mut Replica) -> Vec<Out> {
         if self.layout().side.is_some() {
             self.side.put_away();
@@ -165,6 +166,9 @@ impl Window {
         if self.side.holds() {
             self.side.bring();
             return Vec::new();
+        }
+        if replica.minor >= cellix_wire::agents_list::SINCE {
+            return self.toggle_agents(replica);
         }
         (self.key_command(replica, Command::ToggleTerminal)).unwrap_or_default()
     }

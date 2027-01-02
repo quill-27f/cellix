@@ -65,6 +65,10 @@ impl App {
                 self.pick(Some(Item::FontSize(format!("{pt} pt"), *pt)));
                 return Ok(());
             }
+            Press::RecordKey { key, mods } => {
+                self.recording_keys(cellix_wire::key_event(*key, *mods));
+                return Ok(());
+            }
             _ => {}
         }
         let control = Control::from_press(press).ok_or("Not something Settings does")?;

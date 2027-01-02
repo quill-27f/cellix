@@ -294,6 +294,10 @@ impl Document for HeldPage {
         self.editor.page_line_numbers = on;
     }
 
+    fn set_reading_width(&mut self, on: bool) {
+        self.editor.reading_width = on;
+    }
+
     fn set_notebook(&mut self, notebook: Option<&Rc<Notebook>>) {
         let same = match (&self.notebook, notebook) {
             (Some(held), Some(new)) => Rc::ptr_eq(held, new),
@@ -440,6 +444,12 @@ impl Document for HeldPage {
         self.comments = (lines.iter())
             .map(|&at| rope.byte_to_line(rope.len_bytes().min(at as usize)) + 1)
             .collect();
+    }
+
+    fn quoted(&mut self, words: &[(u64, u64)]) {
+        let rope = self.editor.buffer.rope();
+        let at = |byte: u64| rope.byte_to_char(rope.len_bytes().min(byte as usize));
+        *self.editor.quoted.borrow_mut() = words.iter().map(|&(a, b)| (at(a), at(b))).collect();
     }
 
     fn draw(&mut self, grid: &mut Grid, area: Rect, theme: &Theme, focused: bool) {

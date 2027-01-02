@@ -60,6 +60,12 @@ impl App {
         true
     }
 
+    /// How many programs the side pane holds.
+    #[cfg(test)]
+    pub(crate) fn state_programs_held(&self) -> usize {
+        self.dock.sessions.len()
+    }
+
     /// App route tests act in the current view through the same link as a
     /// connected client. Keep its keyboard ownership separate from the frame.
     #[cfg(test)]
@@ -75,6 +81,16 @@ impl App {
     /// The last file opened in this view from outside its window (`View::brought`).
     pub(crate) fn state_brought(&self) -> (u64, ObjectId, Option<u32>) {
         self.view.brought
+    }
+
+    /// A file brought to `from` since it had brought `before` is brought to `to` in its place.
+    pub(crate) fn hand_over_brought(&mut self, from: ViewId, before: u64, to: ViewId) {
+        let (count, id, line) = self.with_view(from, |app| app.view.brought);
+        if count > before {
+            self.with_view(to, |app| {
+                app.view.brought = (app.view.brought.0 + 1, id, line);
+            });
+        }
     }
 
     /// Has the App act for `view` as the state window `behalf`, or as a window it draws itself
@@ -328,6 +344,18 @@ impl App {
         self.recover_stopped(&crate::hold::folder_of(&root));
     }
 
+    /// What opens a link, in place of this machine's own.
+    #[cfg(test)]
+    pub(crate) fn link_opener_for_test(&mut self, program: &str) {
+        self.system_browser = vec![program.into()];
+    }
+
+    /// The person put `language`'s offer off, whatever this machine has.
+    #[cfg(test)]
+    pub(crate) fn no_offer_for_test(&mut self, language: &str) {
+        self.not_now.push(language.into());
+    }
+
     /// A browser that isn't on this machine, for windows that could show one.
     #[cfg(test)]
     pub(crate) fn browser_for_test(&mut self, program: &str) {
@@ -378,6 +406,7 @@ impl App {
                         served: self.language_served(editor),
                         formats: self.language_formats(editor),
                         map: editor.minimap_on && !editor.rendered,
+                        read_only: editor.buffer.read_only,
                     }),
                 }
             })
@@ -392,8 +421,12 @@ impl App {
             branch: self.branch.clone(),
             memory_tip: self.memory_tip().map(Into::into),
             page_numbers: self.settings.page_line_numbers == Some(true),
+            wide_pages: self.settings.reading_width == Some(false),
             steady_caret: self.settings.cursor_blink == Some(false),
             pane_left: self.pane_side_left(),
+            change_waits: self.state_change_waiting().is_some(),
+            opens_comments: self.exercising,
+            newer: self.installed.newer.as_deref().map(Into::into),
             start: (self.editors.is_empty()).then(|| Box::new(self.start_facts())),
             consent: self.consent().map(|ask| Box::new(ask.trimmed())),
             changed_files: self.changed_count() as u16,
@@ -678,6 +711,7 @@ impl App {
                 }
             },
             Action::Resize { columns, rows } => {
+                self.view.program_size = Some((*columns, *rows));
                 if self.views.programs_by == Some(self.views.current) {
                     let cell = self.cell_size();
                     self.dock.sessions[at].resize((*columns, *rows), cell);

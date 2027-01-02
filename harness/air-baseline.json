@@ -1,8 +1,4 @@
 {
-  "00-hero": {
-    "'● Read(src/queue.rs)' right of a line": 7,
-    "'● Update(src/queue.rs)' right of a line": 7
-  },
   "02-code": {
     "'/// Refuses work once it's full, so a fast producer can't outrun its' left of a line": 2
   },
@@ -31,17 +27,103 @@
   "02-code-zoom-out": {
     "'▸ target' left of a line": 2
   },
+  "02-state-vim-normal": {
+    "'/// Refuses work once it's full, so a fast producer can't outrun its' left of a line": 2
+  },
+  "02-state-vim-visual": {
+    "'/// Refuses work once it's full, so a fast producer can't outrun its' left of a line": 2,
+    "'pub struct Queue<T> {' right of a line": 2
+  },
+  "02-state-wrap-find": {
+    "'items already waiting when the producer shuts' left of a line": 3,
+    "'items already waiting when the producer shuts' right of a line": 0,
+    "'› waiting' above a line": 5
+  },
+  "03-frame-page": {
+    "'•' right of a line": 0
+  },
+  "03-frame-page-diagrams": {
+    "'A A genthatrns GogleandMet ad orsmalbusneses The' left of a line": 0
+  },
+  "03-frame-page-export": {
+    "'A A genthatrns GogleandMet ad orsmalbusneses Thepani n ocs/PLA.md,andpo' left of a line": 0
+  },
+  "03-frame-page-find": {
+    "'Cago wokspce.' above a line": 4,
+    "'› Cargo' above a line": 5
+  },
+  "03-frame-page-image": {
+    "'A A genthatrns GogleandMet ad orsmalbusneses' left of a line": 0,
+    "'md,andpogres s' right of a line": 0
+  },
+  "03-frame-page-light": {
+    "'•' right of a line": 0
+  },
+  "03-frame-page-narrow": {
+    "ink at 64x192 right of a line": 0
+  },
+  "03-frame-page-styles": {
+    "'TATUSmd.' right of a line": 0,
+    "'ns GogleandMet ad orsmalbusneses Thepani n ocs/PLA.md,andpogres s' right of a line": 4,
+    "ink at 640x576 below a line": 1,
+    "ink at 736x576 below a line": 0
+  },
+  "03-frame-page-symbols": {
+    "'A A genthatrns GogleandMet ad orsmalbus' left of a line": 0,
+    "'Cago wokspce.' left of a line": 0,
+    "'Guardalsiv n ode neeri pomptsO lycrats' left of a line": 2,
+    "'•' above a line": 0,
+    "'▪ README.md' left of a line": 0,
+    "ink at 2272x576 left of a line": 0
+  },
+  "03-frame-page-table": {
+    "'A A genthatrns GogleandMet ad orsmalbusnes' left of a line": 0,
+    "'s s' right of a line": 0
+  },
   "03-page": {
     "'•' right of a line": 0
   },
+  "03-state-page": {
+    "'•' right of a line": 0
+  },
+  "03-state-page-diagrams": {
+    "'A A genthatrns GogleandMet ad orsmalbusneses The' left of a line": 0
+  },
+  "03-state-page-find": {
+    "'Cago wokspce.' above a line": 4,
+    "'› Cargo' above a line": 5
+  },
+  "03-state-page-light": {
+    "'•' right of a line": 0
+  },
+  "03-state-page-narrow": {
+    "ink at 64x192 right of a line": 0
+  },
+  "03-state-page-styles": {
+    "'TATUSmd.' right of a line": 0,
+    "'ns GogleandMet ad orsmalbusneses Thepani n ocs/PLA.md,andpogres s' right of a line": 4,
+    "ink at 640x576 below a line": 1,
+    "ink at 736x576 below a line": 0
+  },
+  "03-state-page-symbols": {
+    "'A A genthatrns GogleandMet ad orsma' left of a line": 0,
+    "'Guardalsiv n ode neeri pomptsO lyc' left of a line": 0,
+    "'•' above a line": 0
+  },
+  "03-state-page-table": {
+    "'A A genthatrns GogleandMet ad orsmalbusnes' left of a line": 0,
+    "'s s' right of a line": 0
+  },
   "04-menu-page": {
-    "'.' right of a line": 0,
-    "'Guardalsiv n ode neeri pom' left of a line": 1,
-    "'Wok ne mlstoe aa ime ropoe' left of a line": 5,
-    "'lw teAPI.' right of a line": 0
+    "'Cago' left of a line": 0,
+    "'Guardalsiv n ode neeri po' left of a line": 0,
+    "'Tetsn crear neerweakend o' left of a line": 0,
+    "'Wok ne mlstoe aa ime ropoe' left of a line": 3,
+    "'alw teAPI.' right of a line": 1,
+    "'t.' right of a line": 0
   },
   "05-menu-code": {
-    "'/// Refuses work once it's full, so a fast producer can't outrun its c' left of a line": 2,
+    "'/// Refuses work once it's full, so a fast producer can't outrun its' left of a line": 2,
     "'/// Returned when the q' left of a line": 4
   },
   "06-menu-explorer": {
@@ -54,8 +136,8 @@
     "'lections::VecDeque;' right of a line": 1,
     "'size,' right of a line": 2,
     "'ueue<T> {' right of a line": 2,
-    "'work once it's full, so a fast producer can't outrun its c' left of a line": 2,
-    "'work once it's full, so a fast producer can't outrun its c' right of a line": 1
+    "'work once it's full, so a fast producer can't outrun its' left of a line": 2,
+    "'work once it's full, so a fast producer can't outrun its' right of a line": 1
   },
   "08-open-file": {
     "'t outrun its' left of a line": 2
@@ -67,6 +149,12 @@
     "'⌕ src/queue' above a line": 4,
     "'⌕ src/queue' below a line": 7
   },
+  "08-state-open-file": {
+    "'t outrun its' left of a line": 2
+  },
+  "08-state-open-path": {
+    "'t outrun its' left of a line": 1
+  },
   "09-commands": {
     "'▐ t outrun its' left of a line": 2
   },
@@ -76,8 +164,14 @@
   "09-commands-scrolled": {
     "'t outrun its' left of a line": 2
   },
+  "09-commands-state": {
+    "'Alt+Up ▐ t outrun its' left of a line": 2
+  },
+  "09-commands-state-light": {
+    "'Alt+Up ▐ t outrun its' left of a line": 1
+  },
   "10-branches": {
-    "''t outrun its c' left of a line": 2
+    "'t outrun its' left of a line": 2
   },
   "100-workspaces": {
     "'/// Refuses work once it's full, so a fast producer can't outrun its consumer.' left of a line": 2
@@ -110,8 +204,8 @@
   },
   "107-folder-path": {
     "'/// Re' left of a line": 4,
-    "'onsumer.' left of a line": 2,
-    "'onsumer.' right of a line": 2
+    "'▐onsumer.' left of a line": 2,
+    "'▐onsumer.' right of a line": 2
   },
   "108-frame-file-maximized": {
     "'/// Refuses work once it's full, so a fast producer can't outrun its consumer.' left of a line": 2
@@ -124,6 +218,11 @@
   },
   "108-frame-go-to-line-light": {
     "'/// Refuses work once it's full, so a fast producer can't outrun its' left of a line": 1
+  },
+  "108-frame-layout-delete": {
+    "'Layout: C' left of a line": 0,
+    "'Layout: Co' left of a line": 0,
+    "'Layout: M' left of a line": 0
   },
   "108-frame-margin": {
     "'// //! A bounded queue.' left of a line": 2,
@@ -166,31 +265,55 @@
     "'•' left of a line": 3,
     "'•' right of a line": 4
   },
+  "108-state-corner": {
+    "'/// Refuses work once it's full, so a fast producer can't outrun its consumer.' left of a line": 2
+  },
+  "108-state-corner-comments": {
+    "'/// Refuses work once it's full, so a fast producer can't outrun its consumer.' left of a line": 2
+  },
+  "108-state-corner-comments-light": {
+    "'/// Refuses work once it's full, so a fast producer can't outrun its consumer.' left of a line": 1
+  },
+  "108-state-corner-light": {
+    "'/// Refuses work once it's full, so a fast producer can't outrun its consumer.' left of a line": 1
+  },
+  "108-state-file-maximized": {
+    "'/// Refuses work once it's full, so a fast producer can't outrun its consumer.' left of a line": 2
+  },
+  "108-state-file-maximized-light": {
+    "'/// Refuses work once it's full, so a fast producer can't outrun its consumer.' left of a line": 1
+  },
+  "108-state-go-to-line": {
+    "'/// Refuses work once it's full, so a fast producer can't outrun its' left of a line": 2
+  },
+  "108-state-go-to-line-light": {
+    "'/// Refuses work once it's full, so a fast producer can't outrun its' left of a line": 1
+  },
+  "108-state-layout-delete": {
+    "'Layout: C' left of a line": 0,
+    "'Layout: Co' left of a line": 0,
+    "'Layout: M' left of a line": 0
+  },
+  "108-state-layout-delete-light": {
+    "'Layout: C' left of a line": 0,
+    "'Layout: Co' left of a line": 0,
+    "'Layout: M' left of a line": 0
+  },
+  "108-state-margin": {
+    "'// //! A bounded queue.' left of a line": 2,
+    "'/// Refuses work once it's full, so a fast producer can't outrun its consumer.' left of a line": 2
+  },
+  "108-state-margin-light": {
+    "'// //! A bounded queue.' left of a line": 1,
+    "'/// Refuses work once it's full, so a fast producer can't outrun its consumer.' left of a line": 1
+  },
   "108-state-replace": {
-    "'Self { items: VecDeque::new(), limit }' left of a line": 4,
-    "'Self { items: VecDeque::new(), limit }' right of a line": 2,
-    "'if self.items.len() == self.limit {' left of a line": 4,
-    "'if self.items.len() == self.limit {' right of a line": 2,
-    "'items: VecDeque<T>,' left of a line": 2,
-    "'items: VecDeque<T>,' right of a line": 0,
-    "'pub fn push(&mut self, item: T) -> Result<(), Full> {' left of a line": 4,
-    "'pub fn push(&mut self, item: T) -> Result<(), Full> {' right of a line": 2,
-    "'self.items.push_back(item);' left of a line": 4,
-    "'self.items.push_back(item);' right of a line": 2,
-    "'use std::collections::VecDe' left of a line": 4
+    "'/// Refuses work once it's full, so a fast producer can't outrun its' left of a line": 2,
+    "'use std::collections::Ve' left of a line": 4
   },
   "108-state-replace-light": {
-    "'Self { items: VecDeque::new(), limit }' left of a line": 4,
-    "'Self { items: VecDeque::new(), limit }' right of a line": 2,
-    "'if self.items.len() == self.limit {' left of a line": 4,
-    "'if self.items.len() == self.limit {' right of a line": 2,
-    "'items: VecDeque<T>,' left of a line": 2,
-    "'items: VecDeque<T>,' right of a line": 0,
-    "'pub fn push(&mut self, item: T) -> Result<(), Full> {' left of a line": 3,
-    "'pub fn push(&mut self, item: T) -> Result<(), Full> {' right of a line": 2,
-    "'self.items.push_back(item);' left of a line": 3,
-    "'self.items.push_back(item);' right of a line": 2,
-    "'use std::collections::VecDe' left of a line": 4
+    "'/// Refuses work once it's full, so a fast producer can't outrun its' left of a line": 1,
+    "'use std::collections::Ve' left of a line": 4
   },
   "108-state-review-ask": {
     "'7 Process first item' right of a line": 2
@@ -220,12 +343,18 @@
     "'1' right of a line": 3
   },
   "108-state-suggest": {
+    "'/// Refuses work once it's full, so a fast producer can't outrun its' left of a line": 2,
     "'limit' below a line": 6,
     "'word' above a line": 0,
     "'word' below a line": 6
   },
+  "108-state-suggest-light": {
+    "'/// Refuses work once it's full, so a fast producer can't outrun its' left of a line": 1
+  },
   "108-state-words-selected": {
-    "'# Plan' right of a line": 1
+    "'Pla n' right of a line": 4,
+    "'•' left of a line": 3,
+    "'•' right of a line": 4
   },
   "108-terminal-find": {
     "'queue.push(4).is_err()\\n' right of a line": 2
@@ -235,42 +364,18 @@
     "'assertion failed: queue.push(4).is_err()' right of a line": 2,
     "'d panicked at src/queue.rs:16:9:\\nassertion failed:' left of a line": 2,
     "'d panicked at src/queue.rs:16:9:\\nassertion failed:' right of a line": 0,
-    "'panicked at src/queue.rs:16:9:\\nassertion failed: qu' left of a line": 2,
-    "'panicked at src/queue.rs:16:9:\\nassertion failed: qu' right of a line": 0,
     "'queue.push(4).is_err()\\n' left of a line": 4,
     "'queue.push(4).is_err()\\n' right of a line": 2,
     "'thread panicked at src/queue.rs:16:9:' left of a line": 4,
     "'thread panicked at src/queue.rs:16:9:' right of a line": 2
   },
-  "108-terminal-find-first-short": {
-    "'d panicked at src/queue.rs:16:9:\\nassertion failed:' left of a line": 4,
-    "'d panicked at src/queue.rs:16:9:\\nassertion failed:' right of a line": 2
-  },
   "108-terminal-state-find": {
-    "'Self { items: VecDeque::new(), limit }' left of a line": 4,
-    "'Self { items: VecDeque::new(), limit }' right of a line": 2,
-    "'if self.items.len() == self.limit {' left of a line": 4,
-    "'if self.items.len() == self.limit {' right of a line": 2,
-    "'items: VecDeque<T>,' left of a line": 2,
-    "'items: VecDeque<T>,' right of a line": 0,
-    "'pub fn push(&mut self, item: T) -> Result<(), Full> {' left of a line": 4,
-    "'pub fn push(&mut self, item: T) -> Result<(), Full> {' right of a line": 2,
-    "'self.items.push_back(item);' left of a line": 4,
-    "'self.items.push_back(item);' right of a line": 2,
-    "'use std::collections::VecDe' left of a line": 4
+    "'/// Refuses work once it's full, so a fast producer can't outrun its' left of a line": 2,
+    "'use std::collections::Ve' left of a line": 4
   },
   "108-terminal-state-find-light": {
-    "'Self { items: VecDeque::new(), limit }' left of a line": 4,
-    "'Self { items: VecDeque::new(), limit }' right of a line": 2,
-    "'if self.items.len() == self.limit {' left of a line": 4,
-    "'if self.items.len() == self.limit {' right of a line": 2,
-    "'items: VecDeque<T>,' left of a line": 2,
-    "'items: VecDeque<T>,' right of a line": 0,
-    "'pub fn push(&mut self, item: T) -> Result<(), Full> {' left of a line": 3,
-    "'pub fn push(&mut self, item: T) -> Result<(), Full> {' right of a line": 2,
-    "'self.items.push_back(item);' left of a line": 3,
-    "'self.items.push_back(item);' right of a line": 2,
-    "'use std::collections::VecDe' left of a line": 6
+    "'/// Refuses work once it's full, so a fast producer can't outrun its' left of a line": 1,
+    "'use std::collections::Ve' left of a line": 6
   },
   "109-problem-ask": {
     "'Ask Agent' above a line": 3
@@ -280,27 +385,25 @@
     "'use std::collections::Ve' left of a line": 4
   },
   "11-find-drag": {
-    "'/// Refuses work once it's full, so a fast producer can't outrun its c' left of a line": 2,
-    "'use std::collections::Ve' left of a line": 4,
-    "'› push_back(item)' above a line": 0,
-    "'› push_back(item)' below a line": 1
+    "'/// Refuses work once it's full, so a fast producer can't outrun its' left of a line": 2,
+    "'use std::collections::Ve' left of a line": 4
   },
   "11-find-scrolled": {
-    "'/// Refuses work once it's full, so a fast producer can't outrun its c' above a line": 3
+    "'9' left of a line": 1
   },
   "11-find-select": {
-    "'/// Refuses work once it's full, so a fast producer can't outrun its c' left of a line": 2,
+    "'/// Refuses work once it's full, so a fast producer can't outrun its' left of a line": 2,
     "'use std::collections::Ve' left of a line": 4,
     "'› item' above a line": 4,
     "'› item' below a line": 3
   },
   "11-find-select-light": {
-    "'/// Refuses work once it's full, so a fast producer can't outrun its c' left of a line": 1,
+    "'/// Refuses work once it's full, so a fast producer can't outrun its' left of a line": 1,
     "'use std::collections::Ve' left of a line": 6,
     "'› item' above a line": 5
   },
   "11-replace": {
-    "'/// Refuses work once it's full, so a fast producer can't outrun its c' left of a line": 2,
+    "'/// Refuses work once it's full, so a fast producer can't outrun its' left of a line": 2,
     "'use std::collections::Ve' left of a line": 4
   },
   "12-search": {
@@ -309,24 +412,6 @@
   "12-search-switches": {
     "'/// Refuses work once it's full, so a fast producer can't outrun its' left of a line": 2,
     "'\\item The cost grows wit' above a line": 5
-  },
-  "12-state-search": {
-    "'= queue.push(job) {' above a line": 4,
-    "'pub const PUSH_LIMIT: us' above a line": 4,
-    "'pub const PUSH_LIMIT: us' below a line": 4,
-    "'pub fn push(&mut self, i' above a line": 4,
-    "'pub fn push_job() {}' above a line": 4,
-    "'pub fn pushes_until_full' above a line": 4,
-    "'self.items.push_back(ite' above a line": 4
-  },
-  "12-state-search-compact": {
-    "'= queue.push(job) {' above a line": 4,
-    "'pub const PUSH_LIMIT: us' above a line": 4,
-    "'pub const PUSH_LIMIT: us' below a line": 4,
-    "'pub fn push(&mut self, i' above a line": 4,
-    "'pub fn push_job() {}' above a line": 4,
-    "'pub fn pushes_until_full' above a line": 4,
-    "'self.items.push_back(ite' above a line": 4
   },
   "12-state-search-pick": {
     "'= queue.push(job) {' above a line": 4,
@@ -338,28 +423,17 @@
     "'pub fn pushes_until_full' above a line": 4,
     "'self.items.push_back(ite' above a line": 4
   },
-  "12-state-search-replace": {
-    "'= queue.push(job) {' above a line": 4,
-    "'pub const PUSH_LIMIT: us' above a line": 4,
-    "'pub const PUSH_LIMIT: us' below a line": 4,
-    "'pub fn push(&mut self, i' above a line": 4,
-    "'pub fn push_job() {}' above a line": 4,
-    "'pub fn pushes_until_full' above a line": 4,
-    "'self.items.push_back(ite' above a line": 4
-  },
-  "12-state-search-switches": {
-    "'= queue.push(job) {' above a line": 4,
-    "'pub fn push(&mut self, i' above a line": 4
-  },
-  "121-state-typed-symbol": {
-    "'pub fn push(&mut self, item: T) -> Result<(), Full> {' left of a line": 4,
-    "'pub fn push(&mut self, item: T) -> Result<(), Full> {' right of a line": 2
-  },
   "13-quit-hover": {
     "'/// Refuses work once it's full, so a fast producer can't outrun its' left of a line": 2
   },
   "13-settings-hover": {
     "'/// Refuses work once it's full, so a fast producer can't outrun its' left of a line": 2
+  },
+  "13-source-branch-hover": {
+    "'/// Refuses work once it's full, so a fast producer can't outrun its' left of a line": 2
+  },
+  "13-source-branches": {
+    "'t outrun its' left of a line": 2
   },
   "13-source-control": {
     "'/// Refuses work once it's full, so a fast producer can't outrun its' left of a line": 2
@@ -373,23 +447,38 @@
   "13-source-hover": {
     "'/// Refuses work once it's full, so a fast producer can't outrun its' left of a line": 2
   },
+  "13-source-large-empty-120": {
+    "'/// Refuses work once it's full, so a fast producer can't outrun its' left of a line": 2
+  },
+  "13-source-large-merge": {
+    "'/// Refuses work once it's full, so a fast producer can't outrun its' left of a line": 2
+  },
+  "13-source-large-staged-120": {
+    "'/// Refuses work once it's full, so a fast producer can't outrun its' left of a line": 2
+  },
   "13-source-message": {
-    "'/// Refuses work once it's full, so a fast producer can't outrun its c' left of a line": 2
+    "'/// Refuses work once it's full, so a fast producer can't outrun its' left of a line": 2
   },
   "13-source-message-select": {
-    "'/// Refuses work once it's full, so a fast producer can't outrun its c' left of a line": 2
+    "'/// Refuses work once it's full, so a fast producer can't outrun its' left of a line": 2
   },
   "13-source-staged": {
     "'/// Refuses work once it's full, so a fast producer can't outrun its' left of a line": 2
   },
   "13-strip-hover": {
-    "'/// Refuses work once it's full, so a fast producer can't outrun its c' left of a line": 2
+    "'/// Refuses work once it's full, so a fast producer can't outrun its' left of a line": 2
   },
   "130-run-task": {
     "'t outrun its' left of a line": 2
   },
   "133-open-recent": {
     "'t outrun its' left of a line": 2
+  },
+  "133-state-recent": {
+    "'t outrun its' left of a line": 2
+  },
+  "133-state-recent-light": {
+    "'t outrun its' left of a line": 1
   },
   "14-agents-harness": {
     "'Manage' above a line": 3,
@@ -400,12 +489,8 @@
     "ink at 64x192 right of a line": 0
   },
   "14-agents-role-menu": {
-    "'he work befo' right of a line": 0,
-    "'n' left of a line": 0,
-    "'r' left of a line": 0,
-    "'✦ P' left of a line": 3,
-    "'✻ R' left of a line": 2,
-    "'✻ Te' left of a line": 0
+    "'eaves comments' right of a line": 0,
+    "'s the work befo' right of a line": 1
   },
   "14-agents-roles-narrow": {
     "ink at 384x1184 above a line": 0,
@@ -423,11 +508,19 @@
   "14-new-worktree-long": {
     "'/// Refuses work once it's full, so a fast producer can't outrun its' left of a line": 2
   },
-  "14-worktree-menu": {
-    "'fi Review Changes' left of a line": 0
+  "14-state-worktree": {
+    "'/// Refuses work once it's full, so a fast producer can't outrun its' left of a line": 2
+  },
+  "14-state-worktree-error": {
+    "'mit }' right of a line": 1
+  },
+  "14-state-worktree-light": {
+    "'/// Refuses work once it's full, so a fast producer can't outrun its' left of a line": 1
+  },
+  "14-state-worktree-many": {
+    "'/// Refuses work once it's full, so a fast producer can't outrun its' left of a line": 2
   },
   "14-worktree-remove-ask": {
-    "'ewer' right of a line": 0,
     "'nch of its own, merged back af' right of a line": 2
   },
   "14-worktree-remove-ask-light": {
@@ -443,6 +536,12 @@
     "'/// Refuses work once it's full, so a fast producer can't outrun its consumer.' left of a line": 2
   },
   "146-bell-needs-you-light": {
+    "'/// Refuses work once it's full, so a fast producer can't outrun its consumer.' left of a line": 1
+  },
+  "146-state-bell-needs-you": {
+    "'/// Refuses work once it's full, so a fast producer can't outrun its consumer.' left of a line": 2
+  },
+  "146-state-bell-needs-you-light": {
     "'/// Refuses work once it's full, so a fast producer can't outrun its consumer.' left of a line": 1
   },
   "147-settings-foot-one-row": {
@@ -475,104 +574,134 @@
   "160-reading-width-wide-table-light": {
     "'•' right of a line": 2
   },
+  "160-state-outline-back": {
+    "'/// Refuses work once it's full, so a fast producer can't outrun its' left of a line": 2
+  },
+  "160-state-sidebar-files": {
+    "'/// Refuses work once it's full, so a fast producer can't outrun its' left of a line": 2
+  },
+  "160-state-sidebar-todos": {
+    "'/// Refuses work once it's full, so a fast producer can't outrun its' left of a line": 2
+  },
   "160-state-todo-discussion": {
     "'//! A bounded queue.' right of a line": 2
   },
+  "160-state-todo-discussion-narrow": {
+    "'1 //! A bounded queue.' right of a line": 2
+  },
+  "160-state-todo-give": {
+    "'/// Refuses work once it's full, so a fast producer can't outrun its' left of a line": 2
+  },
   "160-state-todo-give-menu": {
-    "'T> Queue<T> {' right of a line": 2,
-    "'b fn new(limit: usize) -> Self {' right of a line": 2
+    "'/// Refuses work once it's full, so a fast producer can't outrun its' left of a line": 2
   },
   "160-state-todo-give-menu-light": {
-    "'T> Queue<T> {' right of a line": 2,
-    "'b fn new(limit: usize) -> Self {' right of a line": 2
+    "'/// Refuses work once it's full, so a fast producer can't outrun its' left of a line": 1
   },
   "160-state-todo-menu": {
-    "'Runnin' left of a line": 1,
-    "'Sh' left of a line": 0,
-    "'☐#3 S Open To-do' left of a line": 0,
-    "'☐#4' left of a line": 0,
-    "'⠼#5 Ru' left of a line": 6
+    "'/// Refuses work once it's full, so a fast producer can't outrun its' left of a line": 2,
+    "'Running t' left of a line": 0,
+    "'☐#3 Swap Open To-do' left of a line": 0,
+    "'☐#4 Run' left of a line": 0
   },
   "160-state-todo-menu-light": {
-    "'Runnin' left of a line": 1,
-    "'Sh' left of a line": 0,
-    "'☐#3 S Open To-do' left of a line": 0,
-    "'☐#4' left of a line": 0,
-    "'⠼#5 Ru' left of a line": 6
+    "'/// Refuses work once it's full, so a fast producer can't outrun its' left of a line": 1,
+    "'Running t' left of a line": 0,
+    "'☐#3 Swap Open To-do' left of a line": 0,
+    "'☐#4 Run' left of a line": 0
   },
   "160-state-todo-menu-narrow": {
-    "'Runnin' left of a line": 1,
-    "'Sh' left of a line": 0,
-    "'☐#3 S Open To-do' left of a line": 0,
-    "'☐#4' left of a line": 0,
-    "'⠼#5 Ru' left of a line": 6
+    "'☐#3 Swap Open To-do' left of a line": 0,
+    "'☐#4 Run' left of a line": 0
+  },
+  "160-state-todos": {
+    "'/// Refuses work once it's full, so a fast producer can't outrun its' left of a line": 2
+  },
+  "160-state-todos-children": {
+    "'/// Refuses work once it's full, so a fast producer can't outrun its' left of a line": 2
+  },
+  "160-state-todos-light": {
+    "'/// Refuses work once it's full, so a fast producer can't outrun its' left of a line": 1
+  },
+  "160-state-todos-tip": {
+    "'/// Refuses work once it's full, so a fast producer can't outrun its' left of a line": 2
+  },
+  "160-state-todos-tip-light": {
+    "'/// Refuses work once it's full, so a fast producer can't outrun its' left of a line": 1
   },
   "160-todos": {
     "'/// Refuses work once it's full, so a fast producer can't outrun its' left of a line": 2
   },
   "160-todos-give": {
-    "'/// Refuses work once it's full, so a fast producer can't outrun its c' left of a line": 2
+    "'/// Refuses work once it's full, so a fast producer can't outrun its' left of a line": 2
   },
   "160-todos-give-menu": {
-    "'/// Refuses work once it's full, so a fast producer can't outrun its c' left of a line": 2,
+    "'/// Refuses work once it's full, so a fast producer can't outrun its' left of a line": 2,
     "'pub fn new(limit: usize) -> Self {' right of a line": 2,
     "'}' right of a line": 3
+  },
+  "161-todos-drawer-docked": {
+    "'$' right of a line": 2
   },
   "162-reading-width-note": {
     "'•' right of a line": 0
   },
+  "162-state-todos-empty": {
+    "'/// Refuses work once it's full, so a fast producer can't outrun its' left of a line": 2
+  },
   "162-todos-empty": {
-    "'/// Refuses work once it's full, so a fast producer can't outrun its c' left of a line": 2
+    "'/// Refuses work once it's full, so a fast producer can't outrun its' left of a line": 2
   },
   "163-reading-width-paper": {
     "'.' above a line": 3,
     "'W eghs) he weghsare￼' above a line": 0,
     "'m passed uneried o ypewritr,andafoonoe Foonots eeptherpace nd how o hepage)siswher ts' above a line": 1,
-    "ink at 1856x2752 above a line": 3,
-    "ink at 1888x2752 above a line": 4,
-    "ink at 1920x2752 above a line": 0,
-    "ink at 1952x1760 left of a line": 7,
-    "ink at 1984x2080 below a line": 1,
-    "ink at 2016x2080 below a line": 1,
-    "ink at 2016x2752 above a line": 3,
-    "ink at 2080x1952 above a line": 0,
-    "ink at 2080x2752 above a line": 3
+    "ink at 1984x2752 above a line": 3,
+    "ink at 2016x2752 above a line": 4,
+    "ink at 2048x2752 above a line": 0,
+    "ink at 2080x1760 left of a line": 7,
+    "ink at 2080x2080 below a line": 1,
+    "ink at 2112x2752 above a line": 3,
+    "ink at 2144x2080 below a line": 1,
+    "ink at 2176x1952 above a line": 0,
+    "ink at 2208x2752 above a line": 3
   },
   "163-todos-light": {
-    "'/// Refuses work once it's full, so a fast producer can't outrun its c' left of a line": 1
+    "'/// Refuses work once it's full, so a fast producer can't outrun its' left of a line": 1
   },
   "164-reading-width-sample": {
-    "'Pictures' above a line": 4,
     "'does Cck' above a line": 2,
-    "ink at 1600x2432 right of a line": 3,
-    "ink at 1952x1248 left of a line": 7,
-    "ink at 2016x2752 above a line": 0,
-    "ink at 2080x1568 above a line": 0,
-    "ink at 3584x1760 below a line": 2,
-    "ink at 3616x864 right of a line": 2,
-    "ink at 3648x1184 above a line": 6,
-    "ink at 3648x1216 above a line": 0,
-    "ink at 3648x1248 above a line": 6,
-    "ink at 3648x1344 above a line": 6,
-    "ink at 3648x1344 below a line": 5,
-    "ink at 3648x1664 above a line": 4,
-    "ink at 3744x1760 above a line": 3
+    "ink at 1696x2432 right of a line": 3,
+    "ink at 2080x1248 left of a line": 7,
+    "ink at 2112x2752 above a line": 0,
+    "ink at 2208x1568 above a line": 0
   },
   "164-state-todo-edit": {
-    "'☐#6 ! Add the export' left of a line": 6,
-    "'☐#7 ▂ Write the rele' left of a line": 0
+    "'/// Refuses work once it's full, so a fast producer can't outrun its' left of a line": 2,
+    "'☐#6 ! Add the export' left of a line": 6
   },
   "164-state-todo-give-menu": {
-    "'☐#6 ! Add the export' left of a line": 6,
-    "'☐#7 ▂ Write the rele' left of a line": 0
+    "'/// Refuses work once it's full, so a fast producer can't outrun its' left of a line": 2,
+    "'☐#6 ! Add the export' left of a line": 6
   },
   "164-state-todo-give-menu-narrow": {
-    "'pub stru' left of a line": 0,
+    "'24 /// Retu' left of a line": 2,
+    "'25 pub struc' left of a line": 0,
+    "'Delete' right of a line": 0,
     "'▾' left of a line": 0
   },
   "164-state-todo-new": {
-    "'☐#6 ! Add the export' left of a line": 6,
-    "'☐#7 ▂ Write the rele' left of a line": 0
+    "'/// Refuses work once it's full, so a fast producer can't outrun its' left of a line": 2,
+    "'☐#6 ! Add the export' left of a line": 6
+  },
+  "164-state-todo-picker": {
+    "'t outrun its' left of a line": 2
+  },
+  "164-state-todo-picker-light": {
+    "'t outrun its' left of a line": 1
+  },
+  "164-state-todo-scrolled": {
+    "'/// Refuses work once it's full, so a fast producer can't outrun its' left of a line": 2
   },
   "164-todo-dialog": {
     "'/// Refuses work once it's full, so a fast producer can't outrun its' left of a line": 2
@@ -583,9 +712,6 @@
   "164-todo-dialog-scrolled": {
     "'/// Refuses work once it's full, so a fast producer can't outrun its' left of a line": 2
   },
-  "165-todo-title-tip": {
-    "'☑#2 Read the sort you' right of a line": 0
-  },
   "166-todo-priorities": {
     "'/// Refuses work once it's full, so a fast producer can't outrun its' left of a line": 2
   },
@@ -593,8 +719,8 @@
     "'/// Refuses work once it's full, so a fast producer can't outrun its' left of a line": 1
   },
   "168-state-todo-light": {
-    "'☐#6 ! Add the export' left of a line": 6,
-    "'☐#7 ▂ Write the rele' left of a line": 0
+    "'/// Refuses work once it's full, so a fast producer can't outrun its' left of a line": 1,
+    "'☐#6 ! Add the export' left of a line": 6
   },
   "168-todo-dialog-light": {
     "'/// Refuses work once it's full, so a fast producer can't outrun its' left of a line": 1,
@@ -605,7 +731,7 @@
   },
   "169-state-todo-picked": {
     "'Delete' right of a line": 0,
-    "'Save' left of a line": 0
+    "'▾' left of a line": 0
   },
   "169-todo-dialog-narrow": {
     "'Delete' right of a line": 0,
@@ -616,6 +742,7 @@
     "'▸ target' right of a line": 4
   },
   "170-state-todo-narrow-light": {
+    "'Delete' right of a line": 0,
     "'▾' left of a line": 0
   },
   "170-todo-dialog-narrow-light": {
@@ -633,65 +760,70 @@
     "'▸ target' left of a line": 6,
     "'▸ target' right of a line": 4
   },
+  "171-state-pdf-selection": {
+    "'▸ target' left of a line": 6,
+    "'▸ target' right of a line": 4
+  },
   "171-state-task-diagram": {
+    "'/// Refuses work once it's full, so a fast producer can't outrun its' left of a line": 1,
     "'Mind Map' right of a line": 0,
     "'Pie' left of a line": 0,
-    "'☐#6 ! Add the export' left of a line": 6,
-    "'☐#7 ▂ Write the rele' left of a line": 0
+    "'☐#6 ! Add the export' left of a line": 6
   },
   "171-state-task-diagram-narrow": {
+    "'22 }' left of a line": 0,
     "'Pie' left of a line": 2,
-    "'Sav' left of a line": 0,
-    "'}' left of a line": 0
+    "'Sav' left of a line": 0
   },
   "171-state-task-formula": {
-    "'/// Returned when the queue is fu' left of a line": 4,
+    "'+ Add a To-do' above a line": 0,
+    "'/// Refuses work once it's full, so a fast producer can't outrun its' left of a line": 2,
+    "'/// Returned when the queue is' left of a line": 4,
     "'Owner' left of a line": 1,
     "'Priority' left of a line": 0,
-    "'☐#6 ! Add the export' left of a line": 6,
-    "'☐#7 ▂ Write the rele' left of a line": 0,
-    "ink at 1984x832 above a line": 0
+    "'☐#6 ! Add the export' left of a line": 6
   },
   "171-state-task-formula-narrow": {
     "'- S' left of a line": 0,
     "'Dele' left of a line": 0,
+    "'Dele' right of a line": 0,
     "'N' left of a line": 0,
     "'Prio' left of a line": 2,
     "ink at 1088x1600 left of a line": 0,
     "ink at 832x768 above a line": 0,
+    "ink at 96x1248 left of a line": 0,
     "ink at 96x768 left of a line": 3,
     "ink at 96x960 left of a line": 0
   },
   "171-state-task-heading": {
-    "'Code Block' right of a line": 2,
-    "'Heading 3' left of a line": 2,
+    "', then by time' right of a line": 2,
+    "'/// Refuses work once it's full, so a fast producer can't outrun its' left of a line": 2,
+    "'Code Block' right of a line": 0,
     "'None' below a line": 0,
-    "'Text' right of a line": 0,
-    "'☐#6 ! Add the export' left of a line": 6,
-    "'☐#7 ▂ Write the rele' left of a line": 0
+    "'Text' right of a line": 1,
+    "'☐#6 ! Add the export' left of a line": 6
   },
   "171-state-task-more": {
     "'▾' left of a line": 1
   },
   "171-state-task-path": {
-    "'outrun its consumer.' right of a line": 2,
-    "'you' left of a line": 4,
-    "'☐#3 ! Swap the two liyou' left of a line": 4,
-    "'☐#6 ! Add the export' left of a line": 6,
-    "'☐#7 ▂ Write the rele' left of a line": 0
+    "'/// Refuses work once it's full, so a fast producer can't outrun its' left of a line": 1,
+    "'2' left of a line": 4,
+    "'◐#1 ▆ Fix the comm ▾1/3you' left of a line": 4,
+    "'☐#6 ! Add the export' left of a line": 6
   },
   "171-state-task-picture": {
-    "'☐#6 ! Add the export' left of a line": 6,
-    "'☐#7 ▂ Write the rele' left of a line": 0
+    "'/// Refuses work once it's full, so a fast producer can't outrun its' left of a line": 2,
+    "'☐#6 ! Add the export' left of a line": 6
   },
   "171-state-task-picture-list": {
-    "'☐#6 ! Add the export' left of a line": 6,
-    "'☐#7 ▂ Write the rele' left of a line": 0
+    "'t outrun its' left of a line": 2,
+    "'☐#6 ! Add the export' left of a line": 6
   },
   "171-state-task-table": {
+    "'/// Refuses work once it's full, so a fast producer can't outrun its' left of a line": 1,
     "'who answers for it; an' left of a line": 1,
-    "'☐#6 ! Add the export' left of a line": 6,
-    "'☐#7 ▂ Write the rele' left of a line": 0
+    "'☐#6 ! Add the export' left of a line": 6
   },
   "171-state-task-table-narrow": {
     "'Owner' left of a line": 0,
@@ -707,12 +839,12 @@
     "'☐#6 ! Add the export' left of a line": 6
   },
   "172-state-todo-delete": {
-    "'☐#6 ! Add the export' left of a line": 6,
-    "'☐#7 ▂ Write the rele' left of a line": 0
+    "'/// Refuses work once it's full, so a fast producer can't outrun its' left of a line": 2,
+    "'☐#6 ! Add the export' left of a line": 6
   },
   "172-state-todo-delete-light": {
-    "'☐#6 ! Add the export' left of a line": 6,
-    "'☐#7 ▂ Write the rele' left of a line": 0
+    "'/// Refuses work once it's full, so a fast producer can't outrun its' left of a line": 1,
+    "'☐#6 ! Add the export' left of a line": 6
   },
   "172-state-todo-delete-narrow": {
     "'Keep it' left of a line": 0
@@ -776,12 +908,11 @@
     "'/// Returned when the queue is full.' right of a line": 0,
     "'Dismiss' left of a line": 0,
     "'Keep' right of a line": 0,
-    "'O' left of a line": 4,
     "'Say what a caller should do when it gets this.' left of a line": 0,
     "'Say what a caller should do when it gets this.' right of a line": 0,
     "'Suggested by Codex · Clarity · now · #1' left of a line": 0,
     "'Suggested by Codex · Clarity · now · #1' right of a line": 0,
-    "'orde' right of a line": 0
+    "'▪ src/queue.rs' below a line": 0
   },
   "176-state-review-said": {
     "'/// Returned when the queue is full.' left of a line": 0,
@@ -803,6 +934,16 @@
     "'Suggested by Codex · Clarity · now ·' left of a line": 0,
     "'Suggested by Codex · Clarity · now ·' right of a line": 0
   },
+  "176-state-review-suggested": {
+    "'/// Returned when the queue is full.' left of a line": 0,
+    "'/// Returned when the queue is full.' right of a line": 0,
+    "'Dismiss' left of a line": 0,
+    "'Keep' right of a line": 0,
+    "'Say what a caller should do when it gets this.' left of a line": 0,
+    "'Say what a caller should do when it gets this.' right of a line": 0,
+    "'Suggested by Codex · Clarity · now · #1' left of a line": 0,
+    "'Suggested by Codex · Clarity · now · #1' right of a line": 0
+  },
   "176-state-review-writing": {
     "'/// Returned when the queue is full.' left of a line": 0,
     "'/// Returned when the queue is full.' right of a line": 0,
@@ -815,7 +956,7 @@
     "'▪ src/queue.rs' below a line": 0
   },
   "177-code-comment-mark": {
-    "'/// Refuses work once it's full, so a fast producer can't outrun its c' left of a line": 2
+    "'/// Refuses work once it's full, so a fast producer can't outrun its' left of a line": 2
   },
   "177-spelling-menu": {
     "'A stcanbem spled' left of a line": 0,
@@ -843,6 +984,9 @@
   "178-state-folder-menu": {
     "'/// Refuses work once it's full, so a fast producer can't outrun its' left of a line": 1
   },
+  "17c-state-add-error": {
+    "'emove' right of a line": 0
+  },
   "19-dialog": {
     "'/// Refuses work once it's full, so a fast producer can't outrun its' left of a line": 2,
     "'ull> {' right of a line": 2
@@ -856,41 +1000,29 @@
     "'ull> {' right of a line": 2
   },
   "19-state-close-cancel": {
-    "'A bounded queue.' above a line": 0,
+    "'/// Refuses work once it's full, so a fast producer can't outrun its' left of a line": 1,
     "'Bound the queue.' above a line": 0,
     "'impl<T> Queue<T> {' above a line": 2,
-    "'name = \"queue\"' above a line": 0,
-    "'pub struct Queue<T> {' above a line": 2,
-    "'when the queue is full.' above a line": 0,
     "'| Queue | 22 lines |' above a line": 2
   },
   "19-state-close-search": {
-    "'13' left of a line": 4,
-    "'14' left of a line": 5,
-    "'15' left of a line": 4,
-    "'16' left of a line": 4,
-    "'> {' right of a line": 2,
+    "'/// Refuses work once it's full, so a fast producer can't outrun its' left of a line": 2,
     "'A bounded queue.' above a line": 0,
     "'Bound the queue.' above a line": 0,
     "'impl<T> Queue<T> {' above a line": 2,
-    "'name = \"queue\"' above a line": 0,
     "'pub struct Queue<T> {' above a line": 2,
     "'when the queue is full.' above a line": 0,
     "'| Queue | 22 lines |' above a line": 2
   },
   "19-state-dialog": {
-    "'13' left of a line": 4,
-    "'14' left of a line": 5,
-    "'15' left of a line": 4,
-    "'16' left of a line": 4,
-    "'> {' right of a line": 2
+    "'/// Refuses work once it's full, so a fast producer can't outrun its' left of a line": 2
   },
   "19-state-dialog-light": {
-    "'13' left of a line": 4,
-    "'14' left of a line": 5,
-    "'15' left of a line": 4,
-    "'16' left of a line": 4,
-    "'> {' right of a line": 2
+    "'/// Refuses work once it's full, so a fast producer can't outrun its' left of a line": 1
+  },
+  "19-state-dialog-small": {
+    "'▪ Cargo.to' left of a line": 0,
+    "'▪ README.' left of a line": 3
   },
   "199-agents-maximized-menu": {
     "'HA' left of a line": 1,
@@ -899,6 +1031,9 @@
   },
   "199-agents-narrow-needs-you": {
     "ink at 64x256 right of a line": 0
+  },
+  "199-agents-narrow-needs-you-wider": {
+    "ink at 640x256 right of a line": 0
   },
   "199-agents-row-menu": {
     "'HA' left of a line": 1,
@@ -909,7 +1044,10 @@
     "'13' left of a line": 4,
     "'14' left of a line": 5,
     "'15' left of a line": 4,
-    "'anch of its own, merged back af' right of a line": 2
+    "'nch of its own, merged back af' right of a line": 2
+  },
+  "199-over-right-palette": {
+    "'Type to search' left of a line": 0
   },
   "200-compass-side-untracked": {
     "'/// Refuses work once it's full, so a fast producer can't outrun its consumer.' left of a line": 2
@@ -929,21 +1067,19 @@
     "'//! A bounded queue.' right of a line": 2
   },
   "21-state-carets-typed": {
-    "'// //! A bounded queue.' below a line": 2,
-    "'// //! A bounded queue.' left of a line": 5,
-    "'// //! A bounded queue.' right of a line": 2
+    "'// //! A bounded queue.' left of a line": 2,
+    "'// //! A bounded queue.' right of a line": 2,
+    "'/// Refuses work once it's full, so a fast producer can't outrun its' left of a line": 2
   },
   "21-state-selection": {
-    "'Self { items: VecDeque::new(), limit }' right of a line": 2,
-    "'pub fn new(limit: usize) -> Self {' right of a line": 2
+    "'/// Refuses work once it's full, so a fast producer can't outrun its' left of a line": 2
   },
   "21-state-selection-all": {
-    "'Self { items: VecDeque::new(), limit }' right of a line": 2,
-    "'pub fn new(limit: usize) -> Self {' right of a line": 2
+    "'/// Refuses work once it's full, so a fast producer can't outrun its' left of a line": 1
   },
   "21-state-selection-typed": {
-    "'pub fn new(limit: usize) -> Queue {' left of a line": 4,
-    "'pub fn new(limit: usize) -> Queue {' right of a line": 7
+    "'/// Refuses work once it's full, so a fast producer can't outrun its' left of a line": 2,
+    "'use std::collections::VecDeque;' left of a line": 2
   },
   "210-compass-research-narrow": {
     "'recorded yet.' right of a line": 0,
@@ -979,15 +1115,15 @@
     "ink at 1792x2080 above a line": 3
   },
   "225-table-cell-menu": {
-    "ink at 1440x1728 left of a line": 0
+    "ink at 1408x1728 left of a line": 0
   },
   "23-narrow-menu": {
-    "'.' right of a line": 0,
-    "'Guardalsiv n od' left of a line": 0,
-    "'Rus wheeverpact' left of a line": 0,
-    "'Tetsn crear nee' left of a line": 0,
-    "'s/coremay al' right of a line": 4,
-    "'☐Checkth send ap' left of a line": 0
+    "'Guardalsiv n o' left of a line": 0,
+    "'Rus wheeverpac' left of a line": 0,
+    "'Tetsn crear ne' left of a line": 0,
+    "'s.' right of a line": 0,
+    "'ts/coremay al' right of a line": 0,
+    "'☐Checkth send a' left of a line": 0
   },
   "232-compass-runs-many-light": {
     "'Filtered retr…catalog items Done' above a line": 1,
@@ -1005,34 +1141,27 @@
     "'•' right of a line": 0
   },
   "25-light-menu": {
-    "'.' right of a line": 0,
-    "'Guardalsiv n ode neeri pom' left of a line": 1,
-    "'Wok ne mlstoe aa ime ropoe' left of a line": 5,
-    "'lw teAPI.' right of a line": 0
-  },
-  "250-layout-agents": {
-    "'◉ Codex is asking to run cargo publish' below a line": 7
+    "'Cago' left of a line": 0,
+    "'Guardalsiv n ode neeri po' left of a line": 0,
+    "'Tetsn crear neerweakend o' left of a line": 0,
+    "'Wok ne mlstoe aa ime ropoe' left of a line": 3,
+    "'alw teAPI.' right of a line": 1,
+    "'t.' right of a line": 0
   },
   "251-layout-save": {
     "'/// Refuses work once' left of a line": 4
   },
-  "253-layout-agents-narrow": {
-    "'◉ Codex is asking to run cargo publish' below a line": 7
-  },
-  "253-layout-agents-narrow-light": {
-    "'◉ Codex is asking to run cargo publish' below a line": 7
-  },
-  "254-layout-agents-150": {
-    "'◉ Codex is asking to run cargo publish' below a line": 7
-  },
-  "254-layout-agents-150-light": {
-    "'● Codex is asking to run cargo publish' below a line": 2
-  },
-  "254-layout-agents-long-name": {
-    "'◉ Codex is asking to run cargo publish' below a line": 7
+  "251-state-layout-save": {
+    "'/// Refuses work once' left of a line": 4
   },
   "254-project-harness-management": {
     "'› HARNESS SETTINGS' below a line": 0
+  },
+  "254-state-acp-checkpoint": {
+    "'/// Refuses work once it's full, so a fast producer can't outrun its co' left of a line": 2
+  },
+  "254-state-acp-drag": {
+    "ink at 640x256 right of a line": 0
   },
   "255-project-harness-management-narrow": {
     "'› HARNESS SETTINGS' below a line": 0
@@ -1062,10 +1191,15 @@
     "'Keep the original retry rule' above a line": 5
   },
   "267-state-start-menu": {
-    "'Claude Code' left of a line": 4
+    "'Propos' left of a line": 4
   },
   "267-state-start-menu-light": {
-    "'Claude Code' left of a line": 4
+    "'Propos' left of a line": 4
+  },
+  "267-state-start-menu-narrow": {
+    "'Proposing a chan' left of a line": 4,
+    "ink at 1184x2144 above a line": 0,
+    "ink at 352x2144 above a line": 0
   },
   "268-manage-harness-remove-ask-72": {
     "'▾ HARNESS SETTINGS' below a line": 0
@@ -1074,17 +1208,14 @@
     "'› HARNESS SETTINGS' below a line": 0
   },
   "27-hover-rail": {
-    "'/// Refuses work once it's full, so a fast producer can't outrun its c' left of a line": 2,
-    "'QUEUE main' below a line": 2
+    "'/// Refuses work once it's full, so a fast producer can't outrun its' left of a line": 2,
+    "'⎇ main' below a line": 0
   },
   "27-sidebar-hidden": {
     "'/// Refuses work once it's full, so a fast producer can't outrun its consumer.' left of a line": 2
   },
   "27-sidebar-hide-hover": {
-    "'/// Refuses work once it's full, so a fast producer can't outrun its c' left of a line": 2
-  },
-  "27-sidebar-narrow-hover": {
-    "'QUEUE main' below a line": 2
+    "'/// Refuses work once it's full, so a fast producer can't outrun its' left of a line": 2
   },
   "270-manage-harness-nothing-pinned": {
     "'› HARNESS SETTINGS' below a line": 0
@@ -1093,7 +1224,7 @@
     "'› HARNESS SETTINGS' below a line": 0
   },
   "28-hover-tree": {
-    "'/// Refuses work once it's full, so a fast producer can't outrun its c' left of a line": 2
+    "'/// Refuses work once it's full, so a fast producer can't outrun its' left of a line": 2
   },
   "282-interface-size-smaller-code": {
     "'/// Refuses work once it's full, so a fast producer can't outrun its consumer.' left of a line": 1,
@@ -1116,9 +1247,8 @@
   "288-tree-select-menu": {
     "'New Folder' left of a line": 7,
     "'▪ .gitignore' left of a line": 7,
-    "'▪ Ca New File' above a line": 5,
-    "'▪ Ca New File' below a line": 4,
-    "'▪ R' left of a line": 0
+    "'▪ C New File' above a line": 5,
+    "'▪ C New File' below a line": 4
   },
   "289-tree-select-delete": {
     "'▪ .gitignore' left of a line": 7,
@@ -1127,7 +1257,7 @@
     "'▪ README.md' left of a line": 7
   },
   "29-hover-tab": {
-    "'/// Refuses work once it's full, so a fast producer can't outrun its c' left of a line": 2
+    "'/// Refuses work once it's full, so a fast producer can't outrun its' left of a line": 2
   },
   "291-tree-select-light": {
     "'▪ Cargo.toml' below a line": 6,
@@ -1152,16 +1282,15 @@
     "'▾ HARNESS SETTINGS' below a line": 0
   },
   "30-hover-menu": {
-    "'/// Refuses work once it's full, so a fast producer can't outrun its c' left of a line": 2,
+    "'/// Refuses work once it's full, so a fast producer can't outrun its' left of a line": 2,
     "'/// Returned when the q' left of a line": 4
   },
   "303-agent-on-machine-menu": {
-    "'Ed' left of a line": 4,
-    "'Re' left of a line": 4
+    "'R' left of a line": 4
   },
   "305-move-to-machine": {
-    "'Wo' left of a line": 4,
-    "'eue' right of a line": 2
+    "'W' left of a line": 3,
+    "'ueue' right of a line": 2
   },
   "31-hover-palette": {
     "'t outrun its' left of a line": 2
@@ -1213,12 +1342,7 @@
     "'/// Refuses work once it's full, so a fast producer can't outrun its consumer.' left of a line": 1
   },
   "33-hover-branch": {
-    "'/// Refuses work once it's full, so a fast producer can't outrun its c' left of a line": 2,
-    "'⎇ main' above a line": 6,
-    "'⎇ main' below a line": 5
-  },
-  "331-setup-sign-in-narrow": {
-    "'led×er' above a line": 5
+    "'/// Refuses work once it's full, so a fast producer can't outrun its' left of a line": 2
   },
   "332-manage-harness-reported": {
     "'› HARNESS SETTINGS' below a line": 0
@@ -1233,19 +1357,13 @@
     "'▾ HARNESS SETTINGS' below a line": 0
   },
   "34-hover-header": {
-    "'/// Refuses work once it's full, so a fast producer can't outrun its c' left of a line": 2
+    "'/// Refuses work once it's full, so a fast producer can't outrun its' left of a line": 2
   },
   "349-state-paste-commands": {
-    "'outrun its consumer.' right of a line": 2
+    "'t outrun its' left of a line": 2
   },
   "349-state-paste-line": {
-    "'outrun its consumer.' right of a line": 2
-  },
-  "351-harness-approval-refused-72": {
-    "'led×er' above a line": 5
-  },
-  "353-harness-set-aside-ask-72": {
-    "'led×er' above a line": 5
+    "'/// Refuses work once it's full, so a fast producer can't outrun its' left of a line": 2
   },
   "360-manage-harness-link-nobody": {
     "'› HARNESS SETTINGS' below a line": 0
@@ -1260,8 +1378,7 @@
     "'› HARNESS SETTINGS' below a line": 0
   },
   "364-manage-harness-link-open": {
-    "'› HARNESS SETTINGS' below a line": 0,
-    "'▸ .cellix' below a line": 2
+    "'› HARNESS SETTINGS' below a line": 0
   },
   "366-manage-harness-lead-unclear": {
     "'› HARNESS SETTINGS' below a line": 0
@@ -1273,15 +1390,21 @@
     "'/// Refuses work once it's full, so a fast producer can't outrun its' left of a line": 2,
     "'ull> {' right of a line": 2
   },
+  "381-machine-sign": {
+    "'/// Refuses work once it's full, so a fast producer can't outrun its consumer.' left of a line": 2
+  },
+  "381-machine-sign-tip": {
+    "'/// Refuses work once it's full, so a fast producer can't outrun its consumer.' left of a line": 2
+  },
   "40-hover-find": {
     "'/// Refuses work once it's full, so a fast producer can't outrun its' left of a line": 2,
     "'use std::collections::Ve' left of a line": 4
   },
   "41-hover-tab-close": {
-    "'/// Refuses work once it's full, so a fast producer can't outrun its c' left of a line": 2
+    "'/// Refuses work once it's full, so a fast producer can't outrun its' left of a line": 2
   },
   "43-light-hover-menu": {
-    "'/// Refuses work once it's full, so a fast producer can't outrun its c' left of a line": 1,
+    "'/// Refuses work once it's full, so a fast producer can't outrun its' left of a line": 1,
     "'/// Returned when the q' left of a line": 4
   },
   "44-note": {
@@ -1302,27 +1425,27 @@
     "'•' left of a line": 3
   },
   "49-table-menu": {
-    "'Add Comment' left of a line": 0,
-    "'Copy' left of a line": 0,
-    "'Model' left of a line": 0,
-    "'Wesudy Show Source' left of a line": 0,
-    "'he we' left of a line": 0,
-    "'oram' left of a line": 0,
-    "'s￼' right of a line": 0,
-    "ink at 1344x1056 right of a line": 0
+    "'Add Comment' left of a line": 3,
+    "'Copy' left of a line": 2,
+    "'Mode' left of a line": 0,
+    "'Wesud Show Source' left of a line": 2,
+    "'he w' left of a line": 0,
+    "'oram' left of a line": 5,
+    "'rsm ary sore:' right of a line": 0,
+    "ink at 1312x1056 right of a line": 0
   },
   "50-comment-copy-menu": {
-    "'One sentence covers both, as C' above a line": 3,
+    "'One sentence covers both, as Comment 1 asks.' above a line": 3,
     "'Resolv' left of a line": 0,
     "'The same gap as #1, for the cost claim.' above a line": 3,
-    "'oone ornput o ￼toens.' left of a line": 1,
+    "'oone ornput o ￼toens.' left of a line": 0,
     "'oone ornput o ￼toens.' right of a line": 0
   },
   "50-comment-copy-menu-light": {
-    "'One sentence covers both, as C' above a line": 3,
+    "'One sentence covers both, as Comment 1 asks.' above a line": 3,
     "'Resolv' left of a line": 0,
     "'The same gap as #1, for the cost claim.' above a line": 3,
-    "'oone ornput o ￼toens.' left of a line": 1,
+    "'oone ornput o ￼toens.' left of a line": 0,
     "'oone ornput o ￼toens.' right of a line": 0
   },
   "50-comment-glance": {
@@ -1349,7 +1472,8 @@
   "50-comment-link-menu": {
     "'Resolv' left of a line": 0,
     "'The proof is at https://example.com/notes/softmax,' above a line": 0,
-    "'https://example.com/papers/att' above a line": 0
+    "'https://example.com/papers/attention says so too.' above a line": 0,
+    "'https://example.com/papers/attention says so too.' left of a line": 0
   },
   "50-comment-long-link": {
     "'36001239?pr=412&check_suite_focus=true#step:7:1180' above a line": 1,
@@ -1419,7 +1543,7 @@
   "50-comment-selected": {
     "'One sentence covers both, as Comment 1 asks.' above a line": 3,
     "'The same gap as #1, for the cost claim.' above a line": 3,
-    "'oone ornput o ￼toens.' left of a line": 1,
+    "'oone ornput o ￼toens.' left of a line": 0,
     "'oone ornput o ￼toens.' right of a line": 0
   },
   "50-comment-validated": {
@@ -1427,10 +1551,6 @@
   },
   "50-comment-validated-light": {
     "ink at 640x256 right of a line": 0
-  },
-  "50-comment-vim-normal": {
-    "'he weghscome roma ofm x versm ary sore:' left of a line": 1,
-    "'he weghscome roma ofm x versm ary sore:' right of a line": 1
   },
   "50-comments-all-resolved": {
     "'•' right of a line": 0
@@ -1473,6 +1593,8 @@
     "'You · Correctness · 1 d · #3 Changed since your co' above a line": 5,
     "'a softmax over similarity scores' left of a line": 0,
     "'a softmax over similarity scores' right of a line": 0,
+    "'andte weghs um' right of a line": 0,
+    "'oone ornput o ￼toens.' left of a line": 1,
     "'oone ornput o ￼toens.' right of a line": 0
   },
   "50-note-line-numbers": {
@@ -1562,6 +1684,19 @@
   "50-review-resolved-light": {
     "ink at 640x256 right of a line": 0
   },
+  "50-review-saved": {
+    "'Dismiss' left of a line": 0,
+    "'Keep' right of a line": 0,
+    "'Say how large n gets in the experiments, or the co' left of a line": 0,
+    "'Say how large n gets in the experiments, or the co' right of a line": 0,
+    "'Suggested by Claude · Evidence · #2' left of a line": 0,
+    "'Suggested by Claude · Evidence · #2' right of a line": 0,
+    "'for inputs of n tokens' left of a line": 0,
+    "'for inputs of n tokens' right of a line": 0,
+    "'judged.' left of a line": 0,
+    "'judged.' right of a line": 0,
+    "ink at 640x256 right of a line": 0
+  },
   "50-review-tab-menu": {
     "'Dismiss' left of a line": 0,
     "'Keep' right of a line": 0,
@@ -1576,48 +1711,54 @@
   },
   "50-state-add-category": {
     "'Check the name against https://example.com/map' above a line": 0,
-    "'We reached the bridge after sunrise.' left of a line": 4,
-    "'We reached the bridge after sunrise.' right of a line": 2
+    "'Werechedth bidg atrsunrseThecana wa sl.' left of a line": 1,
+    "'Werechedth bidg atrsunrseThecana wa sl.' right of a line": 1
   },
   "50-state-add-comment": {
     "'Check the name against https://example.com/map' above a line": 0,
-    "'We reached the bridge after sunrise.' left of a line": 4,
-    "'We reached the bridge after sunrise.' right of a line": 2
+    "'Werechedth bidg atrsunrseThecana wa sl.' left of a line": 1,
+    "'Werechedth bidg atrsunrseThecana wa sl.' right of a line": 1
   },
   "50-state-add-compact": {
-    "'Check the name against https://example.com/map' above a line": 0
+    "ink at 1184x1088 below a line": 3
   },
   "50-state-add-escape": {
     "'Check the name against https://example.com/map' above a line": 0,
-    "'We reached the bridge after sunrise.' right of a line": 2
+    "'Werechedth bidg atrsunrseThecana wa sl.' left of a line": 1,
+    "'Werechedth bidg atrsunrseThecana wa sl.' right of a line": 1
   },
   "50-state-add-menu": {
-    "'We reached the bridge after sunrise.' right of a line": 2
+    "'Werechedth bid Show Source' left of a line": 0,
+    "'Werechedth bid Show Source' right of a line": 1,
+    "'a sl.' right of a line": 1
   },
   "50-state-add-palette": {
     "'50-STATE-ADD-PALETTE' below a line": 0,
     "'Check the name against https://example.com/map' above a line": 0,
-    "'We reached the bridge after sunrise.' left of a line": 4,
-    "'We reached the bridge after sunrise.' right of a line": 2
+    "'Werechedth bidg atrsunrseThecana wa sl.' left of a line": 1,
+    "'Werechedth bidg atrsunrseThecana wa sl.' right of a line": 1
   },
   "50-state-add-remote": {
-    "'We reached the bridge after sunrise.' left of a line": 4,
-    "'We reached the bridge after sunrise.' right of a line": 2
+    "'Werechedth bidg atrsunrseThecana wa sl.' left of a line": 1,
+    "'Werechedth bidg atrsunrseThecana wa sl.' right of a line": 1
   },
   "50-state-add-saved": {
     "'Check the name against https://example.com/map' above a line": 0,
-    "'We reached the bridge after sunrise.' right of a line": 2
+    "'Werechedth bidg atrsunrseThecana wa sl.' left of a line": 1,
+    "'Werechedth bidg atrsunrseThecana wa sl.' right of a line": 1
   },
   "50-state-add-typed": {
     "'Check the name against https://example.com/map' above a line": 0,
-    "'We reached the bridge after sunrise.' left of a line": 4,
-    "'We reached the bridge after sunrise.' right of a line": 2
+    "'Werechedth bidg atrsunrseThecana wa sl.' left of a line": 1,
+    "'Werechedth bidg atrsunrseThecana wa sl.' right of a line": 1
   },
   "50-state-addressed": {
     "'Check the name against https://example.com/map' above a line": 0
   },
   "50-state-addressed-compact": {
-    "'Check the name against https://example.com/map' above a line": 0
+    "'Werechedth bidg atrsunrseThecana wa sl.' left of a line": 1,
+    "'Werechedth bidg atrsunrseThecana wa sl.' right of a line": 1,
+    "ink at 1184x1088 below a line": 3
   },
   "50-state-addressed-reply": {
     "'Check the name against https://example.com/map' above a line": 0
@@ -1627,17 +1768,18 @@
   },
   "50-state-card-drag": {
     "'Check the name against https://example.com/map' above a line": 0,
-    "'We reached the bridge after sunrise.' right of a line": 2
+    "'Werechedth bidg atrsunrseThecana wa sl.' left of a line": 1,
+    "'Werechedth bidg atrsunrseThecana wa sl.' right of a line": 1
   },
   "50-state-card-menu": {
-    "'We reached the bridge after sunrise.' right of a line": 2,
-    "'What time did we get there?' above a line": 5,
-    "'against https://example.com/map' above a line": 0,
-    "'against https://example.com/map' right of a line": 1
+    "'Check the name against https://example.com/map' above a line": 0,
+    "'Werechedth bidg atrsunrseThecana wa sl.' left of a line": 1,
+    "'Werechedth bidg atrsunrseThecana wa sl.' right of a line": 1
   },
   "50-state-card-menu-compact": {
     "'against https://example.com/map' above a line": 0,
-    "'against https://example.com/map' right of a line": 1
+    "'against https://example.com/map' right of a line": 1,
+    "ink at 1184x1088 below a line": 3
   },
   "50-state-card-menu-copied": {
     "'Check the name against https://example.com/map' above a line": 0
@@ -1647,19 +1789,26 @@
   },
   "50-state-card-word": {
     "'Check the name against https://example.com/map' above a line": 0,
-    "'We reached the bridge after sunrise.' right of a line": 2
+    "'Werechedth bidg atrsunrseThecana wa sl.' left of a line": 1,
+    "'Werechedth bidg atrsunrseThecana wa sl.' right of a line": 1
   },
   "50-state-changes": {
-    "'Check the name against https://example.com/map' above a line": 0
+    "'Check the name against https://example.com/map' above a line": 0,
+    "'Monig Fednotes' above a line": 1,
+    "'Werechedth bidg atrsunrseThecana wa vrystl.' above a line": 0
   },
   "50-state-changes-accept": {
     "'Check the name against https://example.com/map' above a line": 0
   },
   "50-state-changes-compact": {
-    "'Check the name against https://example.com/map' above a line": 0
+    "'Monig Fednotes' above a line": 1,
+    "'Werechedth bidg atrsunrseThecana wa vrystl.' above a line": 0,
+    "ink at 1184x1088 below a line": 3
   },
   "50-state-changes-next": {
-    "'Check the name against https://example.com/map' above a line": 0
+    "'Check the name against https://example.com/map' above a line": 0,
+    "'Monig Fednotes' above a line": 1,
+    "'Werechedth bidg atrsunrseThecana wa vrystl.' above a line": 0
   },
   "50-state-changes-reject": {
     "'Check the name against https://example.com/map' above a line": 0
@@ -1669,7 +1818,9 @@
     "'Open Gemini CLI' left of a line": 0
   },
   "50-state-checks-compact": {
-    "'Check the name against https://example.com/map' above a line": 0
+    "'Werechedth bidg atrsunrseThecana wa sl.' left of a line": 1,
+    "'Werechedth bidg atrsunrseThecana wa sl.' right of a line": 1,
+    "ink at 1184x1088 below a line": 3
   },
   "50-state-checks-polish": {
     "'Check the name against https://example.com/map' above a line": 0
@@ -1690,7 +1841,9 @@
     "'Check the name against https://example.com/map' above a line": 0
   },
   "50-state-comments-expanded": {
-    "'Check the name against https://example.com/map' above a line": 0
+    "'Werechedth bidg atrsunrseThecana wa sl.' left of a line": 1,
+    "'Werechedth bidg atrsunrseThecana wa sl.' right of a line": 1,
+    "ink at 1184x1088 below a line": 3
   },
   "50-state-comments-fold": {
     "'Check the name against https://example.com/map' above a line": 0
@@ -1703,11 +1856,13 @@
     "'get there?' right of a line": 4
   },
   "50-state-comments-narrow": {
-    "'Check the name against https://example.com/map' above a line": 0
+    "'Check the name against https://example.com/map' above a line": 0,
+    "ink at 1184x1088 below a line": 3
   },
   "50-state-comments-quote": {
     "'Check the name against https://example.com/map' above a line": 0,
-    "'We reached the bridge after sunrise.' right of a line": 2
+    "'Werechedth bidg atrsunrseThecana wa sl.' left of a line": 1,
+    "'Werechedth bidg atrsunrseThecana wa sl.' right of a line": 1
   },
   "50-state-comments-resolve": {
     "'Check the name against https://example.com/map' above a line": 0
@@ -1725,9 +1880,9 @@
     "'Check the name against https://example.com/map' above a line": 0
   },
   "50-state-delete-compact": {
-    "'N' left of a line": 1,
-    "'Reply' above a line": 7,
-    "'Y' left of a line": 1
+    "'Werechedth bidg atrsunrseThecana wa sl.' left of a line": 1,
+    "'Werechedth bidg atrsunrseThecana wa sl.' right of a line": 1,
+    "ink at 1184x1088 below a line": 3
   },
   "50-state-delete-light": {
     "'Check the name against https://example.com/map' above a line": 0
@@ -1762,8 +1917,12 @@
     "'Check the name against https://example.com/map' above a line": 0
   },
   "50-state-emoji-compact": {
-    "'Check the name against htt' above a line": 0,
-    "'Check the name against htt' left of a line": 1
+    "'Goes to an agent with its' left of a line": 0,
+    "'Markd' left of a line": 0,
+    "'Werechedth bidg atrsunrseThecana wa sl.' left of a line": 1,
+    "'Werechedth bidg atrsunrseThecana wa sl.' right of a line": 1,
+    "'t' right of a line": 0,
+    "ink at 1184x1088 below a line": 3
   },
   "50-state-emoji-picker": {
     "'Check the name ag' left of a line": 0,
@@ -1777,7 +1936,9 @@
     "'Check the name against https://example.com/map' above a line": 0
   },
   "50-state-markdown-compact": {
-    "'Check the name against https://example.com/map' above a line": 0
+    "'Werechedth bidg atrsunrseThecana wa sl.' left of a line": 1,
+    "'Werechedth bidg atrsunrseThecana wa sl.' right of a line": 1,
+    "ink at 1184x1088 below a line": 3
   },
   "50-state-markdown-edit": {
     "'Check the name against https://example.com/map' above a line": 0
@@ -1792,7 +1953,8 @@
   },
   "50-state-markdown-selected": {
     "'Check the name against https://example.com/map' above a line": 0,
-    "'We reached the bridge after sunrise.' right of a line": 2,
+    "'Werechedth bidg atrsunrseThecana wa sl.' left of a line": 1,
+    "'Werechedth bidg atrsunrseThecana wa sl.' right of a line": 1,
     "'What time did we cross the bridge? Check arrival_' above a line": 5
   },
   "50-state-markdown-table": {
@@ -1804,15 +1966,21 @@
     "ink at 2592x736 left of a line": 0
   },
   "50-state-picture-compact": {
-    "'Check the name against https://example.com/map' above a line": 0,
-    "ink at 64x832 right of a line": 0,
-    "ink at 832x736 left of a line": 0
+    "'Werechedth bidg atrsunrseThecana wa sl.' left of a line": 1,
+    "'Werechedth bidg atrsunrseThecana wa sl.' right of a line": 1,
+    "ink at 1152x1792 above a line": 1,
+    "ink at 1184x1088 below a line": 3,
+    "ink at 256x1792 above a line": 0,
+    "ink at 448x1792 above a line": 0,
+    "ink at 64x1792 above a line": 0,
+    "ink at 672x1792 above a line": 0
   },
   "50-state-picture-context": {
     "'Check the name against https://example.com/map' above a line": 0,
-    "'Send to' left of a line": 0,
-    "'Validat' left of a line": 6,
-    "'ts next prompt. Send to Ag' right of a line": 4,
+    "'Goes t' left of a line": 3,
+    "'Send t' left of a line": 0,
+    "'Valida' left of a line": 1,
+    "'its next prompt. Send to Ag' right of a line": 2,
     "ink at 1856x832 right of a line": 0,
     "ink at 2592x736 left of a line": 0
   },
@@ -1827,19 +1995,13 @@
     "ink at 2592x608 left of a line": 0
   },
   "50-state-picture-filter": {
-    "'Check the name against https://example.com/map' above a line": 0,
-    "'The cana' left of a line": 4,
-    "'We reach' left of a line": 4,
-    "'orde' right of a line": 0
+    "'Check the name against https://example.com/map' above a line": 0
   },
   "50-state-picture-list": {
-    "'Check the name against https://example.com/map' above a line": 0,
-    "'The cana' left of a line": 4,
-    "'We reach' left of a line": 4,
-    "'orde' right of a line": 0
+    "'Check the name against https://example.com/map' above a line": 0
   },
   "50-state-picture-list-compact": {
-    "'Check the name against https://example.com/map' above a line": 0
+    "ink at 1184x1088 below a line": 3
   },
   "50-state-picture-open": {
     "ink at 2752x1088 left of a line": 0,
@@ -1863,14 +2025,18 @@
     "'Check the name against https:/ Paste from Clipboa' left of a line": 0
   },
   "50-state-picture-sources-compact": {
-    "'Check the name against https:/ Paste from Clipboa' above a line": 0,
-    "'Check the name against https:/ Paste from Clipboa' left of a line": 0
+    "'Enter sends. Shift+Enter start Paste from Clipboaancels.' left of a line": 0,
+    "'Werechedth bidg atrsunrseThecana wa sl.' left of a line": 1,
+    "'Werechedth bidg atrsunrseThecana wa sl.' right of a line": 1,
+    "ink at 1184x1088 below a line": 3
   },
   "50-state-reply": {
     "'Check the name against https://example.com/map' above a line": 0
   },
   "50-state-reply-compact": {
-    "'Check the name against https://example.com/map' above a line": 0
+    "'Werechedth bidg atrsunrseThecana wa sl.' left of a line": 1,
+    "'Werechedth bidg atrsunrseThecana wa sl.' right of a line": 1,
+    "ink at 1184x1088 below a line": 3
   },
   "50-state-reply-emoji": {
     "'Check the name against https://example.com/map' above a line": 0
@@ -1892,23 +2058,31 @@
     "'Check the name against https://example.com/map' above a line": 0
   },
   "50-state-rewrite-apply": {
-    "'Check the name against https://example.com/map' above a line": 0
+    "'Check the name against https://example.com/map' above a line": 0,
+    "'Werechedth bidg atrsunrseusbefoeeiht Te cnalwassi.' above a line": 0,
+    "'Werechedth bidg atrsunrseusbefoeeiht Te cnalwassi.' below a line": 0
   },
   "50-state-rewrite-compact": {
-    "'Check the name against https://example.com/map' above a line": 0
+    "'Werechedth bidg atrsunrseThecana wa sl.' left of a line": 1,
+    "'Werechedth bidg atrsunrseThecana wa sl.' right of a line": 1,
+    "ink at 1184x1088 below a line": 3
   },
   "50-state-rewrite-decline": {
     "'Check the name against https://example.com/map' above a line": 0
   },
   "50-state-send-compact": {
-    "'Check th Open Gemini CLI tps://example.com/map' above a line": 1,
-    "'Check th Open Gemini CLI tps://example.com/map' left of a line": 0,
-    "'Check th Open Gemini CLI tps://example.com/map' right of a line": 0
+    "'Open Gemini CLI esolve' right of a line": 0,
+    "'Send to' left of a line": 0,
+    "'Werechedth bidg atrsunrseThecana wa sl.' left of a line": 1,
+    "'Werechedth bidg atrsunrseThecana wa sl.' right of a line": 1,
+    "'What ti' left of a line": 0,
+    "'after sunrise' left of a line": 1,
+    "'next prompt. Send to Agent starts' right of a line": 0,
+    "ink at 1184x1088 below a line": 3
   },
   "50-state-send-picker": {
-    "'Ch Open Gemini CLI nst https://example.com/map' above a line": 1,
-    "'Ch Open Gemini CLI nst https://example.com/map' right of a line": 0,
-    "'Y' left of a line": 1
+    "'C Open Gemini CLI inst https://example.com/map' above a line": 1,
+    "'C Open Gemini CLI inst https://example.com/map' right of a line": 0
   },
   "50-state-send-ready": {
     "'Check the name against https://example.com/map' above a line": 0
@@ -1934,10 +2108,13 @@
     "'Keep' right of a line": 0,
     "'Suggested by Claude Code · #1' left of a line": 0,
     "'Suggested by Claude Code · #1' right of a line": 0,
+    "'Werechedth bidg atrsunrseThecana wa sl.' left of a line": 1,
+    "'Werechedth bidg atrsunrseThecana wa sl.' right of a line": 1,
     "'What time did we get there?' left of a line": 0,
     "'What time did we get there?' right of a line": 0,
     "'after sunrise' left of a line": 0,
-    "'after sunrise' right of a line": 0
+    "'after sunrise' right of a line": 0,
+    "ink at 1184x1088 below a line": 3
   },
   "50-state-suggestion-dismiss": {
     "'50-state-suggesti×n-dism+ss' above a line": 6,
@@ -1954,10 +2131,13 @@
     "'t with its next prompt. Send to Ag' right of a line": 6
   },
   "50-state-todo-cancel": {
-    "'Check the name against https://example.com/map' above a line": 0
+    "'Check the name against https://example.com/map' above a line": 0,
+    "ink at 1184x1088 below a line": 3
   },
   "50-state-todo-compact": {
+    "'Check the name against https://example.com/map' above a line": 0,
     "'What time did we get there?' above a line": 4,
+    "'▾' below a line": 0,
     "'▾' left of a line": 0,
     "ink at 0x1248 right of a line": 0
   },
@@ -1983,7 +2163,9 @@
     "'Check the name against https://example.com/map' above a line": 0
   },
   "50-state-unsaved-compact": {
-    "'Check the name against https://example.com/map' above a line": 0
+    "'Werechedth bidg atrsunrseThecana wa sl.' left of a line": 1,
+    "'Werechedth bidg atrsunrseThecana wa sl.' right of a line": 1,
+    "ink at 1184x1248 below a line": 3
   },
   "50-state-unsaved-light": {
     "'Check the name against https://example.com/map' above a line": 0
@@ -1992,11 +2174,9 @@
     "'Check the name against https://example.com/map' above a line": 0
   },
   "50-state-unsaved-question-compact": {
-    "'A' left of a line": 0,
-    "'Check the name against https://example.com/map' above a line": 0,
-    "'G' left of a line": 0,
-    "'Y' left of a line": 0,
-    "'name in .cellix, and saves yours.' right of a line": 0
+    "'Werechedth bidg atrsunrseThecana wa sl.' left of a line": 1,
+    "'Werechedth bidg atrsunrseThecana wa sl.' right of a line": 1,
+    "ink at 1184x1248 below a line": 3
   },
   "50-state-unsaved-restored": {
     "'Check the name against https://example.com/map' above a line": 0
@@ -2046,21 +2226,20 @@
     "'▸ target' right of a line": 0
   },
   "54-paper-pdf": {
+    "'1)' below a line": 2,
     "'quaion1.' above a line": 2,
     "'quaion1.' below a line": 2,
     "'▸ target' right of a line": 0,
     "ink at 2528x1088 above a line": 5,
     "ink at 2528x1088 below a line": 2,
-    "ink at 2528x1120 below a line": 2,
-    "ink at 2528x1152 above a line": 5,
-    "ink at 2624x1088 above a line": 5,
-    "ink at 2624x1088 below a line": 5,
-    "ink at 2656x1120 below a line": 3,
-    "ink at 2656x1152 above a line": 5,
+    "ink at 2528x1120 above a line": 6,
+    "ink at 2656x1088 above a line": 3,
+    "ink at 2656x1088 below a line": 3,
+    "ink at 2656x1120 above a line": 6,
+    "ink at 2688x1088 below a line": 3,
     "ink at 2720x1088 above a line": 5,
-    "ink at 2720x1088 below a line": 2,
-    "ink at 2720x1152 above a line": 5,
-    "ink at 2752x1120 below a line": 2
+    "ink at 2752x1088 below a line": 2,
+    "ink at 2752x1120 above a line": 6
   },
   "55-paper-menu": {
     "'Ctrl+C' right of a line": 0,
@@ -2111,12 +2290,13 @@
     "ink at 64x192 right of a line": 0
   },
   "57-flow-dock": {
+    "'Changed since your co' above a line": 5,
     "'Dismiss' left of a line": 0,
     "'Keep' right of a line": 0,
     "'Say which similarity: dot product, scaled.' left of a line": 0,
     "'Say which similarity: dot product, scaled.' right of a line": 0,
-    "'Suggested by Claude · Clarity · 2 min · #4' left of a line": 0,
-    "'Suggested by Claude · Clarity · 2 min · #4' right of a line": 0,
+    "'Suggested by Claude · Clarity · 1 min · #4' left of a line": 0,
+    "'Suggested by Claude · Clarity · 1 min · #4' right of a line": 0,
     "'a softmax over similarity scores' left of a line": 0,
     "'a softmax over similarity scores' right of a line": 0,
     "ink at 1184x2144 above a line": 3,
@@ -2129,127 +2309,50 @@
     "ink at 736x1184 above a line": 0,
     "ink at 800x1184 above a line": 0
   },
-  "59-sample-top": {
-    "'Nestd uderit' below a line": 1,
-    "'Opente Agntsconatte oprghtandsar n aentbesdetispagethe seecanyw rdshee.Comm etandAsk' right of a line": 2,
-    "'QUEUE main' right of a line": 7,
-    "'lanwordsboldiaicboth tuckoutinline ode,hghigted HO ad E=m c.A nktoExampeopensi hesie' above a line": 0,
-    "'lanwordsboldiaicboth tuckoutinline ode,hghigted HO ad E=m c.A nktoExampeopensi hesie' below a line": 0,
-    "'•' right of a line": 3
+  "59-page-link": {
+    "'Cm prew h he2026benchmak epot.' above a line": 1
   },
-  "60-sample-lists": {
-    "'.Fist' right of a line": 5,
-    "'Nestd uderit' right of a line": 3,
-    "'Warnng' below a line": 1,
-    "'▸ target' right of a line": 5,
-    "'☑A inshd askclcktsbox' right of a line": 2
+  "59-sample-top": {
+    "'lanwordsboldiaicboth tuckoutinline ode,hghigted HO ad E=m c.A nktoExampeopensi hesie' above a line": 0,
+    "'lanwordsboldiaicboth tuckoutinline ode,hghigted HO ad E=m c.A nktoExampeopensi hesie' below a line": 0
+  },
+  "60-page-task": {
+    "'Cm prew h he2026benchmak epot.' above a line": 1
   },
   "61-sample-callouts": {
-    "'Needd orthst wok.' right of a line": 5,
     "'does Cck' above a line": 2,
-    "'m prtnt' right of a line": 5,
-    "'szepcke.' below a line": 1,
-    "ink at 1408x2400 above a line": 4,
-    "ink at 1504x2080 left of a line": 7,
-    "ink at 1536x2400 above a line": 0,
-    "ink at 1600x2400 above a line": 0,
-    "ink at 1664x2400 above a line": 6,
-    "ink at 1696x2400 above a line": 0,
+    "ink at 1536x2400 above a line": 4,
+    "ink at 1600x2080 left of a line": 7,
+    "ink at 1632x2400 above a line": 0,
     "ink at 1728x2400 above a line": 0,
-    "ink at 2656x768 right of a line": 2
+    "ink at 1792x2400 above a line": 6,
+    "ink at 1824x2400 above a line": 0,
+    "ink at 1856x2400 above a line": 0
   },
   "62-sample-table": {
-    "'2)' below a line": 1,
     "'does Cck' above a line": 2,
-    "ink at 1120x2400 above a line": 0,
-    "ink at 1504x1248 left of a line": 7,
-    "ink at 1600x1568 above a line": 0,
-    "ink at 2656x768 right of a line": 2
+    "ink at 1216x2400 above a line": 0,
+    "ink at 1600x1248 left of a line": 7,
+    "ink at 1728x1568 above a line": 0
   },
   "63-sample-math": {
     "'does Cck' above a line": 2,
-    "'ieonthepageorpase ne wthhe icur butn.' below a line": 1,
     "'▪ Cargo.toml' left of a line": 7,
-    "ink at 1120x1760 right of a line": 3,
-    "ink at 1184x2400 above a line": 0,
-    "ink at 1600x896 above a line": 0,
-    "ink at 1920x2400 above a line": 0,
-    "ink at 2656x768 right of a line": 2
+    "ink at 1216x1760 right of a line": 3,
+    "ink at 1312x2400 above a line": 0,
+    "ink at 1728x896 above a line": 0,
+    "ink at 2016x2400 above a line": 0
   },
   "64-sample-pictures": {
-    "'▪ Cargo.toml' right of a line": 3,
-    "ink at 1728x2400 above a line": 0,
-    "ink at 1792x2400 above a line": 0,
-    "ink at 2048x2208 left of a line": 0,
-    "ink at 2624x1536 below a line": 2,
-    "ink at 2656x768 right of a line": 2,
-    "ink at 2720x992 above a line": 7,
-    "ink at 2752x1536 below a line": 1
-  },
-  "65-sample-flow": {
-    "'▪ Cargo.toml' left of a line": 0,
-    "ink at 2624x1536 below a line": 2,
-    "ink at 2656x768 right of a line": 2,
-    "ink at 2752x1536 below a line": 1
-  },
-  "65-transcript-page": {
-    "ink at 640x256 right of a line": 0
-  },
-  "66-sample-class": {
-    "'▸ target' below a line": 0,
-    "ink at 1504x1216 left of a line": 0,
-    "ink at 1536x2144 left of a line": 0,
-    "ink at 1536x2144 right of a line": 1,
-    "ink at 1536x2208 above a line": 0,
-    "ink at 1600x1152 above a line": 0,
-    "ink at 1600x1408 above a line": 2,
-    "ink at 2624x1536 below a line": 2,
-    "ink at 2656x768 right of a line": 2,
-    "ink at 2752x1536 below a line": 1
-  },
-  "66-transcript-light": {
-    "ink at 640x256 right of a line": 0
-  },
-  "67-sample-charts": {
-    "'•' above a line": 2,
-    "ink at 1088x736 right of a line": 6,
-    "ink at 1280x736 right of a line": 6,
-    "ink at 1344x768 above a line": 4,
-    "ink at 1824x1248 left of a line": 0,
-    "ink at 2624x1536 below a line": 2,
-    "ink at 2624x1536 right of a line": 3,
-    "ink at 2656x768 right of a line": 2,
-    "ink at 2752x1536 below a line": 1,
-    "ink at 896x1248 left of a line": 0
-  },
-  "68-sample-tikz": {
-    "'Footn otes' right of a line": 5,
-    "'reurn eight @ v' above a line": 2,
-    "'reurn eight @ v' below a line": 1,
-    "'▪ .gitignore' right of a line": 4,
-    "ink at 1440x928 above a line": 0,
-    "ink at 2624x2080 right of a line": 5,
-    "ink at 2656x768 right of a line": 2
+    "'▪ Cargo.toml' right of a line": 3
   },
   "69-sample-code": {
-    "'f mai() {' right of a line": 2,
     "'he modeclaryimpovesonthebaelnebya wdem rgn,andestexpeimensshowi hld a cae. ◆Anoe o' above a line": 0,
-    "'he modeclaryimpovesonthebaelnebya wdem rgn,andestexpeimensshowi hld a cae. ◆Anoe o' below a line": 0,
-    "ink at 2624x1536 below a line": 1,
-    "ink at 2624x2080 right of a line": 5,
-    "ink at 2624x2240 right of a line": 3,
-    "ink at 2752x1536 below a line": 1,
-    "ink at 2784x1536 above a line": 2
+    "'he modeclaryimpovesonthebaelnebya wdem rgn,andestexpeimensshowi hld a cae. ◆Anoe o' below a line": 0
   },
   "70-sample-footnotes": {
-    "'TheO tin conontheef hows hes hedins.Clckoneo gohere.' right of a line": 3,
-    "'Thedownlad bton nth ba maesa PDFw h dagams nd oonots.' right of a line": 3,
     "'he modeclaryimpovesonthebaelnebya wdem rgn,andestexpeimensshowi hld a cae. ◆Anoe o' above a line": 0,
-    "'he modeclaryimpovesonthebaelnebya wdem rgn,andestexpeimensshowi hld a cae. ◆Anoe o' below a line": 0,
-    "ink at 2624x1536 below a line": 1,
-    "ink at 2656x768 right of a line": 2,
-    "ink at 2752x1536 below a line": 1,
-    "ink at 2784x1536 above a line": 2
+    "'he modeclaryimpovesonthebaelnebya wdem rgn,andestexpeimensshowi hld a cae. ◆Anoe o' below a line": 0
   },
   "71-frames-track-replaced": {
     "'he rdgesaton rosesthecanlnea hepark.' above a line": 0,
@@ -2260,55 +2363,24 @@
     "'evsedFildnoes' above a line": 1
   },
   "71-sample-changes": {
-    "'TheO tin conontheef hows hes hedins.Clckoneo gohere.' right of a line": 3,
-    "'Thedownlad bton nth ba maesa PDFw h dagams nd oonots.' right of a line": 3,
     "'he modeclaryimpovesonthebaelnebya wdem rgn,andestexpeimensshowi hld a cae. ◆Anoe o' above a line": 0,
-    "'he modeclaryimpovesonthebaelnebya wdem rgn,andestexpeimensshowi hld a cae. ◆Anoe o' below a line": 0,
-    "ink at 2624x1536 below a line": 1,
-    "ink at 2656x768 right of a line": 2,
-    "ink at 2752x1536 below a line": 1,
-    "ink at 2784x1536 above a line": 2
+    "'he modeclaryimpovesonthebaelnebya wdem rgn,andestexpeimensshowi hld a cae. ◆Anoe o' below a line": 0
   },
   "71-sample-changes-chip-hover": {
-    "'TheO tin conontheef hows hes hedins.Clckoneo gohere.' right of a line": 3,
-    "'Thedownlad bton nth ba maesa PDFw h dagams nd oonots.' right of a line": 3,
     "'he modeclaryimpovesonthebaelnebya wdem rgn,andestexpeimensshowi hld a cae. ◆Anoe o' above a line": 0,
-    "'he modeclaryimpovesonthebaelnebya wdem rgn,andestexpeimensshowi hld a cae. ◆Anoe o' below a line": 0,
-    "ink at 2624x1536 below a line": 1,
-    "ink at 2656x768 right of a line": 2,
-    "ink at 2752x1536 below a line": 1,
-    "ink at 2784x1536 above a line": 2
+    "'he modeclaryimpovesonthebaelnebya wdem rgn,andestexpeimensshowi hld a cae. ◆Anoe o' below a line": 0
   },
   "71-sample-changes-chips": {
-    "'TheO tin conontheef hows hes hedins.Clckoneo gohere.' right of a line": 3,
-    "'Thedownlad bton nth ba maesa PDFw h dagams nd oonots.' right of a line": 3,
     "'he modeclaryimpovesonthebaelnebya wdem rgn,andestexpeimensshowi hld a cae. ◆Anoe o' above a line": 0,
-    "'he modeclaryimpovesonthebaelnebya wdem rgn,andestexpeimensshowi hld a cae. ◆Anoe o' below a line": 0,
-    "ink at 2624x1536 below a line": 2,
-    "ink at 2656x768 right of a line": 2,
-    "ink at 2752x1536 below a line": 1
+    "'he modeclaryimpovesonthebaelnebya wdem rgn,andestexpeimensshowi hld a cae. ◆Anoe o' below a line": 0
   },
   "71-sample-changes-chips-dark": {
-    "'.Pres Ak Ageton s ard heanswe and uneri.' above a line": 4,
-    "'Com m e nts w th an ag ent' above a line": 3,
-    "'TheO tin conontheef hows hes hedins.Clckoneo gohere.' right of a line": 5,
     "'he modeclaryimpovesonthebaelnebya wdem rgn,andestexpeimensshowi hld a cae. ◆Anoe o' above a line": 0,
-    "'he modeclaryimpovesonthebaelnebya wdem rgn,andestexpeimensshowi hld a cae. ◆Anoe o' below a line": 0,
-    "ink at 2624x1536 below a line": 2,
-    "ink at 2656x2400 above a line": 6,
-    "ink at 2656x768 right of a line": 3,
-    "ink at 2720x1088 above a line": 0,
-    "ink at 2784x1536 above a line": 2
+    "'he modeclaryimpovesonthebaelnebya wdem rgn,andestexpeimensshowi hld a cae. ◆Anoe o' below a line": 0
   },
   "71-sample-changes-pointed": {
-    "'TheO tin conontheef hows hes hedins.Clckoneo gohere.' right of a line": 3,
-    "'Thedownlad bton nth ba maesa PDFw h dagams nd oonots.' right of a line": 3,
     "'he modeclaryimpovesonthebaelnebya wdem rgn,andestexpeimensshowi hld a cae. ◆Anoe o' above a line": 0,
-    "'he modeclaryimpovesonthebaelnebya wdem rgn,andestexpeimensshowi hld a cae. ◆Anoe o' below a line": 0,
-    "ink at 2624x1536 below a line": 1,
-    "ink at 2656x768 right of a line": 2,
-    "ink at 2752x1536 below a line": 1,
-    "ink at 2784x1536 above a line": 2
+    "'he modeclaryimpovesonthebaelnebya wdem rgn,andestexpeimensshowi hld a cae. ◆Anoe o' below a line": 0
   },
   "71-sample-changes-row": {
     "'esseperment sow thodsatscae' above a line": 0,
@@ -2361,50 +2433,53 @@
     "'71-STATE-TRACK-WRITTEN' below a line": 0,
     "'evsedFildnoes' above a line": 1
   },
-  "72-sample-dark": {
-    "'▪ Cargo.toml' left of a line": 1,
-    "ink at 1504x2400 above a line": 0,
-    "ink at 2624x1536 below a line": 2,
-    "ink at 2624x960 right of a line": 7,
-    "ink at 2656x768 right of a line": 3,
-    "ink at 2720x1120 below a line": 7,
-    "ink at 2720x1184 below a line": 6,
-    "ink at 2720x1472 above a line": 3,
-    "ink at 2720x1952 below a line": 0,
-    "ink at 2720x992 above a line": 1,
-    "ink at 2752x1760 above a line": 4,
-    "ink at 2784x1536 above a line": 2
-  },
   "73-selection-bar": {
-    "'Comment (Alt+C) Ask (Alt+A)' right of a line": 3,
-    "'Nestd uderit' above a line": 2,
-    "'Nestd uderit' below a line": 1,
-    "'Opente Agntsconatte oprghtandsar n aentbesdetispagethe seecanyw rdshee.Comm etandAsk' right of a line": 2,
-    "'QUEUE main' right of a line": 7,
     "'a p a ge' right of a line": 3,
     "'lanwordsboldiaicboth tuckoutinline ode,hghigted HO ad E=m c.A nktoExampeopensi hesie' above a line": 0,
     "'lanwordsboldiaicboth tuckoutinline ode,hghigted HO ad E=m c.A nktoExampeopensi hesie' below a line": 0,
-    "'•' above a line": 3,
-    "'•' left of a line": 2
+    "ink at 1248x448 above a line": 3,
+    "ink at 1280x416 left of a line": 2
   },
   "74-outline": {
-    "'Lists' right of a line": 3,
-    "'Nestd uderit' below a line": 1,
-    "'OUTLINE' right of a line": 7,
-    "'Opente Agntsconatte oprghtandsar n aentbesdetispagethe seecanyw rdshee.Comm etandAsk' right of a line": 2,
     "'lanwordsboldiaicboth tuckoutinline ode,hghigted HO ad E=m c.A nktoExampeopensi hesie' above a line": 0,
     "'lanwordsboldiaicboth tuckoutinline ode,hghigted HO ad E=m c.A nktoExampeopensi hesie' below a line": 0
   },
   "74-page-source": {
-    "'---' right of a line": 3,
-    "'7' right of a line": 5,
-    "'Show Page' above a line": 2
+    "'Show Page' above a line": 1
+  },
+  "74-state-outline": {
+    "'lanwordsboldiaicboth tuckoutinline ode,hghigted HO ad E=m c.A nktoExampeopensi' above a line": 0,
+    "'lanwordsboldiaicboth tuckoutinline ode,hghigted HO ad E=m c.A nktoExampeopensi' below a line": 0
+  },
+  "74-state-outline-chapter": {
+    "ink at 1152x928 right of a line": 2
+  },
+  "74-state-outline-narrow": {
+    "'ighghed,H2OandE =mc2' above a line": 5,
+    "'tuckou,inline ode' above a line": 0,
+    "'tuckou,inline ode' below a line": 0
+  },
+  "74-state-outline-paper": {
+    "'oldem passed uneried otypewritr,andafoonoe Foonoes eepthe pace nd how o hepage)' above a line": 1,
+    "ink at 1184x2144 above a line": 0,
+    "ink at 1344x2080 below a line": 1,
+    "ink at 1376x2080 below a line": 1,
+    "ink at 1440x1952 above a line": 0
   },
   "74-state-page-source": {
-    "'Show Page' above a line": 3
+    "'Show Page' above a line": 1
   },
   "74-state-page-source-dark": {
-    "'Show Page' above a line": 3
+    "'Show Page' above a line": 1
+  },
+  "75-selection-code": {
+    "'/// Refuses work once it's full, so a fast producer can't outrun its consumer.' left of a line": 1
+  },
+  "75-selection-page": {
+    "'.Second' left of a line": 2,
+    "'.Second' right of a line": 2,
+    "'lanwordsboldiaicboth tuckoutinline ode,hghigted HO ad E=m c.A nktoExampeopensi hesie' above a line": 0,
+    "'lanwordsboldiaicboth tuckoutinline ode,hghigted HO ad E=m c.A nktoExampeopensi hesie' below a line": 0
   },
   "76-notebook": {
     "'•' right of a line": 0,
@@ -2419,59 +2494,46 @@
     "ink at 608x1216 right of a line": 3
   },
   "76-state-notebook": {
-    "'•' right of a line": 0
+    "'•' right of a line": 0,
+    "ink at 1280x1184 right of a line": 3
   },
   "76-state-notebook-dark": {
-    "'•' right of a line": 0
+    "'•' right of a line": 0,
+    "ink at 992x1184 right of a line": 3
   },
   "76-state-notebook-narrow": {
-    "'•' right of a line": 0
+    "'•' right of a line": 0,
+    "ink at 608x1216 right of a line": 3
   },
   "76-state-notebook-narrow-menu": {
-    "'▸ papers' left of a line": 0
+    "'•' left of a line": 0,
+    "ink at 608x1216 right of a line": 3
   },
   "77-paper-top": {
-    "'D o' right of a line": 3,
     "'m passed uneried o ypewritr,andafoonoe Foonots eeptherpace nd how o hepage)siswher ts' above a line": 1,
-    "'rembe,2 nes' right of a line": 3,
-    "'⎇ main' right of a line": 5,
-    "'▸ target' above a line": 1,
-    "ink at 1472x1760 left of a line": 7,
-    "ink at 1504x2080 below a line": 1,
-    "ink at 1536x2080 below a line": 1,
-    "ink at 1536x2400 above a line": 0,
-    "ink at 1568x2400 above a line": 0,
-    "ink at 1600x1952 above a line": 0,
-    "ink at 1632x2400 above a line": 0,
-    "ink at 1728x2400 above a line": 6,
-    "ink at 1792x2400 above a line": 6,
+    "ink at 1600x1760 left of a line": 7,
+    "ink at 1632x2080 below a line": 1,
+    "ink at 1664x2080 below a line": 1,
+    "ink at 1664x2400 above a line": 0,
+    "ink at 1696x2400 above a line": 0,
+    "ink at 1728x1952 above a line": 0,
+    "ink at 1760x2400 above a line": 0,
     "ink at 1856x2400 above a line": 6,
     "ink at 1888x2400 above a line": 6,
-    "ink at 1920x2400 above a line": 6
+    "ink at 1952x2400 above a line": 6,
+    "ink at 1984x2400 above a line": 6,
+    "ink at 2016x2400 above a line": 6
   },
   "78-paper-math": {
     "'•' left of a line": 7,
-    "ink at 1504x736 below a line": 1,
-    "ink at 1536x736 below a line": 1,
-    "ink at 1600x608 above a line": 0,
-    "ink at 2624x672 right of a line": 3
-  },
-  "79-paper-theorems": {
-    "ink at 2624x672 right of a line": 3,
-    "ink at 2624x800 right of a line": 3
+    "ink at 1632x736 below a line": 1,
+    "ink at 1664x736 below a line": 1,
+    "ink at 1728x608 above a line": 0
   },
   "80-paper-drawn": {
-    "'Acommuttvesquae,dawn romissouce:' right of a line": 5,
     "'he encli hebarkeep yuredtsassuggstonsandAccep o Rjetove on sele t Tissetene gin hese' above a line": 0,
     "'wods oss heseandhasanoldworhasa ew wod.' above a line": 0,
-    "'wods oss heseandhasanoldworhasa ew wod.' below a line": 0,
-    "ink at 2624x800 right of a line": 3,
-    "ink at 2624x992 right of a line": 5
-  },
-  "80-paper-drawn-no-latex": {
-    "'2.5 D ag ram s' right of a line": 5,
-    "'antdawti:LTeXsntnsaed' right of a line": 3,
-    "ink at 2624x992 right of a line": 5
+    "'wods oss heseandhasanoldworhasa ew wod.' below a line": 0
   },
   "81-context": {
     "ink at 64x320 above a line": 0,
@@ -2498,15 +2560,10 @@
   "82-paper-changes": {
     "'he encli hebarkeep yuredtsassuggstonsandAccep o Rjetove on sele t Tissetene gin hese' above a line": 0,
     "'wods oss heseandhasanoldworhasa ew wod.' above a line": 0,
-    "'wods oss heseandhasanoldworhasa ew wod.' below a line": 0,
-    "ink at 2624x928 right of a line": 5,
-    "ink at 2624x992 right of a line": 5
+    "'wods oss heseandhasanoldworhasa ew wod.' below a line": 0
   },
   "82-paper-changes-chips": {
-    "'Tr ac k c ha n g es scchngs' right of a line": 3,
-    "'\\nd{tkzpiture}' right of a line": 5,
     "'he encli hebarkeep yuredtsassuggstonsandAccep o Rjetove on sele t Tissetene gin hese' above a line": 0,
-    "'rawn wt aTX…' right of a line": 5,
     "'wods oss heseandhasanoldworhasa ew wod.' above a line": 0,
     "'wods oss heseandhasanoldworhasa ew wod.' below a line": 0
   },
@@ -2518,80 +2575,81 @@
   },
   "85-git-compared": {
     "'if self.items.len() >= self.limit {' right of a line": 2,
-    "'pub fn push(&mut self, item: T) -> Result<(), Full> {' right of a line": 2,
+    "'pub fn push(&mut self, item: T) -> Result<(), Full>' right of a line": 2,
     "'pub fn push(&mut self, item: T) -> Result<(), T> {' right of a line": 1,
     "'return Err(Full);' right of a line": 2,
     "'return Err(item);' left of a line": 3,
     "'return Err(item);' right of a line": 2
   },
   "86-git-merge-panel": {
-    "'/// Refuses work once it's full, so a fast producer can't outrun its c' left of a line": 2
+    "'/// Refuses work once it's full, so a fast producer can't outrun its' left of a line": 2
   },
   "87-git-conflict": {
-    "'/// Refuses work once it's full, so a fast producer can't outrun its c' left of a line": 2
+    "'/// Refuses work once it's full, so a fast producer can't outrun its' left of a line": 2
   },
   "88-git-conflict-hover": {
-    "'/// Refuses work once it's full, so a fast producer can't outrun its c' left of a line": 2
+    "'/// Refuses work once it's full, so a fast producer can't outrun its' left of a line": 2
   },
   "89-git-stashes": {
-    "'/// Refuses work once it's full, so a fast producer can't outrun its c' left of a line": 2
+    "'/// Refuses work once it's full, so a fast producer can't outrun its' left of a line": 2,
+    "'3' left of a line": 1
   },
   "90-preview-image": {
     "'Tra inin g lo ss' right of a line": 0,
-    "'▪ README.md' above a line": 4,
-    "'▪ README.md' below a line": 2,
+    "'▪ README.md' below a line": 3,
     "'▪ README.md' right of a line": 0,
     "ink at 1344x960 above a line": 2,
     "ink at 1376x960 above a line": 0,
-    "ink at 2496x608 above a line": 3,
-    "ink at 2528x608 above a line": 0,
+    "ink at 2496x608 above a line": 2,
+    "ink at 2528x608 above a line": 1,
+    "ink at 2560x608 above a line": 0,
     "ink at 896x864 above a line": 4,
     "ink at 960x864 below a line": 2
   },
   "91-preview-zoomed": {
-    "'QUEUE main' below a line": 2,
+    "'⎇ main' below a line": 2,
     "'▪ README.md' right of a line": 0,
     "ink at 1344x960 above a line": 2,
     "ink at 1376x960 above a line": 0,
-    "ink at 1824x832 right of a line": 0,
-    "ink at 1824x896 right of a line": 0,
-    "ink at 1856x896 below a line": 3,
-    "ink at 1920x896 above a line": 3,
-    "ink at 1952x896 below a line": 2,
-    "ink at 2656x1088 above a line": 2,
-    "ink at 2848x1280 above a line": 2,
+    "ink at 1856x832 right of a line": 0,
+    "ink at 1856x864 right of a line": 0,
+    "ink at 1888x896 below a line": 3,
+    "ink at 1952x864 above a line": 3,
+    "ink at 1984x896 below a line": 2,
+    "ink at 2656x1056 above a line": 0,
+    "ink at 2848x1248 above a line": 2,
     "ink at 896x864 above a line": 4,
     "ink at 960x864 below a line": 2
   },
   "92-preview-panned": {
-    "'QUEUE main' below a line": 2,
+    "'⎇ main' below a line": 2,
     "'▪ README.md' right of a line": 0,
     "ink at 1344x960 above a line": 2,
     "ink at 1376x960 above a line": 0,
-    "ink at 2272x1088 above a line": 2,
-    "ink at 2848x1280 above a line": 2,
+    "ink at 2272x1056 above a line": 0,
+    "ink at 2848x1248 above a line": 2,
     "ink at 896x864 above a line": 4,
     "ink at 960x864 below a line": 2
   },
   "93-pane-maximized": {
     "ink at 2816x1408 left of a line": 2,
     "ink at 2816x1472 left of a line": 2,
-    "ink at 32x288 right of a line": 0,
-    "ink at 32x384 right of a line": 0,
-    "ink at 736x1184 above a line": 3,
-    "ink at 768x1216 below a line": 3,
-    "ink at 864x1184 above a line": 2,
-    "ink at 928x1216 below a line": 2
+    "ink at 64x288 right of a line": 0,
+    "ink at 64x384 right of a line": 0,
+    "ink at 768x1184 above a line": 3,
+    "ink at 800x1184 below a line": 3,
+    "ink at 896x1184 above a line": 3,
+    "ink at 960x1184 below a line": 2
   },
   "94-pane-restore-hover": {
     "ink at 2816x1408 left of a line": 2,
     "ink at 2816x1472 left of a line": 2,
-    "ink at 32x288 right of a line": 0,
-    "ink at 32x384 right of a line": 0,
-    "ink at 736x1184 above a line": 3,
-    "ink at 768x1216 below a line": 3,
-    "ink at 864x1184 above a line": 2,
-    "ink at 928x1216 below a line": 2
+    "ink at 64x288 right of a line": 0,
+    "ink at 64x384 right of a line": 0,
+    "ink at 768x1184 above a line": 3,
+    "ink at 800x1184 below a line": 3,
+    "ink at 896x1184 above a line": 3,
+    "ink at 960x1184 below a line": 2
   },
   "95-editor-maximized": {
     "'/// Refuses work once it's full, so a fast producer can't outrun its consumer.' left of a line": 2
@@ -2610,29 +2668,29 @@
   },
   "98-pane-drag-under": {
     "'Tra inin g lo ss' right of a line": 0,
-    "'▪ README.md' above a line": 4,
-    "'▪ README.md' below a line": 2,
+    "'▪ README.md' below a line": 3,
     "'▪ README.md' right of a line": 0,
     "ink at 1344x960 above a line": 2,
     "ink at 1376x960 above a line": 0,
-    "ink at 2496x608 above a line": 3,
-    "ink at 2528x608 above a line": 0,
+    "ink at 2496x608 above a line": 2,
+    "ink at 2528x608 above a line": 1,
+    "ink at 2560x608 above a line": 0,
     "ink at 896x864 above a line": 4,
     "ink at 960x864 below a line": 2
   },
   "99-pane-under": {
     "'Not committed yet' above a line": 2,
     "'Not committed yet' below a line": 2,
-    "'▪ README.md' right of a line": 0,
-    "ink at 1152x1056 above a line": 4,
-    "ink at 1184x1088 below a line": 4,
-    "ink at 1248x1056 above a line": 3,
-    "ink at 1280x1088 below a line": 3,
+    "ink at 1280x1056 above a line": 4,
+    "ink at 1312x1088 below a line": 4,
+    "ink at 1344x1056 above a line": 3,
     "ink at 1344x2400 above a line": 0,
+    "ink at 1376x1088 below a line": 3,
     "ink at 1504x2400 above a line": 0,
     "ink at 576x1632 right of a line": 0,
     "ink at 576x1664 right of a line": 0,
-    "ink at 768x608 right of a line": 0
+    "ink at 864x544 right of a line": 0,
+    "ink at 864x608 right of a line": 0
   },
   "cells-00-hero": {
     "'> Bound the queue so a fast producer' right of a line": 2,
@@ -2640,9 +2698,6 @@
     "'● Read(src/queue.rs)' right of a line": 0,
     "'● Update(src/queue.rs)' right of a line": 0,
     "'✻ Claude Code (scripted for the picture)' right of a line": 4
-  },
-  "cells-02-code-minified": {
-    "'{\"warehouse\":\"north\",\"items\":[1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,' above a line": 0
   },
   "cells-03-page": {
     "'fn main() {}' above a line": 6
@@ -2680,9 +2735,6 @@
   },
   "cells-09-commands-recent": {
     "'View: Toggle Word Wrap' above a line": 5
-  },
-  "cells-09-commands-state-cells": {
-    "'outrun its consumer.' right of a line": 2
   },
   "cells-102-stopped-card": {
     "'$ echo building the index' right of a line": 2,
@@ -3603,7 +3655,7 @@
     "'󶊐󶊔' above a line": 4
   },
   "cells-242-compass-research-deep-cells": {
-    "'󶊐󶊔' above a line": 5
+    "'▌󶉐' above a line": 5
   },
   "cells-243-compass-approved-brief": {
     "'[Sources (1)]' above a line": 6,
@@ -3674,7 +3726,7 @@
     "'gemini-1 ▾' above a line": 5
   },
   "cells-251-compass-configured-architecture-cells": {
-    "'󶊐󶊔' above a line": 5
+    "'▌󶉐' above a line": 5
   },
   "cells-251-layout-save": {
     "'$' right of a line": 2,
@@ -3874,6 +3926,9 @@
     "'[Open in Codex]' right of a line": 5,
     "'[Replace…]' left of a line": 7
   },
+  "cells-267-change-aside-todos-cells": {
+    "'Claude Code' right of a line": 2
+  },
   "cells-267-change-back": {
     "'Claude Code' right of a line": 2
   },
@@ -4015,8 +4070,8 @@
     "'claude (stand-in)' right of a line": 2
   },
   "cells-290-tree-select-cells": {
-    "'[package]' above a line": 0,
-    "'[package]' below a line": 0
+    "'[package]' above a line": 1,
+    "'[package]' below a line": 7
   },
   "cells-291-side-pane-left-drawer": {
     "'claude (stand-in)' right of a line": 2
@@ -4108,6 +4163,9 @@
   },
   "cells-310-plan-steps-fan-out": {
     "'1. Add the export in src/export.rs.' above a line": 6
+  },
+  "cells-310-state-plan-cells": {
+    "'1. Add the export in src/export.rs.' above a line": 7
   },
   "cells-314-agent-worktree-merge": {
     "'[Merge into main]' right of a line": 5
@@ -5622,19 +5680,11 @@
     "ink at 384x992 above a line": 7
   },
   "m1-agent-names-tip": {
-    "'Claude Code (stand-in)' left of a line": 4
-  },
-  "m1-agent-tab-asking": {
-    "'◉ Claude Code is asking to run cargo publish' below a line": 7
+    "'//! A bounded queue.' below a line": 0
   },
   "m1-agent-tab-rename-caret": {
+    "'//! A bounded queue.' above a line": 1,
     "'pricing page' above a line": 5
-  },
-  "m1-prompt-keys-reopened": {
-    "'> go on' left of a line": 4
-  },
-  "m1-prompt-keys-typed": {
-    "'> fix the queue' left of a line": 4
   },
   "q1-ask-field": {
     "'he weghscome roma ofm x versm ary sore:' left of a line": 1,
@@ -5647,6 +5697,11 @@
   "q1-ask-field-long": {
     "'he weghscome roma ofm x versm ary sore:' left of a line": 1,
     "'he weghscome roma ofm x versm ary sore:' right of a line": 1
+  },
+  "q1-ask-preview": {
+    "'he weghscome roma ofm x versm ary sore:' left of a line": 1,
+    "'he weghscome roma ofm x versm ary sore:' right of a line": 1,
+    "'oram arx￼' below a line": 0
   },
   "q2-ask-streaming": {
     "'he weghscome roma ofm x versm ary sore:' left of a line": 1,
@@ -5732,12 +5787,6 @@
   "r1-state-remote-unsure-light": {
     "'Posted 6 min' above a line": 5
   },
-  "r10-remote-undo": {
-    "ink at 640x256 right of a line": 0
-  },
-  "r10-remote-undo-light": {
-    "ink at 640x256 right of a line": 0
-  },
   "r2-remote-polish": {
     "'•' right of a line": 0
   },
@@ -5763,25 +5812,16 @@
     "'…' below a line": 3
   },
   "r8-remote-post-all": {
-    "'Cpactys evewedw eky orte' left of a line": 0,
-    "'ly' right of a line": 0,
-    "'st holiday week' right of a line": 4,
-    "'t year's growth on the same week, rounded up.' right of a line": 0,
-    "'· 8 min · #6' right of a line": 0
+    "'##' left of a line": 4,
+    "'Cap' left of a line": 4,
+    "'ag' left of a line": 4,
+    "'thly,' right of a line": 2
   },
   "r8-remote-post-all-light": {
-    "'Cpactys evewedw eky orte' left of a line": 0,
-    "'ly' right of a line": 0,
-    "'st holiday week' right of a line": 4,
-    "'t year's growth on the same week, rounded up.' right of a line": 0,
-    "'· 8 min · #6' right of a line": 0
-  },
-  "r9-remote-reply": {
-    "'•' right of a line": 0
-  },
-  "r9-remote-reply-light": {
-    "'Posted 6 min' above a line": 5,
-    "'•' right of a line": 0
+    "'##' left of a line": 4,
+    "'Cap' left of a line": 4,
+    "'ag' left of a line": 4,
+    "'thly,' right of a line": 2
   },
   "s1-page-drag-scroll": {
     "'.Fist' left of a line": 1,
@@ -5811,17 +5851,15 @@
     "'Warnng' right of a line": 1,
     "'Worh nowig.' right of a line": 1,
     "'igh-ccka elfo ows,coumnsandaignmen.Cic ay cl otyp,evenanemptyoneandTabm oestoth nxt.' right of a line": 2,
-    "'m prtnt' below a line": 1,
     "'m prtnt' left of a line": 1,
     "'m prtnt' right of a line": 2,
-    "'ry elctaw odandusetheba ttheop,orrgh-ccki.' right of a line": 1,
     "'☐One tltodo' left of a line": 1,
     "'☐One tltodo' right of a line": 0,
     "'☑A inshd askclcktsbox' left of a line": 1,
     "'☑A inshd askclcktsbox' right of a line": 0,
-    "ink at 736x1248 right of a line": 2,
-    "ink at 832x2112 left of a line": 2,
-    "ink at 864x1248 left of a line": 2
+    "ink at 832x1088 right of a line": 2,
+    "ink at 960x1920 left of a line": 2,
+    "ink at 992x1088 left of a line": 2
   },
   "s1-page-shift-select": {
     "'.Fist' left of a line": 1,
@@ -5835,21 +5873,16 @@
     "'And gan' left of a line": 2,
     "'Lsts' left of a line": 1,
     "'Lsts' right of a line": 2,
-    "'Nestd uderit' above a line": 2,
-    "'Nestd uderit' below a line": 1,
     "'Nestd uderit' left of a line": 0,
     "'Nestd uderit' right of a line": 3,
-    "'Opente Agntsconatte oprghtandsar n aentbesdetispagethe seecanyw rdshee.Comm etandAsk' right of a line": 2,
     "'Pres nte ttheendo hi on o ontnuete st' left of a line": 0,
     "'Pres nte ttheendo hi on o ontnuete st' right of a line": 3,
-    "'QUEUE main' right of a line": 7,
     "'anew h Cr+cic.' right of a line": 2,
     "'lanwordsboldiaicboth tuckoutinline ode,hghigted HO ad E=m c.A nktoExampeopensi hesie' above a line": 0,
     "'lanwordsboldiaicboth tuckoutinline ode,hghigted HO ad E=m c.A nktoExampeopensi hesie' below a line": 0,
     "'lanwordsboldiaicboth tuckoutinline ode,hghigted HO ad E=m c.A nktoExampeopensi hesie' left of a line": 1,
     "'lanwordsboldiaicboth tuckoutinline ode,hghigted HO ad E=m c.A nktoExampeopensi hesie' right of a line": 2,
-    "'ry elctaw odandusetheba ttheop,orrgh-ccki.' right of a line": 1,
-    "'•' right of a line": 3
+    "'ry elctaw odandusetheba ttheop,orrgh-ccki.' right of a line": 1
   },
   "s1-page-shift-select-scrolled": {
     "'.Fist' left of a line": 1,
@@ -5858,26 +5891,16 @@
     "'.Pres nte hretoo' right of a line": 2,
     "'.Second' left of a line": 2,
     "'.Second' right of a line": 2,
-    "'A buet' left of a line": 1,
-    "'A buet' right of a line": 3,
     "'And gan' left of a line": 2,
     "'Aplinquoe Log quteswra hew a ay pragaphdoes eepngtherba bsid hem romthefstlneo helat.' right of a line": 1,
     "'Caefuw h hs.' right of a line": 1,
-    "'Callouts' above a line": 0,
-    "'Cauion' above a line": 4,
     "'Cauion' left of a line": 1,
     "'Cauion' right of a line": 1,
-    "'Lsts' left of a line": 1,
-    "'Lsts' right of a line": 2,
-    "'Needd orthst wok.' above a line": 3,
     "'Needd orthst wok.' right of a line": 2,
-    "'Nestd uderit' left of a line": 0,
-    "'Nestd uderit' right of a line": 3,
     "'Noe' left of a line": 1,
     "'Noe' right of a line": 2,
     "'Pres nte ttheendo hi on o ontnuete st' left of a line": 0,
     "'Pres nte ttheendo hi on o ontnuete st' right of a line": 3,
-    "'Tables' below a line": 0,
     "'Thscanlse wok.' right of a line": 7,
     "'Warnng' left of a line": 1,
     "'Warnng' right of a line": 1,
@@ -5889,12 +5912,9 @@
     "'☐One tltodo' right of a line": 0,
     "'☑A inshd askclcktsbox' left of a line": 1,
     "'☑A inshd askclcktsbox' right of a line": 0,
-    "ink at 2624x1536 below a line": 2,
-    "ink at 2656x768 right of a line": 3,
-    "ink at 2784x1536 above a line": 2,
-    "ink at 736x1152 right of a line": 2,
-    "ink at 832x1984 left of a line": 1,
-    "ink at 864x1152 left of a line": 2
+    "ink at 832x864 right of a line": 2,
+    "ink at 960x1696 left of a line": 1,
+    "ink at 992x864 left of a line": 2
   },
   "s1-paper-shift-select": {
     "'1)' left of a line": 3,
@@ -5912,14 +5932,8 @@
   "scale-narrow-80": {
     "'⌄ TIMELINE · queue.rs' above a line": 0
   },
-  "scale-three-editor-200": {
-    "'◧' above a line": 5,
-    "'◧' below a line": 5
-  },
   "scale-three-settings-200": {
-    "'[on]' above a line": 5,
-    "'◧' above a line": 5,
-    "'◧' below a line": 5
+    "'[on]' above a line": 5
   },
   "scale-wide-200": {
     "'◧' above a line": 5,

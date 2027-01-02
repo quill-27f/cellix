@@ -7,7 +7,7 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
-cellix-core = { path = "../cellix-core", version = "0.41.9" }
+cellix-core = { path = "../cellix-core", version = "0.42.0" }
 adobe-cmap-parser = "0.4.1"
 base64 = "0.22"
 flate2 = "1"

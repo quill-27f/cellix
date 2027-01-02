@@ -245,6 +245,10 @@ pub fn clear_beside(grid: &mut Grid, screen: Rect, area: Rect, theme: &Theme) {
         }
         if right > 0 && right < SLIVER {
             grid.fill(Rect::new(area.right(), y, right, 1), theme.sidebar);
+            // A list's button under the bar stuck out of it: covered, but for the sheet's line.
+            let (x, w) = (f32::from(area.right()), f32::from(right) - 0.25);
+            let ground = Bounds::cells(x, f32::from(y), w, 1.0);
+            grid.panel(ground, 0, Some(theme.sidebar.bg), None);
         }
     }
 }

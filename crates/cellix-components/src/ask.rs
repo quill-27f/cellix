@@ -500,10 +500,40 @@ impl Surface<'_> {
         };
         let under = grid.painted_so_far();
         let right = area.right().min(grid.width());
+        let (top, foot) = self.card_ends(last, lead);
+        let bounds = Bounds::cells(
+            f32::from(area.x) + lead,
+            f32::from(area.y) + top + drop,
+            f32::from(area.w) - lead,
+            f32::from(area.h) - top - foot,
+        );
+        let stands = f32::from(area.y) + top + drop;
+        let ends = f32::from(area.bottom()) - foot + drop;
         for y in area.y..area.bottom().min(grid.height()) {
             let edge = y == area.y || y + 1 == area.bottom();
             if plain || !edge {
+                // What of the row its panel leaves over or under itself, dropped: the card's
+                // own ground showed there, a strip 5 px tall over its top line. It's what
+                // stood there before, a stretch of one colour at a time.
+                let at = f32::from(y);
+                let bare = [(at, stands.min(at + 1.0)), (ends.max(at), at + 1.0)];
+                let mut grounds = Vec::new();
+                if !plain && bare.iter().any(|(from, to)| to > from) {
+                    for x in area.x..right {
+                        let ground = grid.cell(x, y).style.bg;
+                        match grounds.last_mut() {
+                            Some((_, wide, last)) if *last == ground => *wide += 1,
+                            _ => grounds.push((x, 1u16, ground)),
+                        }
+                    }
+                }
                 grid.fill(Rect::new(area.x, y, area.w, 1), base);
+                for (x, wide, ground) in grounds {
+                    for (from, to) in bare.iter().filter(|(from, to)| to > from) {
+                        let strip = Bounds::cells(f32::from(x), *from, f32::from(wide), to - from);
+                        grid.panel(strip, 0, Some(ground), None);
+                    }
+                }
                 if lead > 0.0 {
                     // The sheet it's on, the pane's or the file's, whatever stood in that
                     // column: a terminal's cursor there showed half of itself beside the card.
@@ -552,13 +582,6 @@ impl Surface<'_> {
             // foot lost 29 px of its first line (the release review of 0.12.0, q4).
             grid.pictures_again_in(under, area);
         }
-        let (top, foot) = self.card_ends(last, lead);
-        let bounds = Bounds::cells(
-            f32::from(area.x) + lead,
-            f32::from(area.y) + top + drop,
-            f32::from(area.w) - lead,
-            f32::from(area.h) - top - foot,
-        );
         grid.popup(bounds, CARD_RADIUS, theme.popup, theme.popup_border);
     }
 

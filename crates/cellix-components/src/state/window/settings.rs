@@ -6,11 +6,11 @@
 use crate::agent_form::{AgentForm, Intent, Layout};
 use cellix_input::{Command, Key as InputKey, KeyEvent};
 use cellix_render::{Bounds, Grid, Icon, Measure, Rect};
-use cellix_wire::settings::{AGENT_FORM_SINCE, Press};
+use cellix_wire::settings::{AGENT_FORM_SINCE, Press, RECORDS_SINCE};
 use cellix_wire::settings::{List, ROWS_CHECKED_MINOR};
 use cellix_wire::state::{Action, SETTINGS};
 use cellix_wire::state::{Outcome, Reply};
-use cellix_wire::{Input, MouseKind};
+use cellix_wire::{Input, Key, Mods, MouseKind};
 
 use super::{Hit, Out, Window};
 use crate::look::Look;
@@ -35,6 +35,9 @@ pub struct SettingsPart {
     /// acts on the row that was painted, never on what has come since (#134).
     painted: [Option<u64>; 4],
     disabled: Vec<String>,
+    /// Whether a command's keys are being pressed, by what this window last did about it: the
+    /// serial it went with, which the server's own word follows.
+    recording: Option<(u64, bool)>,
 }
 
 /// Where a list's revision is kept in `SettingsPart::painted`.
@@ -72,6 +75,7 @@ impl Window {
             opened: None,
             painted: [None; 4],
             disabled: Vec::new(),
+            recording: None,
         });
         part.page.take(shown);
         if std::mem::take(&mut self.side.layouts.manage) {
@@ -155,6 +159,37 @@ impl Window {
         part.painted = LISTS.map(|list| Some(shown.revision(list)));
         self.hits.push((area, Hit::Settings));
         true
+    }
+
+    /// Whether the keys pressed are a command's new ones, which Settings records: from the
+    /// press that asks for them, and till Esc here or the server's word that they're kept.
+    pub fn recording_keys(&self, replica: &Replica) -> bool {
+        (self.settings.as_ref()).is_some_and(|part| match part.recording {
+            Some((serial, on)) if serial > replica.through => on,
+            _ => (replica.settings.as_ref()).is_some_and(|shown| shown.recording.is_some()),
+        })
+    }
+
+    /// A key pressed while a command's new ones are recorded, before anything else reads it.
+    pub(super) fn record_key(&mut self, replica: &Replica, input: &Input) -> Option<Vec<Out>> {
+        if !self.recording_keys(replica) {
+            return None;
+        }
+        let (key, mods) = match input {
+            Input::Key { repeat: true, .. } => return Some(Vec::new()),
+            Input::Key { key, mods, .. } => (*key, *mods),
+            Input::Text(text) => (Key::Char(text.chars().next()?), Mods::default()),
+            Input::Mouse { .. } => return None,
+        };
+        let out = self.act_on(
+            replica,
+            SETTINGS,
+            Action::Settings(Press::RecordKey { key, mods }),
+        );
+        if let Some(part) = self.settings.as_mut().filter(|_| key == Key::Esc) {
+            part.recording = Some((self.serial, false));
+        }
+        Some(out)
     }
 
     /// Input while the page is open: its keys, while the side pane hasn't the keyboard, and
@@ -324,7 +359,17 @@ impl Window {
             other => other.press(),
         };
         let Some(list) = press.list() else {
-            return self.act_on(replica, SETTINGS, Action::Settings(press));
+            let records = matches!(press, Press::Shortcut(_));
+            if records && replica.minor < RECORDS_SINCE {
+                self.said =
+                    Some("Restart the workspace with the updated Cellix to change keys".into());
+                return Vec::new();
+            }
+            let out = self.act_on(replica, SETTINGS, Action::Settings(press));
+            if let Some(part) = self.settings.as_mut().filter(|_| records) {
+                part.recording = Some((self.serial, true));
+            }
+            return out;
         };
         // A row named by its place: only as it was painted, and only to a server that checks
         // the list hasn't changed since.

@@ -265,6 +265,36 @@ fn a_state_window_types_pastes_presses_and_sizes_a_program() {
     );
 }
 
+/// A project opened again with its agent still running starts with the keyboard in the agent,
+/// as on frames: what was typed first went into the file in front. A file named at the command
+/// line keeps the keyboard, and a terminal in front doesn't take it.
+#[test]
+#[cfg(unix)]
+fn a_state_windows_first_keys_go_to_the_agent_in_front() {
+    use cellix_wire::WireCommand;
+    for (program, named, file) in [
+        ("Claude Code", false, "one\n"),
+        ("Claude Code", true, "go onone\n"),
+        ("Terminal", false, "go onone\n"),
+    ] {
+        let (_dir, mut core) = core_with(&[("a.txt", "one\n")]);
+        core.app_mut().start_stand_in(program, "exec cat");
+        let mut a = StateClient::attach(&mut core, (140, 40));
+        if named {
+            a.send(&ClientMsg::Command(WireCommand::OpenFile("a.txt".into())));
+        }
+        settle(&mut core, &mut [&mut a]);
+        a.typed("go on");
+        let id = core.app().state_shell().tabs[0].id;
+        settle_until(&mut core, &mut [&mut a], |c| {
+            c[0].grid.text().contains("go on")
+        });
+        settle(&mut core, &mut [&mut a]);
+        let text = core.app().state_buffer(id).unwrap().text();
+        assert_eq!(text, file, "{program}, named: {named}");
+    }
+}
+
 /// Find in a program a state window watches goes through all its numbered lines, history and
 /// screen, as the frame route's Find does, and comes back as matches by line number in the
 /// numbering it was found in.
@@ -526,6 +556,39 @@ fn a_state_window_lets_go_of_the_picture_shown_longest_ago_and_gets_it_again() {
     );
 }
 
+/// The side pane shown with nothing in it has the agents there are to start and says how they
+/// work, from its button and its command; it starts nothing, and goes away again.
+#[test]
+fn an_empty_side_pane_shows_the_agents_to_start_in_a_state_window() {
+    let (_dir, mut core) = core_with(&[("a.txt", "one\n")]);
+    let mut a = StateClient::attach(&mut core, (150, 40));
+    settle(&mut core, &mut [&mut a]);
+    for command in [Command::ShowAgents, Command::TogglePanel] {
+        let window = &mut a.state.window;
+        let out = window.command(&mut a.state.replica, command, &*a.measure);
+        a.out(out.unwrap());
+        settle_until(&mut core, &mut [&mut a], |c| {
+            c[0].grid.text().contains("HOW IT WORKS")
+        });
+        assert!(a.state.replica.shell.programs.is_empty(), "nothing started");
+        let window = &mut a.state.window;
+        let out = window.command(&mut a.state.replica, command, &*a.measure);
+        a.out(out.unwrap());
+        settle(&mut core, &mut [&mut a]);
+        assert!(!a.grid.text().contains("HOW IT WORKS"));
+        // Put away, it's still held: closed, the next command finds the pane empty.
+        let window = &mut a.state.window;
+        let out = window.command(&mut a.state.replica, Command::ListAgents, &*a.measure);
+        a.out(out.unwrap());
+        let window = &mut a.state.window;
+        if window.layout().side.is_some() {
+            let out = window.command(&mut a.state.replica, Command::ListAgents, &*a.measure);
+            a.out(out.unwrap());
+        }
+        settle(&mut core, &mut [&mut a]);
+    }
+}
+
 /// Ctrl+J in a state window with no program starts a terminal on the server, as the frame
 /// route's key does, and the window shows it in its side pane with the keyboard: what's
 /// typed then goes to the shell, not into the file.
@@ -659,6 +722,7 @@ fn a_secondary_press_on_a_programs_link_opens_its_menu() {
     use cellix_wire::{Input, Mods, MouseKind};
 
     let (_dir, mut core) = two_files();
+    core.app_mut().link_opener_for_test("true");
     core.app_mut().start_stand_in(
         "Codex",
         "echo 'see https://example.com/term/a now'; sleep 60",
@@ -708,10 +772,11 @@ fn a_secondary_press_on_a_programs_link_opens_its_menu() {
         (usize::from(menu.x) + 2, usize::from(menu.y)),
     );
     settle(&mut core, &mut [&mut client]);
+    // The opener runs beside the server, and may have answered by now.
+    let said = client.state.window.said.as_deref();
     assert!(
-        client.state.window.said.is_none(),
-        "{:?}",
-        client.state.window.said
+        said.is_none_or(|said| said == "Opened a in the browser"),
+        "{said:?}"
     );
 }
 
@@ -844,6 +909,8 @@ fn opening_an_agent_at_64_columns(rows: u16) {
         text_of(&c[1].grid).contains("FIRST_AGENT_SCREEN")
     });
     let first = b.state.window.side.active;
+    a.state.window.side.focused = false;
+    a.draw();
     assert_eq!(a.state.window.layout().side.is_none(), rows == 16);
     let notes = buffer_text(&core, "notes.txt");
     for name in ["Open Claude Code", "Open Codex"] {
@@ -883,7 +950,13 @@ fn opening_an_agent_at_64_columns(rows: u16) {
         assert_eq!(b.state.window.side.active, first);
         assert!(text_of(&b.grid).contains("FIRST_AGENT_SCREEN"));
         assert!(!text_of(&b.grid).contains("to-new-agent"));
-        a.key(Key::Char('j'), true);
+        // Ctrl+J is the agent's, so the pane is put away by its own command.
+        let out = a.state.window.command(
+            &mut a.state.replica,
+            cellix_input::Command::CloseDock,
+            &*a.measure,
+        );
+        a.out(out.unwrap());
         settle(&mut core, &mut [&mut a, &mut b]);
         assert!(a.state.window.layout().side.is_none());
         assert!(
@@ -915,6 +988,8 @@ fn typing_before_an_agent_launch_reply_only_reaches_the_program_that_started() {
             text_of(&c[0].grid).contains("FIRST_AGENT")
         });
         let old = a.state.window.side.active.unwrap();
+        // The keyboard is in the file, not where it starts.
+        a.state.window.side.focused = false;
         let notes = buffer_text(&core, "notes.txt");
         a.input(Input::Key {
             key: Key::Char('p'),
@@ -2614,7 +2689,6 @@ fn a_state_windows_foot_keeps_the_files_facts_and_says_what_cellix_waits_on() {
     settle_until(&mut core, &mut [&mut client, &mut old], |c| {
         c[0].grid.row_text(39).contains("Committing")
     });
-    client.key(Key::Char('j'), true);
     settle_until(&mut core, &mut [&mut client, &mut old], |c| {
         c[0].state.window.side.focused && c[0].grid.text().contains("READY")
     });
@@ -2834,10 +2908,13 @@ fn a_state_windows_browser_opens_and_says_why_it_cant() {
     let program = dir.path().join("terminal-browser");
     core.app_mut()
         .browser_for_test(&program.display().to_string());
+    // As on a machine with no HTML support: its offer stands in the same corner.
+    core.app_mut().offer_for_test("HTML", "true");
     let minor = cellix_wire::MINOR;
     let mut a = StateClient::attach_with_cell(&mut core, (170, 44), minor, Some((10, 20)));
     let mut b = StateClient::attach_with_cell(&mut core, (170, 44), minor, Some((10, 20)));
     settle(&mut core, &mut [&mut a, &mut b]);
+    assert!(a.grid.text().contains("HTML support"), "{}", a.grid.text());
     let icon = |a: &mut StateClient, core: &mut Core| {
         let button = cellix_components::state::window::Hit::Corner(2);
         let x = (0..170u16)
@@ -2857,6 +2934,9 @@ fn a_state_windows_browser_opens_and_says_why_it_cant() {
         c[0].grid.text().contains("Install terminal-browser?")
     });
     assert!(a.grid.text().contains("Retry"), "{}", a.grid.text());
+    let offers = |c: &StateClient| c.grid.text().contains("HTML support");
+    assert!(!offers(&a), "over Install and Retry: {}", a.grid.text());
+    assert!(offers(&b), "nothing is in its way: {}", b.grid.text());
     assert!(!b.state.window.side.open, "{}", b.grid.text());
 
     // Once it's there, Retry opens the page of the file that was in front.
@@ -3096,4 +3176,193 @@ fn a_state_windows_side_pane_stands_at_the_left() {
             "the way back: {about}"
         );
     }
+}
+
+/// A program starts at the size its pane has in the window that asked for it: a shell told of
+/// another as its prompt stands writes the line being typed twice. So for the first, which
+/// opens the pane, for one after it, and after the pane was made wider.
+#[test]
+fn a_program_starts_at_its_panes_size_in_a_state_window() {
+    for (size, pixels) in [((170, 44), false), ((120, 40), true), ((100, 30), false)] {
+        let (_dir, mut core) = two_files();
+        let cell = pixels.then_some((17, 36));
+        let mut client = StateClient::attach_with_cell(&mut core, size, 107, cell);
+        if pixels {
+            client.measure = std::rc::Rc::new(cellix_render::FontMeasure::new(17, 36));
+        }
+        settle(&mut core, &mut [&mut client]);
+        for n in 0..3 {
+            if n == 2 {
+                client.state.window.side.width = client.state.window.side.width.map(|w| w + 6);
+                client.draw();
+                settle(&mut core, &mut [&mut client]);
+            }
+            run(&mut client, Command::NewTerminal);
+            core.step(Instant::now());
+            let listed = core.app().state_shell().programs;
+            assert_eq!(listed.len(), n + 1, "it started");
+            let object = listed[n].id;
+            let started = session(&core, object).sized();
+            settle(&mut core, &mut [&mut client]);
+            // The first key has this window size the programs.
+            client.typed("x");
+            settle(&mut core, &mut [&mut client]);
+            let now = session(&core, object).sized();
+            assert_eq!(started, now, "program {n} at {size:?}, pixels {pixels}");
+        }
+    }
+}
+
+/// The Agents layout chosen with nothing running keeps the window, its groups waiting, as what
+/// the workspace says next comes.
+#[test]
+fn a_state_windows_agents_layout_stays_with_nothing_running() {
+    for width in [80, 190] {
+        let (_dir, mut core) = two_files();
+        let mut client = StateClient::attach(&mut core, (width, 44));
+        settle(&mut core, &mut [&mut client]);
+        client.state.window.foot.framed = true;
+        run(&mut client, Command::Layout(2));
+        settle(&mut core, &mut [&mut client]);
+        core.app_mut().say("Something else");
+        core.stale_all();
+        settle(&mut core, &mut [&mut client]);
+        assert!(client.state.window.agents_layout());
+        assert!(
+            client.state.window.agents_rail() > 0,
+            "the header's columns"
+        );
+        let text = client.grid.text();
+        assert!(text.contains("Start session"), "{text}");
+        assert!(!text.contains("first line"), "the file's behind it: {text}");
+    }
+}
+
+/// With the keyboard in an agent, Ctrl+J is its new line and leaves the pane open, as on frames;
+/// the keys that size the words and show a numbered tab are the window's, and none is typed.
+#[test]
+fn a_state_windows_agent_has_ctrl_j_and_the_window_its_own_keys() {
+    let (_dir, mut core) = core_with(&[("notes.txt", "one\ntwo\n")]);
+    // `cat -e` marks a new line with a dollar sign.
+    core.app_mut().start_stand_in(
+        "Claude Code",
+        "stty raw -echo; printf 'ready'; exec cat -ve",
+    );
+    core.app_mut().start_stand_in("Other", "exec cat");
+    let mut a =
+        StateClient::attach_with_cell(&mut core, (150, 40), cellix_wire::MINOR, Some((10, 28)));
+    a.measure = std::rc::Rc::new(cellix_render::FontMeasure::new(10, 28).with_type_row(20));
+    settle(&mut core, &mut [&mut a]);
+    a.press_tab("Claude Code");
+    settle_until(&mut core, &mut [&mut a], |c| {
+        c[0].grid.text().contains("ready")
+    });
+    assert!(a.state.window.side.focused, "the agent has the keyboard");
+    a.typed("alpha");
+    a.key(Key::Char('j'), true);
+    a.typed("omega");
+    settle_until(&mut core, &mut [&mut a], |c| {
+        c[0].grid.text().contains("omega")
+    });
+    assert!(a.grid.text().contains("alpha$"), "{}", a.grid.text());
+    assert!(a.state.window.side.open && a.state.window.side.focused);
+
+    let id = a.state.window.side.active.unwrap();
+    let columns = |core: &Core| core.app().state_session(id).unwrap().program_head().columns;
+    let was = columns(&core);
+    a.key(Key::Char('='), true);
+    settle_until(&mut core, &mut [&mut a], |_| true);
+    a.draw();
+    settle(&mut core, &mut [&mut a]);
+    assert!(columns(&core) < was, "its words are larger, so fewer fit");
+    // The pane's tabs, while it has the keyboard, and a number past them does nothing.
+    let front = |a: &StateClient| {
+        let programs = &a.state.replica.shell.programs;
+        let at = (programs.iter()).position(|p| Some(p.id) == a.state.window.side.active);
+        at.expect("a program in front")
+    };
+    for (key, at) in [(2, 1), (5, 1), (1, 0), (9, 1), (1, 0)] {
+        a.key(Key::Number(key), true);
+        settle(&mut core, &mut [&mut a]);
+        assert_eq!(front(&a), at, "Ctrl+{key}");
+    }
+    let text = a.grid.text();
+    assert!(!text.contains("^]") && !text.contains("omega1"), "{text}");
+}
+
+/// A selection dragged past the bottom of the text and held there scrolls it and takes on what
+/// comes up, in code, on a page and in a program's output, and stops when it's let go.
+#[test]
+fn a_state_windows_held_drag_scrolls_what_its_selecting() {
+    let lines = (1..200).map(|n| format!("line {n}\n")).collect::<String>();
+    let page = (1..120)
+        .map(|n| format!("Words {n} here.\n\n"))
+        .collect::<String>();
+    let (_dir, mut core) = core_with(&[("a.txt", &lines), ("b.md", &page)]);
+    let script = "i=1; while [ $i -lt 200 ]; do echo out $i; i=$((i+1)); done; exec cat";
+    core.app_mut().start_stand_in("Build", script);
+    let mut a = StateClient::attach(&mut core, (150, 40));
+    settle(&mut core, &mut [&mut a]);
+    let mouse = |a: &mut StateClient, kind, (x, y): (u16, u16)| {
+        a.input(Input::Mouse {
+            kind,
+            steps: 1,
+            x: f32::from(x) + 0.5,
+            y: f32::from(y) + 0.5,
+            mods: Mods::default(),
+        });
+    };
+    let find = |a: &StateClient, words: &str| {
+        (0..a.grid.height())
+            .find_map(|y| {
+                let row = a.grid.row_text(y);
+                let at = row.find(words)?;
+                Some((row[..at].chars().count() as u16, y))
+            })
+            .unwrap_or_else(|| panic!("no {words} in {}", a.grid.text()))
+    };
+    for (tab, first, later) in [
+        ("a.txt", "line 3", "line 60"),
+        ("b.md", "Words 2", "Words 40"),
+    ] {
+        a.press_tab(tab);
+        settle_until(&mut core, &mut [&mut a], |c| {
+            c[0].grid.text().contains(first)
+        });
+        let from = find(&a, first);
+        mouse(&mut a, MouseKind::Left, from);
+        // On the bar at the foot, which is no part of the text.
+        mouse(&mut a, MouseKind::Drag, (from.0 + 4, 39));
+        settle_until(&mut core, &mut [&mut a], |c| {
+            c[0].grid.text().contains(later)
+        });
+        mouse(&mut a, MouseKind::Up, (from.0 + 4, 39));
+        assert!(
+            a.state
+                .wake()
+                .is_none_or(|at| at > std::time::Instant::now())
+        );
+        settle(&mut core, &mut [&mut a]);
+        let (from, to) = a.state.window.panes[0].selection().expect("selected");
+        assert!(to.0 > from.0 + 40, "{tab}: {from:?} to {to:?}");
+    }
+
+    a.press_tab("Build");
+    settle_until(&mut core, &mut [&mut a], |c| {
+        c[0].grid.text().contains("out 199")
+    });
+    let from = find(&a, "out 190");
+    mouse(&mut a, MouseKind::Left, from);
+    // Over the tabs, above its output.
+    mouse(&mut a, MouseKind::Drag, (from.0 + 2, 0));
+    settle_until(&mut core, &mut [&mut a], |c| {
+        c[0].grid.text().contains("out 100")
+    });
+    mouse(&mut a, MouseKind::Up, (from.0 + 2, 0));
+    // Every line of it, though most were never on the screen together.
+    settle_until(&mut core, &mut [&mut a], |c| !c[0].copied.is_empty());
+    let copied = a.copied.last().unwrap();
+    assert!(copied.lines().count() > 80, "{copied}");
+    assert!(copied.contains("out 110\nout 111\n"), "{copied}");
+    assert!(copied.contains("out 188\nout 189\n"), "{copied}");
 }

@@ -2069,6 +2069,12 @@ impl Session {
         self.size
     }
 
+    /// The size its terminal has, and its cells' in pixels.
+    #[cfg(test)]
+    pub(crate) fn sized(&self) -> ((u16, u16), CellPixels) {
+        (self.size, self.cell)
+    }
+
     pub fn resize(&mut self, size: (u16, u16), cell: CellPixels) {
         if (size == self.size && cell == self.cell) || size.0 == 0 || size.1 == 0 {
             return;

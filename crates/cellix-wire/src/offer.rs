@@ -8,6 +8,13 @@ use crate::state::ObjectId;
 /// First window with the card.
 pub const SINCE: u16 = 107;
 
+/// The button that copies the command in the card's words, which the window does by itself.
+pub const COPY_COMMAND: &str = "Copy Command";
+
+/// The offer to keep what runs here past logout, whose command the window copies itself. Any
+/// other offer's Copy Command is the server's to answer.
+pub const LINGER_TITLE: &str = "Agents here stop when you disconnect";
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Offer {
     /// The file it's for, or 0 where it's for the whole workspace, as the browser's is.

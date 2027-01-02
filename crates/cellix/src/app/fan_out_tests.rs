@@ -652,7 +652,7 @@ fn the_state_plan_bar_starts_only_independent_steps_on_the_chosen_team() {
         screen.contains("Approving starts steps 1 and 3"),
         "{screen}"
     );
-    press_word(&mut window, "[Team]");
+    press_word(&mut window, "Team");
     settle(&mut core, &mut [&mut window]);
     assert!(
         window

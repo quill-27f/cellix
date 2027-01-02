@@ -674,8 +674,13 @@ impl ReviewLink {
             self.undo = None;
         }
         match current {
-            // The same file against the same: what changed in it.
-            Some((head, rows)) if self.sent.as_ref().is_some_and(|s| same(s, &head)) => {
+            // The same file against the same: what changed in it. Another proposed change to it
+            // is another page, so nothing typed about the last stays for it.
+            Some((head, rows))
+                if (self.sent.as_ref()).is_some_and(|s| {
+                    same(s, &head) && s.made.0 == app.state_review_generation().0
+                }) =>
+            {
                 if let Some(sent) = &mut self.sent {
                     let made = app.state_review_generation();
                     let moved = made != sent.made;

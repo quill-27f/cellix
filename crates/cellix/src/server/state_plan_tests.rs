@@ -15,6 +15,47 @@ fn offer(core: &mut Core, dir: &std::path::Path) -> Receiver<Decision> {
     result
 }
 
+/// Shows the plan as its source in `client`, as Show Source does.
+fn as_source(core: &mut Core, client: &mut StateClient) {
+    let window = &mut client.state.window;
+    let command = cellix_input::Command::MarkdownPreview;
+    let out = window.command(&mut client.state.replica, command, &*client.measure);
+    client.out(out.unwrap());
+    settle(core, &mut [client]);
+}
+
+/// A plan that waits is read as its page, as on frames, and edited, sent back or approved
+/// there: a state window showed its Markdown source.
+#[test]
+fn a_plan_is_read_edited_and_approved_on_its_page_in_a_state_window() {
+    let (dir, mut core) = core_with(&[("plan.md", "# Plan\n\nWrite the **tests** first.\n")]);
+    let mut a = StateClient::attach(&mut core, (118, 38));
+    settle(&mut core, &mut [&mut a]);
+    let answer = offer(&mut core, dir.path());
+    settle(&mut core, &mut [&mut a]);
+    let text = a.grid.text();
+    assert!(text.contains("is waiting on this plan"), "{text}");
+    assert!(text.contains("Write the tests first."), "{text}");
+    assert!(!text.contains("# Plan") && !text.contains("**"), "{text}");
+    // Show Source and back.
+    as_source(&mut core, &mut a);
+    assert!(a.grid.text().contains("Write the **tests** first."));
+    as_source(&mut core, &mut a);
+    assert!(a.grid.text().contains("Write the tests first."));
+    press(&mut a, "first.");
+    a.key(Key::End, false);
+    a.typed(" Then ship.");
+    settle(&mut core, &mut [&mut a]);
+    press(&mut a, "[Approve]");
+    settle(&mut core, &mut [&mut a]);
+    assert_eq!(
+        answer.try_recv(),
+        Ok(Decision::Approve(Some(
+            "# Plan\n\nWrite the **tests** first. Then ship.\n".into()
+        )))
+    );
+}
+
 #[test]
 fn the_plan_bar_answers_only_the_request_presented_in_that_window() {
     let (dir, mut core) = core_with(&[("plan.md", "# Plan\n\nWrite the tests.\n")]);
@@ -299,6 +340,8 @@ fn a_wrapped_plan_step_keeps_the_mouse_keys_and_edit_on_the_source_line() {
     let mut b = StateClient::attach(&mut core, (184, 38));
     let answer = offer(&mut core, dir.path());
     settle(&mut core, &mut [&mut a, &mut b]);
+    as_source(&mut core, &mut a);
+    settle(&mut core, &mut [&mut a, &mut b]);
     assert!(
         a.grid.text().contains("Independent of the others."),
         "{}",
@@ -317,7 +360,7 @@ fn a_wrapped_plan_step_keeps_the_mouse_keys_and_edit_on_the_source_line() {
     a.key(Key::End, false);
     a.typed(" Done");
     settle(&mut core, &mut [&mut a, &mut b]);
-    assert!(a.grid.text().contains("others. Done"));
+    assert!(a.grid.text().contains("others. Done"), "{}", a.grid.text());
     assert!(b.grid.text().contains(&format!("{line} Done")));
     press(&mut a, "[Approve]");
     settle(&mut core, &mut [&mut a, &mut b]);
@@ -336,6 +379,7 @@ fn one_plan_line_taller_than_the_window_scrolls_to_its_last_word() {
     let mut a = StateClient::attach(&mut core, (52, 22));
     let _answer = offer(&mut core, dir.path());
     settle(&mut core, &mut [&mut a]);
+    as_source(&mut core, &mut a);
     assert!(!a.grid.text().contains("lastword"));
     for _ in 0..12 {
         a.key(Key::PageDown, false);
@@ -362,6 +406,7 @@ fn scrolling_a_wrapped_plan_keeps_its_place_on_resize_and_selects_wide_text() {
     let mut a = StateClient::attach(&mut core, (56, 25));
     let answer = offer(&mut core, dir.path());
     settle(&mut core, &mut [&mut a]);
+    as_source(&mut core, &mut a);
     a.input(Input::Mouse {
         kind: MouseKind::ScrollDown,
         x: 15.,
@@ -413,4 +458,53 @@ fn scrolling_a_wrapped_plan_keeps_its_place_on_resize_and_selects_wide_text() {
         answer.try_recv(),
         Ok(Decision::Approve(Some(line.replace("check", "review"))))
     );
+}
+
+/// Review plan over another file opens the plan with no complaint, its answers on a card in the
+/// file's own part, over a pane under it, and who waits where the tabs stand, as on frames.
+#[test]
+fn a_state_windows_plan_card_stands_over_the_pane_under_its_file() {
+    let (dir, mut core) = core_with(&[
+        ("plan.md", "# Plan\n\nWrite the tests first.\n"),
+        ("relay.rs", "fn relay() {}\n"),
+    ]);
+    (core.app_mut()).start_stand_in("Codex", "stty -echo; printf 'agent words'; sleep 30");
+    let mut a = StateClient::attach(&mut core, (64, 40));
+    settle_until(&mut core, &mut [&mut a], |c| {
+        c[0].grid.text().contains("agent words")
+    });
+    a.state.window.side.focused = false;
+    a.press_tab("relay.rs");
+    settle(&mut core, &mut [&mut a]);
+    let _answer = offer(&mut core, dir.path());
+    settle(&mut core, &mut [&mut a]);
+    press(&mut a, "[Review plan]");
+    settle(&mut core, &mut [&mut a]);
+    let text = a.grid.text();
+    let row = |words: &str| {
+        (text.lines().position(|l| l.contains(words))).unwrap_or_else(|| panic!("{words}: {text}"))
+    };
+    assert_eq!(row("is waiting on this plan"), 0, "{text}");
+    assert!(row("Write the tests first.") < row("[Approve]"), "{text}");
+    assert!(row("[Approve]") < row("agent words"), "{text}");
+    assert!(!text.contains("Not something"), "{text}");
+}
+
+/// A window asks for a file's map before it knows the file reads as a page. None comes, and it
+/// says nothing of it: Review plan said "Not something this server does".
+#[test]
+fn a_state_window_says_nothing_where_a_page_has_no_map() {
+    let (_dir, mut core) = core_with(&[("plan.md", "# Plan\n\nWrite the tests first.\n")]);
+    let mut a = StateClient::attach(&mut core, (118, 38));
+    settle(&mut core, &mut [&mut a]);
+    let id = a.state.replica.shell.tabs[0].id;
+    settle_until(&mut core, &mut [&mut a], |c| {
+        let text = c[0].grid.text();
+        text.contains("Write the tests first.") && !text.contains("# Plan")
+    });
+    let ask = cellix_wire::state::Action::Map(36);
+    let out = a.state.window.act_on(&a.state.replica, id, ask);
+    a.out(out);
+    settle(&mut core, &mut [&mut a]);
+    assert_eq!(a.state.window.said, None);
 }

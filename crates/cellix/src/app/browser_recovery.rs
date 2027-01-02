@@ -36,7 +36,7 @@ impl App {
     }
 
     pub(super) fn keep_browser_failure(&mut self, target: &str, failure: BrowserFailure) {
-        let size = self.session_size().unwrap_or((80, 24));
+        let size = self.start_size();
         let mut session = Session::failed_browser(target, failure, size, self.cell_size());
         session.browser_driver = self.page_asker.clone();
         let index = self.dock.sessions.len();

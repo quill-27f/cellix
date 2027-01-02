@@ -5919,6 +5919,8 @@ fn with_foot() -> Fixture {
 fn spot_of(f: &Fixture, item: FootItem) -> u16 {
     let spots = *f.window.foot_spots();
     let spot = match item {
+        FootItem::Change => None,
+        FootItem::Update => spots.update,
         FootItem::Branch => spots.branch,
         FootItem::Problems => spots.problems,
         FootItem::Machine => spots.sign,
@@ -6913,6 +6915,45 @@ fn the_compass_sidebar_drawer_stays_closed_after_widening_and_narrowing() {
     assert!(f.window.layout().tree.is_some());
     resize(&mut f, 72);
     assert!(f.window.layout().tree.is_none() && f.window.compass.is_open());
+}
+
+/// Over a page such as Review a narrow window has no sidebar beside it: a view's command shows
+/// it as a drawer on the first press, whether or not it was the view shown before.
+#[test]
+fn a_sidebar_views_command_opens_a_drawer_over_a_page_in_a_narrow_window() {
+    use cellix_input::Command;
+    for width in [60, 96] {
+        for (command, before) in [
+            (Command::ShowTodos, false),
+            (Command::ShowTodos, true),
+            (Command::ShowOutline, false),
+            (Command::ShowOutline, true),
+            (Command::ShowSourceControl, false),
+            (Command::ShowSourceControl, true),
+            (Command::ShowAgentContext, false),
+        ] {
+            let mut f = fixture("open document");
+            f.replica.minor = cellix_wire::MINOR;
+            f.replica.kinds.push("Folder".into());
+            f.window.foot.framed = true;
+            f.window.tree_on = true;
+            f.batch(0, vec![Change::Compass(Box::default())]);
+            f.window.show_compass(&f.replica, true);
+            f.window.side.show(super::side::Panel::Comments, false);
+            let out = f.window.resize(&mut f.replica, (width, 40));
+            f.take(out);
+            f.window.todos.shown = before && command == Command::ShowTodos;
+            f.window.outline.shown = before && command == Command::ShowOutline;
+            f.window.source.shown = before && command == Command::ShowSourceControl;
+            f.window.lay_out();
+            let at = format!("{command:?} at {width}, shown before: {before}");
+            assert!(f.window.needs_drawer(), "{at}");
+            assert!(f.window.layout().tree.is_none(), "{at}");
+            f.window.command(&mut f.replica, command, &CellMeasure);
+            assert!(f.window.layout().tree.is_some(), "{at}");
+            assert!(f.window.compass.is_open(), "{at}");
+        }
+    }
 }
 
 #[test]

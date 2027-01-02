@@ -42,6 +42,10 @@ pub struct Foot {
 /// An item of the foot.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FootItem {
+    /// The words that a proposed change waits: a press shows it.
+    Change,
+    /// The offer to restart the server for a newer Cellix installed (#116).
+    Update,
     Branch,
     Problems,
     Machine,
@@ -57,6 +61,7 @@ pub enum FootItem {
 pub struct Spots {
     pub branch: Option<(u16, u16)>,
     pub problems: Option<(u16, u16)>,
+    pub update: Option<(u16, u16)>,
     pub sign: Option<(u16, u16)>,
     pub workspaces: Option<(u16, u16)>,
     pub compass: Option<(u16, u16)>,
@@ -72,7 +77,8 @@ impl Spots {
     /// Where the items at the end start: Workspaces', else Compass's, the bell's or Settings'.
     pub fn tail(&self) -> Option<u16> {
         (self
-            .sign
+            .update
+            .or(self.sign)
             .or(self.workspaces)
             .or(self.compass)
             .or(self.bell)
@@ -343,7 +349,21 @@ impl Window {
                 }
             }
         }
+        if let Some(words) = self.update_words(replica) {
+            let end = spots.tail().map_or(last, |at| at.saturating_sub(1));
+            let spot = shared::update_spot(measure, end, &words);
+            spots.update = Some(spot);
+            if let Some(placed) = &mut spots.placed {
+                placed.words_end = shared::before_update(measure, spot.0);
+            }
+        }
         self.foot_spots = spots;
+    }
+
+    /// What the foot offers of a newer Cellix installed.
+    fn update_words(&self, replica: &Replica) -> Option<(String, &'static str)> {
+        let narrow = self.size.0 < crate::tree::COMPACT_WIDTH;
+        (replica.shell.newer.as_deref()).map(|version| shared::update_words(version, narrow))
     }
 
     /// Where the status row's words and the caret's place end, as a column and where there
@@ -433,6 +453,11 @@ impl Window {
         };
         let above = self.foot.above;
         let mut hits = Vec::new();
+        if let (Some(spot), Some(words)) = (spots.update, self.update_words(replica)) {
+            let lit = (on(spot), self.foot_fill(on(spot), false));
+            shared::draw_update(grid, (spot, y), &words, lit, theme_look);
+            hits.push((spot, FootItem::Update));
+        }
         if let Some(spot) = spots.sign {
             shared::draw_sign(
                 grid,
@@ -534,6 +559,7 @@ impl Window {
         [
             (spots.branch, FootItem::Branch),
             (spots.problems, FootItem::Problems),
+            (spots.update, FootItem::Update),
             (spots.sign, FootItem::Machine),
             (spots.workspaces, FootItem::Workspaces),
             (spots.compass, FootItem::Compass),
@@ -631,6 +657,8 @@ impl Window {
         match item {
             FootItem::Compass if self.terminal_compass(replica) => self.all_projects(replica),
             FootItem::Machine => self.show_machine(replica),
+            FootItem::Update => (self.run_command(replica, cellix_input::Command::RestartServer))
+                .unwrap_or_default(),
             FootItem::Settings => {
                 match self.run_command(replica, cellix_input::Command::OpenSettings) {
                     Some(out) => out,
@@ -650,7 +678,9 @@ impl Window {
             FootItem::Branch => self.open_branches(replica),
             FootItem::Problems => self.toggle_problems(replica),
             // Compass's is its own (`compass_input`); Workspaces and Quit are the client's.
-            FootItem::Compass | FootItem::Workspaces | FootItem::Quit => Vec::new(),
+            FootItem::Compass | FootItem::Workspaces | FootItem::Quit | FootItem::Change => {
+                Vec::new()
+            }
         }
     }
 }

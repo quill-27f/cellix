@@ -1183,6 +1183,8 @@ fn suggestions_are_ranked_by_the_server_from_every_open_file_and_a_papers_keys()
         "paper.tex",
         "\\section{Intro}\\label{sec:intro}\n\\section{More}\\label{sec:more}\nSee \n",
     )]);
+    // As on a machine without texlab: in a window this low the offer stands over the caret's rows.
+    core.app_mut().offer_for_test("LaTeX", "true");
     let mut client = StateClient::attach(&mut core, (80, 12));
     settle(&mut core, &mut [&mut client]);
     // Its page is in front (#523), whose rows aren't the file's lines: to the end of "See ".

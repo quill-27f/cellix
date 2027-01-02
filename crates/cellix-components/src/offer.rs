@@ -10,7 +10,14 @@ use crate::{dialog, measures};
 
 /// How wide it is, where there's room.
 pub const WIDTH: u16 = 46;
-const LAST: measures::DialogLast = measures::DialogLast::Words;
+/// What the card holds last: a command's pill is as tall as a control, and by the words' own
+/// foot it stood 16 px over the buttons where a card keeps 24.
+fn last_of(lines: &[String]) -> measures::DialogLast {
+    match lines.last() {
+        Some(line) if line.contains('`') => measures::DialogLast::Control,
+        _ => measures::DialogLast::Words,
+    }
+}
 /// The pixels a command's pill keeps inside its ends, and after it before the next word.
 const CODE_PILL: (f32, f32) = (8.0, 4.0);
 /// Stands for a space inside a command while its line is wrapped, so it's never broken.
@@ -99,10 +106,11 @@ impl Card {
         // The answer last, at the right (`card_buttons_right`).
         labels.reverse();
         let placed = surface.card_buttons_right(area, &labels);
+        let last = last_of(&lines);
         Self {
             area,
             lines,
-            drop: surface.card_drop(place.sheet, area, LAST),
+            drop: surface.card_drop(place.sheet, area, last),
             nudge: surface.card_button_nudge(),
             buttons: (labels.iter().zip(placed))
                 .map(|(label, (cells, x))| (label.to_string(), cells, x))
@@ -127,8 +135,8 @@ impl Card {
 
     pub fn draw(&self, surface: &Surface<'_>, offer: &Offer, grid: &mut Grid) {
         let (area, theme, measure) = (self.area, surface.theme, surface.measure);
-        let lead = surface.card_lead(area);
-        surface.draw_card_led(grid, area, (lead, LAST, self.drop));
+        let (lead, last) = (surface.card_lead(area), last_of(&self.lines));
+        surface.draw_card_led(grid, area, (lead, last, self.drop));
         // What it holds goes down with its panel.
         let held = grid.painted_so_far();
         let base = Style {
@@ -160,7 +168,7 @@ impl Card {
         for (y, line) in (area.y + 2..).zip(&self.lines) {
             draw_words(grid, (area.x + 2, y), line, (dim, right), (measure, theme));
         }
-        grid.lift_since(words, surface.card_lift(LAST, lead));
+        grid.lift_since(words, surface.card_lift(last, lead));
         let labels: Vec<&str> = self.buttons.iter().map(|(l, ..)| l.as_str()).collect();
         let placed: Vec<(String, u16)> = (self.buttons.iter())
             .map(|(_, cells, x)| (cells.clone(), *x))

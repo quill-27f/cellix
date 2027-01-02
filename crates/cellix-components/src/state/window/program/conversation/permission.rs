@@ -423,7 +423,7 @@ impl Card {
                 let row = Rect::new(space.x, space.y, space.w, 1);
                 let mut raised = *theme;
                 raised.popup = theme.popup_ground(true);
-                crate::acp::request_panel(grid, row, &raised);
+                crate::acp::request_panel(grid, row, space, &raised);
                 let warn = Style {
                     bg: raised.popup,
                     ..warn
@@ -500,7 +500,7 @@ impl Card {
         let mut y = area.y + 1;
         let mut raised = *theme;
         raised.popup = ground;
-        crate::acp::request_panel(grid, area, &raised);
+        crate::acp::request_panel(grid, area, space, &raised);
         grid.fill(area, base);
         let heading = Style { bold: true, ..base };
         let mut whole = true;

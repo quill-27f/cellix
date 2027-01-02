@@ -213,4 +213,16 @@ fn a_state_window_opens_the_review_exercise_as_a_workspace() {
         core.app_mut().take_workspace_request().is_none(),
         "no other window goes"
     );
+
+    // Its workspace comes with the comment in view, and the keyboard in the document.
+    let mut core = Core::new(crate::App::new(folder.into(), (140, 40)), None);
+    let mut a = StateClient::attach(&mut core, (140, 40));
+    settle_until(&mut core, &mut [&mut a], |c| {
+        c[0].grid.text().contains("suggests a rewrite")
+    });
+    assert!(!a.state.window.side.focused);
+    // Put away, it stays so.
+    a.state.window.side.put_away();
+    settle(&mut core, &mut [&mut a]);
+    assert!(a.state.window.layout().side.is_none());
 }

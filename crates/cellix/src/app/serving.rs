@@ -647,6 +647,27 @@ impl App {
         }
     }
 
+    /// Keeps a picture pasted on a document's page in the images folder beside it, and gives
+    /// its path from the document, as a frame's page has it put in.
+    pub(crate) fn store_page_picture(
+        &self,
+        document: u64,
+        picture: &cellix_wire::Picture,
+    ) -> Result<String, String> {
+        if picture.bytes.len() > PASTED_FILE_MOST {
+            return Err("The picture is over 20 MB".into());
+        }
+        let editor = self.editors.iter().find(|e| e.object == document);
+        let Some(path) = editor.and_then(|e| e.buffer.path()) else {
+            return Err("Save the page before pasting a picture on it".into());
+        };
+        let folder = path.parent().unwrap_or(Path::new("")).join(IMAGE_FOLDER);
+        let kept = keep_pasted(&folder, &picture.bytes, &picture.mime, false)
+            .map_err(|e| format!("Could not keep the pasted picture: {e}"))?;
+        let name = kept.file_name().unwrap_or_default().to_string_lossy();
+        Ok(format!("{IMAGE_FOLDER}/{name}"))
+    }
+
     /// Store only picture items and return names a comment can use on another machine.
     pub(crate) fn store_comment_pictures(
         &self,

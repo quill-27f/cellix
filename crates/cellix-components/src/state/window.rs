@@ -23,11 +23,14 @@ mod editing;
 mod finding;
 mod folds;
 mod foot;
+mod glance;
 mod go_to_line;
+mod holding;
 mod language;
 mod launch;
 mod line_note;
 mod link_menu;
+mod looking;
 mod maps;
 mod moves;
 mod names;
@@ -372,6 +375,8 @@ pub struct Window {
     pub compass: CompassPart,
     /// Find in the file in front, while its bar shows (1.33).
     pub finding: Option<Finding>,
+    /// The last press was on the side pane: Ctrl+F looks through the list there.
+    pressed_side: bool,
     standing: standing::Standing,
     /// The pane whose scrollbar a press started a drag on, until the button comes up.
     scrolling: Option<usize>,
@@ -408,6 +413,7 @@ pub struct Window {
     foot_spots: FootSpots,
     /// The size of the side pane's programs while no file is in front, in percent.
     program_zoom: u16,
+    holding: holding::Holding,
     zoom_spot: zooming::Spot,
     /// The status row's paint in the grid it was last drawn into, which a client raises
     /// with its bar's, as it raises a frame window's (#153).
@@ -555,6 +561,7 @@ impl Window {
             todos: todos::Panel::default(),
             compass: CompassPart::default(),
             finding: None,
+            pressed_side: false,
             standing: Default::default(),
             scrolling: None,
             wheel: Default::default(),
@@ -581,6 +588,7 @@ impl Window {
             foot: Foot::default(),
             foot_spots: FootSpots::default(),
             program_zoom: crate::zoom::NORMAL,
+            holding: holding::Holding::default(),
             zoom_spot: None,
             foot_paint: (0, 0),
             bindings: crate::keys::Bindings::default(),
@@ -829,6 +837,39 @@ impl Window {
         }
     }
 
+    /// For a press on a file's text with nothing over it: where the keyboard's pane and its
+    /// caret are, and whether the side pane shows.
+    fn press_on_file(&self, replica: &Replica, input: &Input) -> Option<((usize, Place), bool)> {
+        let Input::Mouse { kind, x, y, .. } = input else {
+            return None;
+        };
+        let clear = *kind == MouseKind::Left
+            && self.over().is_none()
+            && self.menu.is_none()
+            && !self.palette.is_open()
+            && self.prompt.is_none()
+            && self.ask.is_none()
+            && self.comments.writing.is_none()
+            && question::asked(replica).is_none();
+        let layout = self.layout();
+        let at = (x.max(0.0) as u16, y.max(0.0) as u16);
+        let on_file = (layout.panes.iter()).any(|pane| pane.contains(at.0, at.1));
+        (clear && on_file).then(|| {
+            let caret = self.panes[self.focus].view().caret;
+            ((self.focus, caret), layout.side.is_some())
+        })
+    }
+
+    /// Before a sidebar view's own command: over a page such as Review, a window with no room
+    /// beside it shows the sidebar as a drawer. What isn't in view counts as hidden, so the
+    /// first press shows it.
+    fn drawer_over_page(&mut self) {
+        if self.over().is_some() && self.needs_drawer() && self.layout().tree.is_none() {
+            self.tree_hidden = true;
+            self.sidebar_drawer = true;
+        }
+    }
+
     fn needs_drawer(&self) -> bool {
         self.compact() || self.side.crowded(self.size.0)
     }
@@ -920,6 +961,12 @@ impl Window {
         Layout {
             frame,
             tree: (sidebar > 0).then(|| {
+                // A pane under the file starts where the sidebar ends, so that runs to the foot.
+                let foot = if self.compact() {
+                    foot
+                } else {
+                    h.saturating_sub(1)
+                };
                 let body = self.sidebar_body(sidebar, foot);
                 Rect::new(frame + body.x, body.y, body.w, body.h)
             }),
@@ -1003,6 +1050,8 @@ impl Window {
         self.tree_on = replica.kinds.iter().any(|kind| kind == "Folder");
         self.take_machines(replica, applied);
         if applied.shell {
+            // One back after the server restarted keeps the keyboard where it was.
+            let back = self.kept.is_some();
             self.vim_setting(replica);
             self.plan.take(replica.shell.plan.as_deref(), replica.minor);
             let open: Vec<ObjectId> = replica.shell.tabs.iter().map(|t| t.id).collect();
@@ -1038,6 +1087,7 @@ impl Window {
             }
             let browser = (replica.shell.programs.iter()).find(|p| p.browser);
             let browser = browser.map(|p| p.id);
+            let arriving = !self.side.listed && !back;
             if let (Some(old), Some(new)) = (self.browser, browser) {
                 self.side.replaced(old, new);
             }
@@ -1049,6 +1099,13 @@ impl Window {
                     && replica.minor >= cellix_wire::state::ACP_CONVERSATION_SINCE
                     && replica.shell.tabs.is_empty(),
             );
+            if arriving {
+                // The review exercise comes with its comment in view, as on frames.
+                if replica.shell.opens_comments && self.side.active.is_none() {
+                    self.side.show(side::Panel::Comments, false);
+                }
+                self.side.place_keys(&replica.shell.programs);
+            }
             self.take_layouts(replica);
             self.side.regroup(&replica.shell.programs);
             self.side.layouts.answered(replica.through);
@@ -1088,7 +1145,7 @@ impl Window {
             self.comment_notice(replica, applied.snapshot);
         }
         self.take_setup(replica, applied.setup);
-        self.take_review(replica, applied);
+        let withdrawn = self.take_review(replica, applied);
         self.take_worktree(applied);
         if applied.snapshot {
             self.last_typed = None;
@@ -1137,6 +1194,13 @@ impl Window {
         let picked = self.take_quick(replica, applied);
         self.take_folders(replica, applied);
         self.go(replica);
+        // Both in one batch, as the file a window starts on and one opened from a shell right
+        // after: the server names the one from outside last, and it's followed last.
+        if applied.opened.is_some() && applied.brought.is_some() {
+            self.going = applied.brought;
+            self.brought = true;
+            self.go(replica);
+        }
         self.found(replica, applied);
         self.suggested(replica, applied);
         self.problem_arrived(replica, applied);
@@ -1149,6 +1213,7 @@ impl Window {
         }
         self.clamp(replica);
         let mut out: Vec<Out> = self.copied(replica).into_iter().collect();
+        out.extend(withdrawn);
         out.extend(picked);
         out.extend(self.take_task(replica, applied));
         if applied.brought.is_some() {
@@ -1235,6 +1300,12 @@ impl Window {
         self.preview_quick(replica);
         self.finish_quick_jump(replica);
         let mut out = Vec::new();
+        if self.review.id.is_some()
+            && let Some(page) = self.review.over.take()
+            && self.over() == Some(page)
+        {
+            out.extend(self.leave_page(replica));
+        }
         out.extend(self.watch_source(replica));
         out.extend(self.watch_outline(replica));
         out.extend(self.watch_agent_context(replica));
@@ -1420,6 +1491,10 @@ impl Window {
                         part.watch(replica, body)
                             .map(|w| Out::Send(ClientMsg::Watch(w))),
                     );
+                    if let Some(text) = part.late_copy(replica) {
+                        self.said = Some("Copied".into());
+                        out.push(Out::Clipboard(text));
+                    }
                 }
                 None => {
                     if let Some((_, body)) = behind.iter().find(|(id, _)| *id == part.id) {
@@ -1494,7 +1569,13 @@ impl Window {
             pane.place(pane.view().caret, false);
         }
         if self.prediction.reply(reply) {
-            self.said = reply.correction.clone();
+            // That a change is proposed, told late, doesn't take the place of why a press on
+            // it did nothing: its page says as much.
+            let late = reply.correction.as_deref() == Some(crate::foot::PROPOSING)
+                && self.said.as_deref().is_some_and(review_read::refusal);
+            if !late {
+                self.said = reply.correction.clone();
+            }
             if self
                 .opening
                 .as_ref()
@@ -1644,6 +1725,7 @@ impl Window {
             self.views_above = !measure.in_cells();
             self.lay_out();
         }
+        self.look(replica, measure);
         let layout = self.layout();
         let agents = self.agents_layout();
         let active = self.active();
@@ -1745,15 +1827,19 @@ impl Window {
             if self.foot.framed {
                 strip = self.draw_sidebar_button(grid, look, strip);
             }
-            (self.chrome).draw_tabs(
-                look,
-                replica,
-                active,
-                (layout.tabs, strip),
-                hover,
-                grid,
-                &mut self.hits,
-            );
+            if !page && self.plan_in_front() {
+                self.draw_plan_banner(grid, strip);
+            } else {
+                (self.chrome).draw_tabs(
+                    look,
+                    replica,
+                    active,
+                    (layout.tabs, strip),
+                    hover,
+                    grid,
+                    &mut self.hits,
+                );
+            }
         }
         if !page {
             self.draw_start(replica, &layout, look, grid);
@@ -2041,12 +2127,19 @@ impl Window {
             said = words.to_owned();
             details.clear();
         }
-        let attention = said.is_empty() && self.foot.waiting > 0 && !inspecting;
+        // Before that an agent needs you: nothing else on the screen shows that a change waits.
+        let change = replica.shell.change_waits && over != Some(Over::Review) && !inspecting;
+        if change && said == crate::foot::PROPOSING {
+            said.clear();
+        }
+        let change = change && said.is_empty();
+        let attention = said.is_empty() && !change && self.foot.waiting > 0 && !inspecting;
         if attention {
             said = format!("An agent needs you ({})", self.foot.waiting);
         }
         if said.is_empty()
             && !inspecting
+            && !change
             && over.is_none()
             && let Some(doc) = self.file().and_then(|id| replica.doc(id))
             && let Some(words) = doc.problem_words(self.panes[self.focus].view().caret.0)
@@ -2058,7 +2151,7 @@ impl Window {
         }
         // Hints only help a window with nothing in it yet.
         let empty = replica.shell.start.is_some() && !agents && !self.covered();
-        if said.is_empty() && !inspecting && empty {
+        if said.is_empty() && !inspecting && empty && !change {
             said = self.start_hints();
         }
         // As the frame route's foot: the branch and the count of problems at its start, and
@@ -2082,7 +2175,23 @@ impl Window {
                 one_row: !self.foot.bar_row,
             }
         });
-        let attention = attention && browsing.is_none();
+        let change = change && browsing.is_none();
+        if change {
+            let whole = (self.bindings)
+                .hint(cellix_input::Command::OpenDiff, "Ctrl+G", false)
+                .map_or(crate::foot::CHANGE_WAITS.to_string(), |key| {
+                    format!("{} · {key} shows it", crate::foot::CHANGE_WAITS)
+                });
+            // The longest wording that fits beside the caret's place, as on frames.
+            let span = |words: &str| measure.width(words, crate::foot::STATUS_FONT).ceil() as u16;
+            let taken = from + 5 + details.last().map_or(0, |last| span(last) + 4);
+            said = [whole.as_str(), crate::foot::CHANGE_WAITS]
+                .into_iter()
+                .find(|words| taken + span(words) <= to.0)
+                .unwrap_or(crate::foot::CHANGE_WAITS_SHORT)
+                .to_string();
+        }
+        let attention = (attention || change) && browsing.is_none();
         // Quietly, when nothing else is said: which other windows have the workspace open. The
         // details give way to it, but for the caret's.
         if said.is_empty() && !inspecting {
@@ -2108,6 +2217,11 @@ impl Window {
             self.hits.push((area, Hit::Browsing));
         }
         self.draw_zoom_words(grid, look, (&details, fits), (to, y));
+        if change {
+            let wide = measure.width(&said, crate::foot::STATUS_FONT).ceil() as u16 + 2;
+            let width = wide.min(to.0.saturating_sub(from)).max(1);
+            (self.hits).push((Rect::new(from, y, width, 1), Hit::Foot(FootItem::Change)));
+        }
         if let Some((words, _)) = cramped.filter(|(_, helps)| *helps) {
             let width = (words.len() as u16 + 2).min(to.0.saturating_sub(from));
             self.hits
@@ -2163,6 +2277,7 @@ impl Window {
         }
         // Over the file, as the frame route's, and pressed before what's under it.
         if let Some(area) = self.find_area() {
+            self.mark_looked(replica, grid, measure);
             self.draw_find(look, grid);
             self.hits.insert(0, (area, Hit::Find));
         }
@@ -2188,6 +2303,7 @@ impl Window {
         }
         self.offers.clear();
         if !floats {
+            self.draw_glance(grid, look, replica);
             self.draw_offer(grid, look, replica);
             self.draw_consent(grid, look, replica);
         }
@@ -2574,6 +2690,7 @@ impl Window {
             .chain(self.review.read.wake())
             .chain(self.language.wake())
             .chain(self.standing.wake())
+            .chain(self.held_wake())
             .chain(
                 self.programs
                     .iter()
@@ -2698,7 +2815,14 @@ impl Window {
         now: std::time::Instant,
     ) -> Vec<Out> {
         let before = self.in_view(replica);
+        let press = self.press_on_file(replica, input);
         let out = self.input_within(replica, input, measure, now);
+        if let Some((caret, side)) = press
+            && side == self.layout().side.is_some()
+            && self.press_on_file(replica, input).is_some()
+        {
+            self.light_comment(replica, caret);
+        }
         self.vim_target();
         self.keep_in_view(&before, replica);
         out
@@ -2712,6 +2836,20 @@ impl Window {
         now: std::time::Instant,
     ) -> Vec<Out> {
         self.input_at = now;
+        if let Input::Mouse {
+            kind: MouseKind::Left,
+            x,
+            y,
+            ..
+        } = input
+        {
+            let at = (x.max(0.0) as u16, y.max(0.0) as u16);
+            // One on Find's own bar is neither's.
+            if !self.find_area().is_some_and(|bar| bar.contains(at.0, at.1)) {
+                self.pressed_side =
+                    (self.layout().side).is_some_and(|side| side.panel().contains(at.0, at.1));
+            }
+        }
         if let Some(out) = self.stop_turns(replica, input) {
             return out;
         }
@@ -2721,6 +2859,9 @@ impl Window {
         } = input
         {
             self.selection_bar.dragging = false;
+        }
+        if self.hold_drag(replica, input, now) {
+            return Vec::new();
         }
         let raised = self.on_sidebar_heading(input);
         let input = raised.as_ref().unwrap_or(input);
@@ -2792,6 +2933,9 @@ impl Window {
         if question::asked(replica).is_some() || self.page.confirm.is_some() {
             return self.question_input(replica, input, measure);
         }
+        if let Some(out) = self.record_key(replica, input) {
+            return out;
+        }
         if self.worktree.is_some() {
             return self.worktree_input(replica, input, measure);
         }
@@ -2837,6 +2981,9 @@ impl Window {
                 return self.menu_input(replica, input, measure).unwrap_or_default();
             }
             return self.comment_draft_input(replica, input, measure);
+        }
+        if let Some(out) = self.glance_input(replica, input, measure) {
+            return out;
         }
         if let Some(out) = self.comment_shortcut(replica, input, measure) {
             return out;
@@ -2998,6 +3145,20 @@ impl Window {
             y,
             ..
         } = input
+            && self.hit(*x as u16, *y as u16) == Some(Hit::Foot(FootItem::Change))
+        {
+            let mut out = (self.command(replica, cellix_input::Command::OpenDiff, measure))
+                .unwrap_or_default();
+            self.lay_out();
+            out.extend(self.watch(replica));
+            return out;
+        }
+        if let Input::Mouse {
+            kind: MouseKind::Left,
+            x,
+            y,
+            ..
+        } = input
             && let Some(Hit::View(index)) = self.hit(*x as u16, *y as u16)
         {
             let mut out = self.press_view(replica, index, measure);
@@ -3051,6 +3212,13 @@ impl Window {
         }
         // Compass's page's, while it's open: its keys never edit the file under it.
         if let Some(mut out) = self.compass_input(replica, input, measure) {
+            out.extend(self.watch(replica));
+            return out;
+        }
+        // Find's bar over Review, a task or a list, before their own input.
+        if self.looked().is_some()
+            && let Some(mut out) = self.find_input(replica, input, measure)
+        {
             out.extend(self.watch(replica));
             return out;
         }
@@ -3332,6 +3500,11 @@ impl Window {
             ..
         } = input
             && mods.ctrl
+            // An agent takes it as a new line, as on frames.
+            && !(self.side.focused
+                && !mods.alt
+                && !mods.shift
+                && self.side.agent_in_front(&replica.shell.programs))
         {
             if self.side.active.is_none()
                 && self.side.focused
@@ -3378,6 +3551,25 @@ impl Window {
         {
             return self.key_command(replica, cellix_input::Command::CommandPalette);
         }
+        // So are a size for its words, a layout, the file's numbered tabs and putting the
+        // pane away: none of them is typed into the program.
+        if self.side.focused
+            && self.side.active.is_some()
+            && let Input::Key { key, mods, .. } = input
+            && let Some(command) = self.bindings.command(cellix_wire::key_event(*key, *mods))
+        {
+            use cellix_input::Command;
+            match command {
+                Command::ShowTab(_) => return self.key_command(replica, command),
+                Command::ZoomIn
+                | Command::ZoomOut
+                | Command::ResetZoom
+                | Command::NextLayout
+                | Command::PreviousLayout
+                | Command::CloseDock => return self.command(replica, command, measure),
+                _ => {}
+            }
+        }
         // Find looks through the program with the keyboard, as on frames.
         if self.side.focused
             && self.side.active.is_some()
@@ -3388,8 +3580,19 @@ impl Window {
             return Some(self.open_find(replica));
         }
         match input {
-            Input::Mouse { kind, x, y, .. } if self.drag_held(replica, *kind, *x, *y) => {
+            Input::Mouse { kind, x, y, .. }
+                if self.drag_held(replica, *kind, *x, *y) || self.drag_panel(*kind, *x, *y) =>
+            {
                 return Some(Vec::new());
+            }
+            Input::Mouse {
+                kind: MouseKind::Left,
+                x,
+                y,
+                ..
+            } => {
+                let at = (x.max(0.0) as u16, y.max(0.0) as u16);
+                self.hold_panel(self.hit(at.0, at.1), at);
             }
             Input::Key { key: Key::Esc, .. } if self.let_go_of_tab() => return Some(Vec::new()),
             _ => {}
@@ -3853,6 +4056,9 @@ impl Window {
                 | Command::PreviousProblem
                 | Command::Move(..)
         );
+        if command == Command::FindInFile && self.looks_at().is_some() {
+            return Some(self.open_find(replica));
+        }
         if on_file && let Some(out) = self.kept_from_file(replica, command) {
             return Some(out);
         }
@@ -3929,6 +4135,11 @@ impl Window {
                 Vec::new()
             }
             Command::ShowTab(n) => {
+                // The side pane's while it has the keyboard, as on frames.
+                if self.side.open && self.side.focused {
+                    self.show_side_tab(replica, n);
+                    return Some(Vec::new());
+                }
                 if self.show_task_tab(n).is_some() {
                     return Some(Vec::new());
                 }
@@ -4235,6 +4446,7 @@ impl Window {
                         }
                         return Vec::new();
                     }
+                    self.holding.from = Some(pane);
                     match count {
                         2 => self.select_word(replica, pane, (line, column)),
                         3 => self.select_line(replica, pane, line),
@@ -4408,6 +4620,11 @@ impl Window {
         let Some((at, end, insert, select)) = make(&doc, from, to) else {
             return Vec::new();
         };
+        // Refused here, or it would show for as long as the server takes to say so.
+        if self.read_only(replica, id) {
+            self.said = Some("This page is read only here".into());
+            return Vec::new();
+        }
         let revision = replica.doc(id).map_or(0, |d| d.head.revision);
         self.serial += 1;
         self.prediction.push(Pending {

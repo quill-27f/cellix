@@ -355,6 +355,15 @@ impl Subscription {
             .as_mut()
             .filter(|r| r.fixed.is_none() && r.until.is_none())
             .ok_or(MOVED)?;
+        // As frames do (#193): Commit said how many were staged, and if that isn't what's staged
+        // now, as where an agent staged another file instead, nothing is asked.
+        if answer.is_none() && review.staged > 0 {
+            cellix_review::staged_tree_or_why(&review.root)?;
+            if review.staged_moved(review.staged_tree.as_deref()) {
+                review.refresh();
+                return Err(STAGED_CHANGED.into());
+            }
+        }
         let root = &review.root;
         let tree = cellix_review::staged_tree_or_why(root)?;
         let seen = |serial| CommitOffer {

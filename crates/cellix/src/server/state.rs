@@ -73,7 +73,7 @@ const ORIGINS_KEPT: usize = 4096;
 const REVIEW_BEHIND: &str = "Review isn't in front in this window: nothing done";
 
 /// Whether a client's `Hello` opts into state and this server allows it: `CELLIX_STATE=off`
-/// keeps every client on frames, the switch back through 0.39.
+/// keeps every client on frames, the switch back.
 pub(super) fn offered(hello: &cellix_wire::Hello) -> bool {
     hello.minor >= 13
         && hello.caps.state >= VERSION
@@ -804,6 +804,28 @@ fn head(buffer: &Buffer) -> Head {
     }
 }
 
+/// Whether `action` can start a program for the window that sent it, which holds what's typed
+/// until it hears which (`Change::Launched`).
+pub(super) fn launches(action: &Action) -> bool {
+    use cellix_wire::comments;
+    use cellix_wire::state::{ReviewWith, StartPress};
+    matches!(
+        action,
+        Action::Command(_)
+            | Action::CommandAt { .. }
+            | Action::Revive(_)
+            | Action::StartProgram(StartPress::Pick { .. })
+            | Action::ReviewWith(ReviewWith::Pick { .. })
+            | Action::Comment {
+                press: comments::Press::Deliver {
+                    to: comments::Destination::Start(_),
+                    ..
+                },
+                ..
+            }
+    )
+}
+
 /// Whether a window does `action` by itself, as it opens or is drawn, and not the person.
 pub(super) fn by_itself(action: &Action) -> bool {
     matches!(
@@ -1359,6 +1381,18 @@ impl Link {
     pub(crate) fn quick_walk(&self) -> Option<(bool, usize)> {
         let q = self.quick.as_ref()?;
         Some((q.walking(), q.file_count()?))
+    }
+
+    /// What a window follows of the App by itself, each time it's to be told what changed.
+    pub fn follow(&mut self, app: &mut App) {
+        self.request_outline(app);
+        self.request_hints(app);
+        self.take_turns(app);
+        self.take_maps(app);
+        self.take_timeline(app);
+        self.take_offers(app);
+        self.take_change(app);
+        self.take_first_words(app);
     }
 
     pub fn request_outline(&mut self, app: &mut App) {
@@ -2489,7 +2523,9 @@ impl Link {
             Action::Timeline(press) if self.agents => self
                 .timeline_press(app, id, press)
                 .map_err(|why| (Outcome::Rejected, why)),
-            Action::Map(rows) if self.agents && (rows == 0 || app.state_mapped(id).is_some()) => {
+            // The window asks by itself, maybe before it knows the file reads as a page, which has
+            // no map: then none comes, and the person isn't told of what they never asked.
+            Action::Map(rows) if self.agents => {
                 self.maps.ask(id, rows);
                 Ok(())
             }
@@ -2886,13 +2922,8 @@ impl Link {
                 }
                 Ok(())
             }
-            // Nothing else in the window shows what these came to, so what App says is passed on.
-            Action::Command(command)
-                if cellix_components::commands::by_id(&command).is_some_and(|command| {
-                    cellix_components::commands::on_machine(command)
-                        || cellix_components::commands::says(command)
-                }) =>
-            {
+            // What a command came to is said in the window that ran it, as on frames.
+            Action::Command(command) => {
                 let before = app.take_said();
                 let done = app.state_command(id, &command, act.revision);
                 let said = app.take_said();
@@ -2906,9 +2937,6 @@ impl Link {
                 }
                 done.map_err(|why| (Outcome::Rejected, why))
             }
-            Action::Command(command) => app
-                .state_command(id, &command, act.revision)
-                .map_err(|why| (Outcome::Rejected, why)),
             // Only ever the answer to a question this window was told of.
             Action::Discard => (app.state_discard_request(id, act.revision))
                 .and_then(|asked| match asked {

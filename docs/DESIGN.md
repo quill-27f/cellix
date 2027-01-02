@@ -6675,7 +6675,7 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
 
 - **Step 3, wire 1.13.** A client offers state with `Caps::state`, and a server answers a
   Hello of 1.13 or later that offers it with `StateStart` and a first snapshot, unless
-  `CELLIX_STATE=off` (the rollback switch through 0.39). From then on the connection carries
+  `CELLIX_STATE=off` (the way back, on either end). From then on the connection carries
   data, never frames: a `Shell` of the open documents and a `Document` per watched file, as
   chunks of whole lines with the byte offset of the first. A document's identity is a number
   for the server's lifetime (`Editor::object`), never its place among the tabs. Lines break
@@ -7173,8 +7173,8 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   answer known, a row too narrow shows no button at all.
 - Every client takes the state route through one `state::Client` (replica, window, and the
   messages they answer with): the terminal window, Desktop's `CellixView` (#111), and the
-  tests' state client. Both windows offer state with `CELLIX_STATE=on` until step 6 makes it
-  the default; once the server starts the route they draw the `Window`, send it the person's
+  tests' state client. Both windows offer state unless `CELLIX_STATE=off` (step 6, 0.42);
+  once the server starts the route they draw the `Window`, send it the person's
   keys, mouse and pasted text, and connect again on frames after a second unreadable
   snapshot. Desktop draws the window into a grid at its own cell size with its own font
   measure (`FontMeasure` for the family and cell it paints with), and `grid_paint` paints
@@ -7549,6 +7549,9 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   pending, a state window wraps the plan at its own pane width. The frame
   editor and this view share word breaks. Continuations take screen rows,
   while edits, selections and requests for more text use source positions.
+  Its answers stand on the frame route's card, low on the plan's own sheet and over a side pane
+  under it, with a row kept clear round the card so the last lines scroll into view. Who waits
+  stands in for the tabs.
 - **Approve on… (1.58).** Opening the menu asks the server for its configured
   machines. The choice names a row of that window's last list for this exact
   plan. The server checks the destination again and sends the reviewed text.

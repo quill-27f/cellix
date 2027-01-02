@@ -500,7 +500,12 @@ def main():
                 pump(0.05)
         elif kind in ("until", "gone"):
             deadline = time.time() + (step[2] if len(step) > 2 else 20)
-            while (step[1] in said()) == (kind == "gone") and alive[0]:
+            # A page's words are painted by their own widths, and not all their letters land in
+            # the cells the screen's text is read from.
+            def there():
+                return step[1] in said() or (kind == "until" and step[1] in (painted_text() or ""))
+
+            while there() == (kind == "gone") and alive[0]:
                 if time.time() > deadline or not TEXT:
                     missed.append(("never showed " if kind == "until" else "still showed ") + repr(step[1]))
                     return
@@ -710,7 +715,7 @@ def main():
                         with open(os.path.splitext(shot[1])[0] + ".miss", "w", encoding="utf8") as f:
                             f.write(said())
                         break
-            print(f"{missed[0]}; the screen says: {shown[:400]}", flush=True)
+            print(f"{missed[0]}; the screen says: {shown[:6000]}", flush=True)
             break
     expect_exit = script and script[-1][0] == "exit" and not missed
     if not expect_exit:

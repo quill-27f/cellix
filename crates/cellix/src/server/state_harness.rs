@@ -764,6 +764,22 @@ pub(crate) fn selected_text(app: &App) -> Option<Option<String>> {
     Some(route.client.window.selected_text(&route.client.replica))
 }
 
+/// After the App took a request that a test handed it: the server's next turn tells the
+/// window, as it does after one that came over its socket (#134).
+pub(crate) fn served(app: &mut App) {
+    if !app.route.on || app.route.busy.get() || app.route.polling.get() {
+        return;
+    }
+    if app.route.route.get_mut().is_none() {
+        // Told as the window comes, not before there's one.
+        app.route.busy.set(true);
+        let route = Box::new(Route::new(app));
+        *app.route.route.get_mut() = Some(route);
+        app.route.busy.set(false);
+    }
+    polled(app);
+}
+
 /// After the App polled, on the state route: what it did reaches the window, and what the
 /// window copied reaches `outgoing_clipboard`, where a test reads a copy, as a terminal
 /// client takes the window's clipboard to the terminal (#134).
@@ -855,6 +871,8 @@ pub(crate) struct Route {
     copied: Option<String>,
     /// How often the App had said something when the window was last told of it.
     said: u64,
+    /// How many programs the App had.
+    running: usize,
 }
 
 /// The most turns one settling takes: past it something keeps sending.
@@ -883,6 +901,7 @@ impl Route {
                 .with_card_markdown(&crate::card_page::Pages)
                 .with_documents(&crate::held_page::HeldPages),
             acts: Vec::new(),
+            running: 0,
             opened: None,
             copied: None,
             said: 0,
@@ -960,6 +979,12 @@ impl Route {
 
     /// Turns until nothing moves, carrying out the actions that come.
     fn settle_acting(&mut self, app: &mut App) {
+        // A program the test started itself is one the person started here: the pane has it.
+        let running = app.state_programs_held();
+        if running > self.running {
+            self.client.window.side.bring();
+        }
+        self.running = running;
         for _ in 0..TURNS {
             let view = app.test_state_view();
             let was = app.stand_for(view, Some(self.link.behalf()));
@@ -969,9 +994,7 @@ impl Route {
             }
             let pages = self.link.watching().collect();
             app.state_proofread(pages);
-            self.link.request_outline(app);
-            self.link.request_hints(app);
-            self.link.take_turns(app);
+            self.link.follow(app);
             self.link.ask.poll(app);
             self.link.poll_comment_delivery(app);
             app.stand_for(view, was);
@@ -987,8 +1010,17 @@ impl Route {
                     ClientMsg::Act(act) => {
                         let view = app.test_state_view();
                         let was = app.stand_for(view, Some(self.link.behalf()));
+                        let launch = state::launches(&act.action).then_some(act.serial);
                         self.link.act(app, &mut self.shared, act);
-                        app.stand_for(view, was);
+                        let acted = app.stand_for(view, was);
+                        // As `Core::take` has it.
+                        if let Some(id) = acted.and_then(|window| window.program) {
+                            use cellix_wire::state::Change;
+                            self.link.programs.pending.push(match launch {
+                                Some(serial) => Change::Launched { id, serial },
+                                None => Change::Opened { id, line: None },
+                            });
+                        }
                     }
                     // One attached terminal, the last-window branch of Core::command_bidden.
                     ClientMsg::Command(WireCommand::RequestQuit) => app.run(Command::Quit),
@@ -1114,9 +1146,12 @@ impl Route {
         let mut scratch = Grid::new(1, 1, cellix_render::Style::default());
         self.draw(app, &mut scratch);
         let input = match event {
-            // The state client has no frame shortcut recorder.
             Event::Key(key)
-                if crate::client::quit_key(&self.client.window.bindings, key, false) =>
+                if crate::client::quit_key(
+                    &self.client.window.bindings,
+                    key,
+                    self.client.recording_keys(),
+                ) =>
             {
                 return self.request_quit(app);
             }

@@ -3592,3 +3592,113 @@ fn state_todo_give_sends_a_linked_task_once_and_only_after_a_menu_choice() {
     assert!(a.state.window.todo_form().is_none());
     assert!(b.state.window.menu.is_none());
 }
+
+/// Next Comment and Previous Comment go through the file's comments in the order their words
+/// stand in, round at the ends: each selects its words, shows its card and says which of how
+/// many, as on frames.
+#[test]
+fn a_state_window_goes_through_a_files_comments_in_their_order() {
+    use cellix_input::Command;
+    let text = "Alpha one here.\n\nBeta two here.\n\nGamma three here.\n";
+    let (_dir, mut core) = core_with(&[("note.md", text)]);
+    for (id, line, quote, said) in [
+        (1, 5, "Gamma", "Third"),
+        (2, 1, "Alpha", "First"),
+        (3, 3, "Beta", "Second"),
+    ] {
+        let mut made = thread(id, line, quote, said);
+        made.file = "note.md".into();
+        core.app_mut().threads_for_test().push(made);
+    }
+    let mut a = StateClient::attach(&mut core, (150, 40));
+    settle(&mut core, &mut [&mut a]);
+    for (command, says, quote, said) in [
+        (Command::NextComment, "Comment 2 of 3", "Beta", "Second"),
+        (Command::NextComment, "Comment 3 of 3", "Gamma", "Third"),
+        (Command::NextComment, "Comment 1 of 3", "Alpha", "First"),
+        (Command::PreviousComment, "Comment 3 of 3", "Gamma", "Third"),
+    ] {
+        let window = &mut a.state.window;
+        let out = window.command(&mut a.state.replica, command, &*a.measure);
+        a.out(out.unwrap());
+        settle(&mut core, &mut [&mut a]);
+        let shown = a.grid.text();
+        assert!(shown.contains(says), "{says}: {shown}");
+        assert!(shown.contains(said), "its card shows: {shown}");
+        let (start, end) = a.state.window.panes[0].selection().expect("its words");
+        assert_eq!(start.0, end.0, "{says}");
+        let line = text.lines().nth(start.0 as usize).unwrap();
+        assert!(line.contains(quote), "{says}: {line}");
+        assert_eq!(end.1 - start.1, quote.len(), "{says}");
+    }
+}
+
+/// Ctrl+F after a press on the Comments list looks through every card, past those in view, and
+/// a press on the file gives Find back to the file.
+#[test]
+fn find_in_a_state_window_looks_through_the_comments_list() {
+    let (_dir, mut core) = core_with(&[("note.md", "Alpha one here.\n\nneedle there\n")]);
+    for id in 1..=12 {
+        let said = if id % 6 == 0 {
+            "a needle in it"
+        } else {
+            "plain words"
+        };
+        let mut made = thread(id, 1, "Alpha", said);
+        made.file = "note.md".into();
+        core.app_mut().threads_for_test().push(made);
+    }
+    let mut a = StateClient::attach(&mut core, (150, 40));
+    settle(&mut core, &mut [&mut a]);
+    panel(&mut a, cellix_input::Command::ShowComments);
+    settle(&mut core, &mut [&mut a]);
+    press_word(&mut a, "plain words");
+    a.key(Key::Char('f'), true);
+    a.typed("needle");
+    settle(&mut core, &mut [&mut a]);
+    let text = a.grid.text();
+    assert!(text.contains("1 of 2"), "{text}");
+    assert!(text.contains("a needle in it"), "{text}");
+    a.key(Key::Enter, false);
+    settle(&mut core, &mut [&mut a]);
+    let text = a.grid.text();
+    assert!(
+        text.contains("2 of 2") && text.contains("a needle in it"),
+        "{text}"
+    );
+    a.key(Key::Esc, false);
+    press_word(&mut a, "there");
+    a.key(Key::Char('f'), true);
+    a.typed("needle");
+    settle(&mut core, &mut [&mut a]);
+    assert!(a.grid.text().contains("1 of 1"), "{}", a.grid.text());
+}
+
+/// The project's pictures open over a pane under its file too, where the window is narrow.
+#[test]
+fn a_narrow_state_windows_reply_lists_the_projects_pictures() {
+    let (dir, mut core) = in_view();
+    std::fs::create_dir(dir.path().join("figures")).unwrap();
+    std::fs::write(dir.path().join("figures/rain map.png"), picture_bytes()).unwrap();
+    for cell in [None, Some((10, 28))] {
+        let minor = cellix_wire::MINOR;
+        let mut a = StateClient::attach_with_cell(&mut core, (64, 34), minor, cell);
+        settle(&mut core, &mut [&mut a]);
+        if !a.grid.text().contains("2 of yours") && !a.grid.text().contains("1 of yours") {
+            let window = &mut a.state.window;
+            let show = cellix_input::Command::ShowComments;
+            let out = window.command(&mut a.state.replica, show, &*a.measure);
+            a.out(out.unwrap());
+            settle(&mut core, &mut [&mut a]);
+        }
+        press_word(&mut a, "Say which one.");
+        settle(&mut core, &mut [&mut a]);
+        press_word(&mut a, "Reply");
+        a.typed("See");
+        picture_menu(&mut a);
+        press_word(&mut a, "From This Project");
+        settle_until(&mut core, &mut [&mut a], |c| {
+            c[0].grid.text().contains("rain map.png")
+        });
+    }
+}

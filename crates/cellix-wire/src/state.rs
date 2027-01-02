@@ -592,6 +592,9 @@ pub struct Facts {
     /// Its code has a map beside it where there's room (1.107).
     #[serde(default, skip_serializing_if = "is_false")]
     pub map: bool,
+    /// It's read here and never changed: an agent's transcript, a remote doc's copy (1.107).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub read_only: bool,
 }
 
 /// The active document's word count and this window's selection, since 1.89.
@@ -779,12 +782,26 @@ pub struct Shell {
     /// Pages show their lines' numbers, a setting of the machine's (1.107).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub page_numbers: bool,
+    /// Pages run across their whole pane, its Reading width off (1.107).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub wide_pages: bool,
     /// The caret stays shown, a setting of the machine's (1.107).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub steady_caret: bool,
     /// The side pane stands at the window's left, from Settings (1.107).
     #[serde(default, skip_serializing_if = "is_false")]
     pub pane_left: bool,
+    /// An agent waits for an answer to a change it proposed (1.107).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub change_waits: bool,
+    /// The workspace is an exercise in reviewing a document, which a window comes to with its
+    /// comments open (1.107).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub opens_comments: bool,
+    /// A newer Cellix installed than this server runs, which the foot offers to restart it
+    /// for (1.107).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub newer: Option<Box<str>>,
     /// What Cellix itself waits on, for the foot: a language server, a build, a task (1.107).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub waits: Option<Box<Waits>>,

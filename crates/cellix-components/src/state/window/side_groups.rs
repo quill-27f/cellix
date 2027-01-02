@@ -9,7 +9,7 @@ use cellix_wire::layouts::{self, Press, Save};
 use cellix_wire::state::{Action, ObjectId, Outcome, ProgramTab, Reply, SHELL};
 use cellix_wire::{MouseKind, Pointer};
 
-use super::side::{Side, SideArea};
+use super::side::{Panel, Side, SideArea};
 use super::{Hit, LinkPick, Out, Window};
 use crate::agents_page::{self, Header};
 use crate::groups::{self, Group, GroupTab};
@@ -445,6 +445,97 @@ impl Window {
         tab_drag::landing(&self.drop_groups(), held.at, own, splits.cuts.len())
     }
 
+    /// Where the pane goes with a tab of it let go at `at`: under the file from its lower half,
+    /// and from there back beside it at the window's edge. None where it would stay.
+    fn pane_landing(&self, at: (u16, u16)) -> Option<Rect> {
+        let layout = self.layout();
+        let area = layout.side?;
+        if self.side.maximized || self.agents_layout() {
+            return None;
+        }
+        let (w, h) = self.size;
+        let wanted = if area.under {
+            let edge = (w / 12).max(6);
+            let on_edge = if self.side.on_left {
+                at.0 < edge
+            } else {
+                at.0 + edge >= w
+            };
+            self.side.under && on_edge && at.1 + 1 < h
+        } else {
+            let file = layout.tabs;
+            at.0 >= file.x && at.0 < file.right() && at.1 >= (h - 1) / 2 && at.1 + 1 < h
+        };
+        if !wanted {
+            return None;
+        }
+        self.side.moved(self.size, self.side_left())
+    }
+
+    /// What letting go of a tab of the pane would do, for the status bar.
+    fn pane_drop_said(&self, at: (u16, u16)) -> String {
+        if let Some((_, side)) = self.held_landing() {
+            return crate::splits::drop_label(side).into();
+        }
+        let word = if self.side.on_left { "left" } else { "right" };
+        match self.pane_landing(at) {
+            Some(_) if self.side.under => format!("Drop to put the pane back on the {word}"),
+            Some(_) => {
+                format!("Drop to put the pane under the file · on the {word} edge to put it back")
+            }
+            None => format!(
+                "Drop under the file, or on the {word} edge, to move the pane · Esc cancels"
+            ),
+        }
+    }
+
+    /// Holds the tab of a panel pressed in the pane, as a program's is, to drag the pane by it.
+    /// The press is still the panel's own.
+    pub(super) fn hold_panel(&mut self, hit: Option<Hit>, at: (u16, u16)) {
+        let panel = match hit {
+            Some(Hit::Comments) => Panel::Comments,
+            Some(Hit::Agents) => Panel::Agents,
+            Some(Hit::Ports) => Panel::Ports,
+            Some(Hit::Problems) => Panel::Problems,
+            Some(Hit::Preview(id)) => Panel::Preview(id),
+            _ => return,
+        };
+        self.side.panel_held = Some((panel, tab_drag::Held::new(at)));
+    }
+
+    /// Follows a held panel's tab, and moves the pane when it's let go. False where none is
+    /// being dragged.
+    pub(super) fn drag_panel(&mut self, kind: MouseKind, x: f32, y: f32) -> bool {
+        let at = (x.max(0.0) as u16, y.max(0.0) as u16);
+        let Some((_, held)) = &mut self.side.panel_held else {
+            return false;
+        };
+        if matches!(kind, MouseKind::Drag) || kind == MouseKind::Up && held.moving {
+            held.follow(at, x.max(0.0));
+        }
+        let moving = held.moving;
+        if kind == MouseKind::Drag {
+            if moving {
+                self.said = Some(self.pane_drop_said(at));
+            }
+            return true;
+        }
+        self.side.panel_held = None;
+        if kind != MouseKind::Up || !moving {
+            return false;
+        }
+        self.said = None;
+        self.move_pane(at);
+        true
+    }
+
+    fn move_pane(&mut self, at: (u16, u16)) {
+        if self.pane_landing(at).is_some() {
+            self.side.under = !self.side.under;
+            self.lay_out();
+        }
+    }
+
     /// Follows a held tab, and lands it when it's let go. False where none is held.
     pub(super) fn drag_held(&mut self, replica: &Replica, kind: MouseKind, x: f32, y: f32) -> bool {
         let Some((id, held)) = &mut self.side.held else {
@@ -454,13 +545,25 @@ impl Window {
         match kind {
             MouseKind::Drag => {
                 held.follow((x.max(0.0) as u16, y.max(0.0) as u16), x.max(0.0));
+                let (moving, at) = (held.moving, held.at);
+                if moving {
+                    self.said = Some(self.pane_drop_said(at));
+                }
             }
             MouseKind::Up => {
-                if held.moving {
+                let moving = held.moving;
+                if moving {
                     held.follow((x.max(0.0) as u16, y.max(0.0) as u16), x.max(0.0));
                 }
+                let at = held.at;
                 let landing = self.held_landing();
                 self.side.held = None;
+                if moving {
+                    self.said = None;
+                    if landing.is_none() {
+                        self.move_pane(at);
+                    }
+                }
                 let keys = keys(&replica.shell.programs);
                 if let Some((g, side)) = landing
                     && keys.contains(&key(id))
@@ -484,11 +587,36 @@ impl Window {
 
     /// Lets go of a held tab where it was. Whether one was being dragged.
     pub(super) fn let_go_of_tab(&mut self) -> bool {
-        self.side.held.take().is_some_and(|(_, held)| held.moving)
+        let panel = self.side.panel_held.take().map(|(_, held)| held);
+        let program = self.side.held.take().map(|(_, held)| held);
+        let moving = panel.or(program).is_some_and(|held| held.moving);
+        if moving {
+            self.said = None;
+        }
+        moving
     }
 
     /// Where a dragged tab would land, and the tab under the pointer.
     pub(super) fn draw_held_tab(&self, look: Look, replica: &Replica, grid: &mut Grid) {
+        let panel = self.side.panel_held.as_ref().filter(|(_, h)| h.moving);
+        let held = panel.map(|(_, held)| held);
+        let held = held.or(self
+            .side
+            .held
+            .as_ref()
+            .map(|(_, held)| held)
+            .filter(|h| h.moving));
+        if let Some(held) = held
+            && self.held_landing().is_none()
+            && let Some(zone) = self.pane_landing(held.at)
+        {
+            tab_drag::draw_zone(grid, look, zone);
+        }
+        if let Some((panel, held)) = panel {
+            let (name, icon, ..) = panel.tab();
+            tab_drag::draw_held(grid, look, held, (icon, name), self.size);
+            return;
+        }
         let Some((id, held)) = self.side.held.as_ref().filter(|(_, h)| h.moving) else {
             return;
         };
@@ -547,6 +675,21 @@ impl Window {
             self.side.active = Some(id);
         } else {
             self.said = Some("That program has closed".into());
+        }
+    }
+
+    /// Brings the pane's tab numbered `n` to the front: 1 to 8 as they stand, 9 the last. A
+    /// number past the last does nothing.
+    pub(super) fn show_side_tab(&mut self, replica: &Replica, n: u8) {
+        let tabs = self.side.every_tab(replica, self.icons_lead());
+        let tab = match n {
+            9.. => tabs.last(),
+            _ => (usize::from(n).checked_sub(1)).and_then(|at| tabs.get(at)),
+        };
+        match tab.map(|(_, tab)| *tab) {
+            Some(Ok(id)) => self.show_program(replica, id),
+            Some(Err(panel)) => self.side.show(panel, true),
+            None => {}
         }
     }
 
@@ -769,6 +912,7 @@ impl Window {
             return Vec::new();
         };
         self.side.width = saved.width;
+        (self.side.under, self.side.height) = (saved.under, saved.height);
         // What it starts, in the groups left with nothing in them.
         let groups = &self.side.splits;
         let empty =
@@ -838,6 +982,8 @@ impl Window {
                 .map(|c| (small(c.parent), c.right, c.percent))
                 .collect(),
             width: self.side.width,
+            under: self.side.under,
+            height: self.side.height,
             agents: splits.agents_view,
             groups: (replica.shell.programs.iter())
                 .map(|p| (p.id, small(splits.group(&key(p.id)))))
@@ -895,6 +1041,7 @@ impl Window {
             self.open_in(replica, usize::from(list.opened));
         } else if let Some(standing) = &list.standing {
             self.side.width = standing.width;
+            (self.side.under, self.side.height) = (standing.under, standing.height);
         }
         self.side.layouts.stood = self.standing(replica);
     }
@@ -903,6 +1050,7 @@ impl Window {
     fn stand_as(&mut self, replica: &Replica, was: &layouts::Standing) {
         let here = |id: &ObjectId| replica.shell.programs.iter().any(|p| p.id == *id);
         self.side.width = was.width;
+        (self.side.under, self.side.height) = (was.under, was.height);
         self.side.splits = Splits {
             layout: was.layout.into(),
             cuts: cuts(&was.cuts),
@@ -934,6 +1082,8 @@ impl Window {
             agents: splits.agents_view,
             zoom: splits.zoom,
             width: self.side.width,
+            under: self.side.under,
+            height: self.side.height,
             groups: ids()
                 .map(|id| (id, small(splits.group(&key(id)))))
                 .collect(),
@@ -977,6 +1127,7 @@ impl Window {
         let own = i.checked_sub(BUILTINS.len());
         if let Some(saved) = own.and_then(|at| replica.shell.layouts.saved.get(at)) {
             self.side.width = saved.width;
+            (self.side.under, self.side.height) = (saved.under, saved.height);
         }
     }
 }

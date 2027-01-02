@@ -29,6 +29,9 @@ pub struct ReviewPart {
     /// The page closed here last: what the server sent of it before it heard doesn't bring
     /// it back.
     closed: Option<ObjectId>,
+    /// The page it was asked for over, which stays till it's here: closed as it was asked for,
+    /// what was typed meanwhile went to the file behind.
+    pub(super) over: Option<super::Over>,
     /// The sidebar made way for its list, and comes back once it closes.
     lent: bool,
     /// The person's comments on the file shown that wait for their reader.
@@ -55,6 +58,19 @@ pub struct ReviewPart {
     unsent: String,
 }
 
+/// What's said as the words typed to reject a change go to the clipboard.
+pub const WITHDRAWN_WITH_WORDS: &str =
+    "That change was withdrawn. What you typed is on the clipboard";
+
+impl ReviewPart {
+    /// What was typed to reject a change and never sent, as its question closes for good.
+    fn take_unsent(&mut self) -> Option<String> {
+        let asked = self.asking.take().and_then(|q| q.unsent());
+        let kept = std::mem::take(&mut self.unsent);
+        asked.or((!kept.is_empty()).then_some(kept))
+    }
+}
+
 impl std::fmt::Debug for ReviewPart {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("ReviewPart")
@@ -71,6 +87,7 @@ impl Default for ReviewPart {
         Self {
             id: None,
             closed: None,
+            over: None,
             lent: false,
             notes: Vec::new(),
             noting: None,
@@ -306,6 +323,16 @@ impl ReviewPart {
         self.view.scroll_to(top);
     }
 
+    /// The scroll stays where it was put, and not on a row it followed.
+    pub(super) fn let_go_of_anchor(&mut self) {
+        self.anchor = None;
+    }
+
+    /// The cards alone, as they stand scrolled.
+    pub(super) fn draw_cards(&self, grid: &mut Grid, area: Rect, theme: &crate::theme::Theme) {
+        self.view.draw(grid, area, None, theme, &self.notes);
+    }
+
     /// Anchors the scroll to the row at the cards' top, as it stands now.
     fn anchor_here(&mut self, replica: &mut Replica) {
         let Some(id) = self.id else {
@@ -331,10 +358,13 @@ impl ReviewPart {
 
 impl Window {
     /// Takes in a batch's pages: the one offered, or the one shown changed or gone.
-    pub(super) fn take_review(&mut self, replica: &mut Replica, applied: &Applied) {
-        if let Some(id) = self.review.id
+    pub(super) fn take_review(&mut self, replica: &mut Replica, applied: &Applied) -> Vec<Out> {
+        let before = self.review.id;
+        let mut words = Vec::new();
+        if let Some(id) = before
             && replica.diff(id).is_none()
         {
+            words.extend(self.review.take_unsent());
             self.review = ReviewPart {
                 area: self.review.area,
                 closed: self.review.closed,
@@ -351,6 +381,8 @@ impl Window {
         for id in &applied.pages {
             let shown = [self.review.id, self.review.closed].contains(&Some(*id));
             if !shown && replica.diff(*id).is_some() {
+                // Another change's page: what was typed about the last isn't for it.
+                words.extend(self.review.take_unsent());
                 self.review.id = Some(*id);
                 self.review.anchor = None;
                 self.review.asked.clear();
@@ -358,6 +390,21 @@ impl Window {
                 self.lend_sidebar();
             }
         }
+        self.take_shown_review(replica, applied);
+        let proposal = (self.review.id.and_then(|id| replica.diff(id)))
+            .is_some_and(|d| d.head.basis == Basis::Proposal);
+        // Only the words kept: a question about the working tree stays open.
+        if !proposal && !self.review.unsent.is_empty() {
+            words.push(std::mem::take(&mut self.review.unsent));
+        }
+        // The change they were typed about has gone, and with it the question they stood in.
+        words.pop().map_or_else(Vec::new, |words| {
+            self.said = Some(WITHDRAWN_WITH_WORDS.into());
+            vec![Out::Clipboard(words)]
+        })
+    }
+
+    fn take_shown_review(&mut self, replica: &mut Replica, applied: &Applied) {
         let Some(id) = self.review.id else {
             return;
         };
@@ -463,6 +510,12 @@ impl Window {
         }
     }
 
+    pub(super) fn reflow_review(&mut self, replica: &Replica) {
+        if let Some(area) = Self::compass_area(&self.layout()) {
+            self.review.reflow(area, replica, self.size.0);
+        }
+    }
+
     /// Asks for the page's rows around what the cards show, a screen either side, once what's
     /// shown is past what was asked for or rows in it are missing and not on their way.
     pub(super) fn watch_review(&mut self, replica: &mut Replica) -> Vec<Out> {
@@ -483,6 +536,12 @@ impl Window {
         let want = match (shown.clone().min(), shown.max()) {
             (Some(first), Some(last)) => Lines::new(*first as u32, *last as u32 + 1),
             _ => Lines::new(0, len.min(screen)),
+        };
+        // Find looks through all the page holds, as far as it reads.
+        let want = if self.looked() == Some(crate::find::Looked::Review) {
+            Lines::new(0, len.min(crate::find_screen::ROWS.into()))
+        } else {
+            want
         };
         let within = (self.review.asked.iter()).any(|a| a.start <= want.start && want.end <= a.end);
         let lacking = (diff.rows.missing(&[want]).iter())

@@ -20,6 +20,11 @@ pub struct Saved {
     /// The side pane's columns, the line beside the file included.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub width: Option<u16>,
+    /// Under the file, where there's room beside it, and the rows it was dragged to there.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub under: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub height: Option<u16>,
     /// The agents' own page.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub agents: bool,
@@ -51,6 +56,11 @@ pub struct Standing {
     pub zoom: bool,
     /// The side pane's columns, where the person chose them.
     pub width: Option<u16>,
+    /// Under the file, where there's room beside it, and the rows it was dragged to there.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub under: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub height: Option<u16>,
     /// The programs and the group each is in.
     pub groups: Vec<(ObjectId, u16)>,
     /// The program in front of each group.
@@ -73,6 +83,11 @@ pub struct Save {
     pub default: bool,
     pub cuts: Vec<Cut>,
     pub width: Option<u16>,
+    /// Under the file, where there's room beside it, and the rows it was dragged to there.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub under: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub height: Option<u16>,
     pub agents: bool,
     /// The programs and the group each is in.
     pub groups: Vec<(ObjectId, u16)>,

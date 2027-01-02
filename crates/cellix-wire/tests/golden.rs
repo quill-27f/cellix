@@ -549,8 +549,12 @@ fn golden_tree() -> Vec<Either> {
                     disabled_starters: Default::default(),
                     memory_tip: None,
                     page_numbers: false,
+                    wide_pages: false,
                     steady_caret: false,
                     pane_left: false,
+                    change_waits: false,
+                    opens_comments: false,
+                    newer: None,
                     changed_files: 0,
                     waits: None,
                     vim: false,
@@ -1745,6 +1749,14 @@ fn golden_program() -> Vec<Either> {
                 name: "chart one.png".into(),
                 bytes: vec![0, 12, 255],
             }]),
+        }),
+        Either::Client(ClientMsg::StorePagePicture {
+            number: 9,
+            document: 4,
+            picture: cellix_wire::Picture {
+                mime: "image/png".into(),
+                bytes: vec![0, 12, 255],
+            },
         }),
         Either::Server(ServerMsg::StoredPaste {
             number: 8,
@@ -3213,6 +3225,8 @@ fn golden_layouts() -> Vec<Either> {
                 default: false,
                 cuts: vec![(0, true, 60), (1, false, 50)],
                 width: Some(74),
+                under: true,
+                height: Some(18),
                 agents: false,
                 groups: vec![(50, 0), (51, 2)],
             })),
@@ -3230,6 +3244,8 @@ fn golden_layouts() -> Vec<Either> {
                             name: "Review day".into(),
                             cuts: vec![(0, true, 60), (1, false, 50)],
                             width: Some(74),
+                            under: true,
+                            height: Some(18),
                             agents: false,
                             starts: vec![0, 2],
                         },
@@ -3246,6 +3262,8 @@ fn golden_layouts() -> Vec<Either> {
                         zoom: false,
                         agents: false,
                         width: Some(74),
+                        under: true,
+                        height: Some(18),
                         groups: vec![(41, 0), (42, 1)],
                         front: vec![(0, 41), (1, 42)],
                     })),
@@ -4674,6 +4692,7 @@ fn golden_facts() -> Vec<Either> {
                             served: true,
                             formats: true,
                             map: true,
+                            read_only: true,
                         }),
                         ..Tab::default()
                     }],
@@ -4797,6 +4816,17 @@ fn golden_settings() -> Vec<Either> {
         act(7, Action::Settings(Press::Theme("light".into()))),
         act(7, Action::Settings(Press::UseFont("Menlo".into()))),
         act(7, Action::Settings(Press::UseFontSize(18))),
+        act(
+            7,
+            Action::Settings(Press::RecordKey {
+                key: cellix_wire::Key::Char('r'),
+                mods: cellix_wire::Mods {
+                    ctrl: true,
+                    alt: true,
+                    ..Default::default()
+                },
+            }),
+        ),
         act(
             8,
             Action::Settings(Press::SaveAgent {
@@ -5178,8 +5208,12 @@ fn a_shell_reads_across_1_13_and_1_16_both_ways() {
     let new = Shell {
         memory_tip: Some("Memory short".into()),
         page_numbers: true,
+        wide_pages: true,
         steady_caret: true,
         pane_left: true,
+        change_waits: true,
+        opens_comments: true,
+        newer: Some("99.0.0".into()),
         changed_files: 7,
         waits: Some(Box::new(cellix_wire::state::Waits(
             "rust-analyzer: indexing".into(),
@@ -5208,6 +5242,7 @@ fn a_shell_reads_across_1_13_and_1_16_both_ways() {
                 served: false,
                 formats: false,
                 map: false,
+                read_only: false,
             }),
         }],
         active: Some(7),
@@ -5275,8 +5310,12 @@ fn a_shell_reads_across_1_13_and_1_16_both_ways() {
         Shell {
             memory_tip: None,
             page_numbers: false,
+            wide_pages: false,
             steady_caret: false,
             pane_left: false,
+            change_waits: false,
+            opens_comments: false,
+            newer: None,
             changed_files: 0,
             waits: None,
             vim: false,

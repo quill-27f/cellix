@@ -1335,6 +1335,9 @@ impl Window {
         {
             return Some(out);
         }
+        if command == Command::FindInFile && self.looks_at().is_some() {
+            return Some(self.open_find(replica));
+        }
         if let Some(out) = self.notebook_command(replica, command, false) {
             return Some(out);
         }
@@ -1398,8 +1401,18 @@ impl Window {
         }
         let mut beside = Vec::new();
         if command == Command::OpenDiff {
+            // Review takes the place of a page in front of it, as on frames.
+            if matches!(
+                self.over(),
+                Some(super::Over::Settings | super::Over::Compass | super::Over::Setup)
+            ) {
+                if self.review.id.is_some() {
+                    return Some(self.leave_page(replica));
+                }
+                self.review.over = self.over();
+            }
             self.source.beside = false;
-            beside = self.source_beside_review(replica);
+            beside.extend(self.source_beside_review(replica));
         }
         if command == Command::Commit && replica.minor >= cellix_wire::source::SINCE {
             if self.review.id.is_some() {
@@ -1415,6 +1428,7 @@ impl Window {
                 self.source.view.focused = true;
                 return Some(Vec::new());
             }
+            self.drawer_over_page();
             let out = self.show_source(replica, false);
             self.source.view.focused = true;
             return Some(out);
@@ -1422,6 +1436,7 @@ impl Window {
         if matches!(command, Command::ShowSourceControl | Command::ShowHistory)
             && replica.minor >= cellix_wire::source::SINCE
         {
+            self.drawer_over_page();
             return Some(self.show_source(replica, command == Command::ShowHistory));
         }
         if command == Command::ToggleSidebar {
@@ -1628,6 +1643,7 @@ impl Window {
             return Some(self.show_agent_context(replica));
         }
         if command == Command::ShowOutline && replica.minor >= cellix_wire::state::OUTLINE_SINCE {
+            self.drawer_over_page();
             return Some(self.show_outline(replica));
         }
         if command == Command::ShowBrowser {
@@ -1637,6 +1653,7 @@ impl Window {
             return Some(self.toggle_side(replica));
         }
         if command == Command::ShowTodos && replica.minor >= cellix_wire::state::TODOS_SINCE {
+            self.drawer_over_page();
             return Some(self.show_todos(replica));
         }
         if command == Command::ShowPorts && replica.minor >= cellix_wire::state::PORTS_SINCE {

@@ -128,7 +128,8 @@ impl Control {
             | Press::SaveAgent { .. }
             | Press::SetAgent { .. }
             | Press::UseFont(_)
-            | Press::UseFontSize(_) => return None,
+            | Press::UseFontSize(_)
+            | Press::RecordKey { .. } => return None,
         })
     }
 }

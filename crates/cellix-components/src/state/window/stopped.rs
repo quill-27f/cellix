@@ -106,6 +106,11 @@ impl Window {
         });
     }
 
+    /// The card's cells, where one is drawn.
+    pub(super) fn stopped_area(&self) -> Option<Rect> {
+        self.stopped.as_ref().map(|drawn| drawn.card.area)
+    }
+
     /// Whether `at` is on one of its buttons, for the hand.
     pub(super) fn over_stopped(&self) -> bool {
         self.stopped

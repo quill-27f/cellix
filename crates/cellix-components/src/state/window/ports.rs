@@ -16,6 +16,10 @@ pub(super) struct Part {
 }
 
 impl Part {
+    pub(super) fn scroll_to(&mut self, top: usize) {
+        self.top = top;
+    }
+
     pub fn points(&self, x: u16, y: u16) -> bool {
         self.places.iter().any(|(place, ..)| place.contains(x, y))
     }
@@ -51,6 +55,33 @@ impl Window {
         self.side.close(Panel::Ports, &replica.shell.programs);
         self.ports = Part::default();
         self.act_on(replica, SHELL, Action::WatchPorts(false))
+    }
+
+    /// The list as Find reads it: its place, its scroll and how far it goes.
+    pub(super) fn look_ports(
+        &self,
+        replica: &Replica,
+        area: SideArea,
+        measure: &dyn Measure,
+        grid: Option<&mut Grid>,
+    ) -> Option<(Rect, usize, usize)> {
+        let rows = replica.shell.ports.as_deref()?;
+        let air = u16::from(area.body.h > 1);
+        let (body, width) = (area.body, area.screen().w);
+        let screen = Rect::new(body.x, body.y + air, width, body.h - air);
+        let (top, last) = (self.ports.top, crate::ports::last(rows, screen.h));
+        if let Some(grid) = grid {
+            let view = PortsView {
+                rows,
+                top: top.min(last),
+                screen,
+                pane: area.panel(),
+                edge: 0.0,
+                hover: None,
+            };
+            view.draw(grid, &self.theme, measure);
+        }
+        Some((screen, top, last))
     }
 
     pub(super) fn draw_ports(

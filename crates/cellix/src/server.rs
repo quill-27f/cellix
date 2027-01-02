@@ -515,6 +515,9 @@ struct Client {
     /// Once let go, its connection is held open for `LINGER`, not closed: it's from before
     /// 1.34 and was refused a stop it can't read why of.
     linger: bool,
+    /// The view that stood for a window as this one was greeted, and how many files had been
+    /// brought to it (`App::hand_over_brought`).
+    stood: Option<(ViewId, u64)>,
     /// A remote Desktop may return after its transport vanishes.
     recoverable: bool,
     profile: Option<profile::Storage>,
@@ -1714,6 +1717,7 @@ impl Core {
         }
         // A client that offered state is sent the workspace's data from here on, never frames.
         let mut link = None;
+        let mut stood = None;
         if state::offered(&hello) {
             self.links += 1;
             let mut new =
@@ -1723,6 +1727,9 @@ impl Core {
             }
             let rows = hello.display.rows;
             let shared = &mut self.shared;
+            let sizing = self.app.sizing_view();
+            let before = self.app.with_view(sizing, |app| app.state_brought().0);
+            stood = Some((sizing, before));
             let first = self.app.with_view(view, |app| new.first(app, shared, rows));
             if conn.send(&ServerMsg::StateStart(new.start())).is_err()
                 || conn.send(&ServerMsg::Snapshot(first)).is_err()
@@ -1742,6 +1749,7 @@ impl Core {
         }
         let client = Client {
             linger: false,
+            stood,
             recoverable,
             profile: (recoverable && hello.caps.browser && hello.minor >= 12)
                 .then(profile::Storage::default),
@@ -1868,7 +1876,12 @@ impl Core {
         // An App always has one view, even when nobody is attached. Replace that
         // placeholder only once the first client has received its greeting.
         if self.clients.is_empty() {
-            self.app.remove_view(self.app.sizing_view());
+            let stood = self.app.sizing_view();
+            // What opened while this window was on its way went to the view that stood for it.
+            if let Some((_, before)) = client.stood.filter(|(of, _)| *of == stood) {
+                self.app.hand_over_brought(stood, before, view);
+            }
+            self.app.remove_view(stood);
             if std::mem::take(&mut self.returning) {
                 self.app.welcome_back();
             }
@@ -2149,29 +2162,7 @@ impl Core {
         let undo = self.app.state_undo_token();
         self.app.take_refused();
         let launch = match &msg {
-            ClientMsg::Act(act)
-                if matches!(
-                    act.action,
-                    cellix_wire::state::Action::Command(_)
-                        | cellix_wire::state::Action::CommandAt { .. }
-                        | cellix_wire::state::Action::Revive(_)
-                        | cellix_wire::state::Action::StartProgram(
-                            cellix_wire::state::StartPress::Pick { .. }
-                        )
-                        | cellix_wire::state::Action::ReviewWith(
-                            cellix_wire::state::ReviewWith::Pick { .. }
-                        )
-                        | cellix_wire::state::Action::Comment {
-                            press: cellix_wire::comments::Press::Deliver {
-                                to: cellix_wire::comments::Destination::Start(_),
-                                ..
-                            },
-                            ..
-                        }
-                ) =>
-            {
-                Some(act.serial)
-            }
+            ClientMsg::Act(act) if state::launches(&act.action) => Some(act.serial),
             _ => None,
         };
         let was = self.app.stand_for(view, Some(behalf));
@@ -2252,6 +2243,7 @@ impl Core {
             | ClientMsg::Paste(_)
             | ClientMsg::Drop { .. }
             | ClientMsg::AttachPictures { .. }
+            | ClientMsg::StorePagePicture { .. }
             | ClientMsg::StorePaste { .. } => true,
             ClientMsg::Command(command) => matches!(
                 command,
@@ -2567,6 +2559,30 @@ impl Core {
                     }
                 });
             }
+            ClientMsg::StorePagePicture {
+                number,
+                document,
+                picture,
+            } => {
+                let client = &mut self.clients[index];
+                if client.state.is_some() {
+                    let stored = self.app.with_view(view, |app| {
+                        if app.page_keeps_paste() {
+                            return Err(app.take_said());
+                        }
+                        app.store_page_picture(document, &picture)
+                    });
+                    let (paths, warning) = match stored {
+                        Ok(path) => (vec![path], None),
+                        Err(why) => (Vec::new(), Some(why)),
+                    };
+                    client.send(&ServerMsg::StoredPaste {
+                        number,
+                        paths,
+                        warning,
+                    });
+                }
+            }
             ClientMsg::AttachPictures { number, paste }
             | ClientMsg::StorePaste { number, paste } => {
                 let client = &mut self.clients[index];
@@ -2576,20 +2592,35 @@ impl Core {
                     cellix_wire::STORE_PASTE_SINCE
                 };
                 if client.state.is_some() && client.minor >= since {
-                    let (paths, warning) = self.app.with_view(view, |app| {
-                        if app.page_keeps_paste() {
-                            (Vec::new(), Some(app.take_said()))
-                        } else if comment {
-                            app.store_comment_pictures(paste)
-                        } else {
-                            app.store_paste(paste)
+                    // Copied on the person's computer: kitty hands them over, and the window is
+                    // answered once they're here.
+                    let fetched = match &paste {
+                        cellix_wire::Paste::Paths(copied)
+                            if client.minor >= cellix_wire::FETCH_COPIED_SINCE =>
+                        {
+                            self.app.with_view(view, |app| {
+                                !app.page_keeps_paste()
+                                    && app.fetch_for_window(number, comment, copied)
+                            })
                         }
-                    });
-                    client.send(&ServerMsg::StoredPaste {
-                        number,
-                        paths,
-                        warning,
-                    });
+                        _ => false,
+                    };
+                    if !fetched {
+                        let (paths, warning) = self.app.with_view(view, |app| {
+                            if app.page_keeps_paste() {
+                                (Vec::new(), Some(app.take_said()))
+                            } else if comment {
+                                app.store_comment_pictures(paste)
+                            } else {
+                                app.store_paste(paste)
+                            }
+                        });
+                        client.send(&ServerMsg::StoredPaste {
+                            number,
+                            paths,
+                            warning,
+                        });
+                    }
                 }
             }
             ClientMsg::Paste(paste) => self
@@ -3142,6 +3173,13 @@ impl Core {
                 client.send(&ServerMsg::View(facts.clone()));
                 client.facts = Some(facts);
             }
+            for (number, paths, warning) in out.stored {
+                client.send(&ServerMsg::StoredPaste {
+                    number,
+                    paths,
+                    warning,
+                });
+            }
             for packet in out.terminal {
                 if packet == cellix_term::clipboard::read_request(".", None)
                     && client.caps.clipboard_read
@@ -3535,14 +3573,7 @@ impl Core {
                     .pending
                     .push(cellix_wire::state::Change::Copy { id, text });
             }
-            link.request_outline(app);
-            link.request_hints(app);
-            link.take_turns(app);
-            link.take_maps(app);
-            link.take_timeline(app);
-            link.take_offers(app);
-            link.take_change(app);
-            link.take_first_words(app);
+            link.follow(app);
             link.due(app, shared)
         });
         app.stand_for(view, was);

@@ -18,7 +18,7 @@ pub enum Panel {
 }
 
 impl Panel {
-    fn tab(self) -> (&'static str, cellix_render::Icon, Hit, Hit) {
+    pub(super) fn tab(self) -> (&'static str, cellix_render::Icon, Hit, Hit) {
         use cellix_render::Icon;
         match self {
             Self::Agents => ("Agents", Icon::Agents, Hit::Agents, Hit::AgentsClose),
@@ -116,9 +116,13 @@ pub struct Side {
     /// Shown: opened when the shell first lists a program, then as the person chooses.
     pub open: bool,
     /// The shell has listed a program, which opened it once.
-    listed: bool,
+    pub(super) listed: bool,
+    /// A file was named as the window opened, and has the keyboard.
+    pub(crate) file_named: bool,
     /// Columns the person dragged it to.
     pub width: Option<u16>,
+    /// The person put it under the file, where there's room for it beside.
+    pub(super) under: bool,
     /// Rows the person dragged it to where it stands under the file.
     pub height: Option<u16>,
     /// The programs that are conversations, which need more rows there.
@@ -142,6 +146,8 @@ pub struct Side {
     pub(super) cut: Option<usize>,
     /// The program whose tab is held, to drag it to another group (`side_groups`).
     pub(super) held: Option<(ObjectId, crate::tab_drag::Held)>,
+    /// The panel whose tab is held, to drag the pane to another side of the file.
+    pub(super) panel_held: Option<(Panel, crate::tab_drag::Held)>,
     /// What's asked of the server about its layouts (`side_groups`).
     pub(super) layouts: super::side_groups::Asked,
 }
@@ -308,7 +314,10 @@ impl Side {
             return;
         }
         if programs.is_empty() {
-            self.maximized = false;
+            // A layout keeps its groups, and the window where it has that, with nothing in them.
+            if self.splits.cuts.is_empty() {
+                self.maximized = false;
+            }
             if self.active.is_some() && self.panels.is_empty() {
                 self.focused = false;
             }
@@ -329,6 +338,24 @@ impl Side {
         {
             self.active = programs.first().map(|p| p.id);
         }
+    }
+
+    /// As the window comes: with an agent in front of the open pane the keyboard starts there,
+    /// as on frames, so what's typed first never goes into the file. A file named at the
+    /// command line keeps it.
+    pub(super) fn place_keys(&mut self, programs: &[ProgramTab]) {
+        if self.open && self.agent_in_front(programs) && !self.file_named {
+            self.focused = true;
+        }
+    }
+
+    /// Whether the program in front is an agent, or a shell with one in it.
+    pub(super) fn agent_in_front(&self, programs: &[ProgramTab]) -> bool {
+        let front = (programs.iter()).find(|p| Some(p.id) == self.active);
+        front.is_some_and(|p| {
+            let own = !p.shell && !p.browser && !p.task;
+            !p.exited && (own || p.agent.is_some())
+        })
     }
 
     /// Whether it's open, and the program or page in front.
@@ -373,16 +400,43 @@ impl Side {
         if whole {
             return Stand::Whole;
         }
+        let under = self.under && h > side_pane::STACK_HEIGHT;
         match side_pane::width(w.saturating_sub(self.taken(left)), self.width) {
-            Some(width) => Stand::Beside(width),
-            None if h > side_pane::STACK_HEIGHT => {
+            Some(width) if !under => Stand::Beside(width),
+            _ if h > side_pane::STACK_HEIGHT => {
                 // The one behind a view counts too: the pane doesn't jump as they change places.
                 let program = self.active.or(self.previous);
                 let talks = program.is_some_and(|id| self.talks.contains(&id));
                 let talks = talks.then_some(self.gap);
                 Stand::Under(side_pane::stacked_rows(h - 1, self.height, talks))
             }
-            None => Stand::Whole,
+            _ => Stand::Whole,
+        }
+    }
+
+    /// Where it would stand put on the other side: under the file, or back beside it. None
+    /// where there's no room for that.
+    pub(super) fn moved(&self, (w, h): (u16, u16), left: u16) -> Option<Rect> {
+        let other = Self {
+            under: !self.under,
+            on_left: self.on_left,
+            width: self.width,
+            height: self.height,
+            talks: self.talks.clone(),
+            gap: self.gap,
+            active: self.active,
+            previous: self.previous,
+            ..Default::default()
+        };
+        match other.stand((w, h), left, false) {
+            Stand::Under(rows) if other.under => {
+                Some(Rect::new(left, h - 1 - rows, w.saturating_sub(left), rows))
+            }
+            Stand::Beside(width) => {
+                let x = if self.on_left { 0 } else { w - width };
+                Some(Rect::new(x, 1, width, h.saturating_sub(2)))
+            }
+            _ => None,
         }
     }
 

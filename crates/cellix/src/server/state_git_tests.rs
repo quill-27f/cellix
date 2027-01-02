@@ -222,3 +222,34 @@ fn a_conflicted_file_pressed_in_source_control_opens_at_its_first_conflict() {
     settle(&mut core, &mut [&mut a]);
     assert_eq!(a.state.window.panes[0].view().caret, (start, 0), "{text}");
 }
+
+/// Settling a conflict says how many the file has left, and after the last what to do next, as
+/// on frames.
+#[test]
+fn settling_a_conflict_in_a_state_window_says_what_is_left() {
+    let (_dir, root, mut core) = repo();
+    let one = "<<<<<<< HEAD\nmine\n=======\ntheirs\n>>>>>>> side\n";
+    std::fs::write(
+        root.join("clash.rs"),
+        format!("top\n{one}between\n{one}end\n"),
+    )
+    .unwrap();
+    core.app_mut().open(&root.join("clash.rs")).unwrap();
+    let mut a = StateClient::attach(&mut core, (140, 40));
+    settle(&mut core, &mut [&mut a]);
+    run(&mut core, &mut a, Command::NextConflict);
+    run(&mut core, &mut a, Command::AcceptCurrent);
+    let text = a.grid.text();
+    assert!(text.contains("1 conflict left in this file"), "{text}");
+    run(&mut core, &mut a, Command::NextConflict);
+    run(&mut core, &mut a, Command::AcceptBoth);
+    let text = a.grid.text();
+    assert!(
+        text.contains("No conflicts left. Save, then Mark Resolved"),
+        "{text}"
+    );
+    for line in ["mine", "theirs", "between"] {
+        assert!(text.contains(line), "{text}");
+    }
+    assert!(!text.contains("<<<<<<<"), "{text}");
+}
