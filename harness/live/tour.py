@@ -1575,8 +1575,10 @@ pub struct Full;
     # In a proportional card the bold word has its own painted run.
     bridge = (ON("bridge", 0, 0, -1) + ON("bridge", 6, 0, -1) if CELLS else
               [["bridge", -0.5, 0, -1, True], ["bridge", 4.5, 0, -1, True]])
-    on_passage = [["until", "We reached"], ["drag", *ON("bridge", 0), *ON("bridge", 6)]]
-    comment_menu = [*on_passage, ["right", *ON("bridge", 2)], ["until", "Add Comment"]]
+    # By the line's own run where it's painted: the word's letters are narrower than cells.
+    passage = (lambda at: ON("bridge", at)) if CELLS else (lambda at: [["We reached", 11 + at * 0.75, 0, 0, True]])
+    on_passage = [["until", "We reached"], ["drag", *passage(0), *passage(6)]]
+    comment_menu = [*on_passage, ["right", *passage(2)], ["until", "Add Comment"]]
     new_comment = [*comment_menu, ["click", *ON("Add Comment")], ["until", "Enter sends"]]
     from_palette = [*on_passage, *command("Add Comment", F1), ["until", "Enter sends"]]
     typed_comment = [*new_comment, ["keys", "Which crossing?"], ["until", "Which crossing?"]]
@@ -1735,6 +1737,8 @@ pub struct Full;
         ("50-state-comments-quote", [*cards, ["click", *ON("What time")], ["until", "Ln 3"]], "148x44", DARK),
         ("50-state-comments-light", cards, "148x44", "eff1f5"),
         ("50-state-comments-narrow", cards, "64x34", DARK),
+        ("50-state-comments-find", [*cards, ["click", *ON("2 of yours")], ["keys", CTRL("f")], ["keys", "the"],
+                                    ["until", "1 of"], ["wait", 0.4]], "148x44", DARK),
         ("50-state-comments-expanded", [*cards, ["click", *ON("What time")], ["until", "Resolve"]], "64x34", DARK),
         ("50-state-comments-menu", by_order, "148x44", DARK),
         ("50-state-comments-sorted", [*by_order, ["click", *ON("Newest first")], ["wait", 0.5]], "148x44", "eff1f5"),
@@ -3344,6 +3348,10 @@ def reviewer_scenes(scratch):
                                      {"size": "72x34", "background": "eff1f5"}),
         ("175-state-review-settings", [*menu, ["click", *ON("Set up more")],
                                        ["until", "Your agents"], ["wait", 0.5]], {}),
+        ("175-state-review-find", [*menu[:2], ["click", *ON("queue.rs")], ["until", "Returned when"], ["keys", CTRL("f")], ["keys", "full"], ["until", "1 of"],
+                                   ["keys", "\r"], ["until", "2 of"], ["wait", 0.4]], {}),
+        ("175-state-review-find-light", [*menu[:2], ["click", *ON("queue.rs")], ["until", "Returned when"], ["keys", CTRL("f")], ["keys", "full"], ["until", "1 of"],
+                                         ["wait", 0.4]], {"background": "eff1f5"}),
         ("176-review-suggested", found, {}),
         ("176-review-suggested-light", found, {"background": "eff1f5"}),
         ("176-state-review-suggested", found, {}),

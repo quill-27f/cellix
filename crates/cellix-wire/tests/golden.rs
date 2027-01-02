@@ -553,6 +553,7 @@ fn golden_tree() -> Vec<Either> {
                     steady_caret: false,
                     pane_left: false,
                     change_waits: false,
+                    newer: None,
                     changed_files: 0,
                     waits: None,
                     vim: false,
@@ -5184,6 +5185,7 @@ fn a_shell_reads_across_1_13_and_1_16_both_ways() {
         steady_caret: true,
         pane_left: true,
         change_waits: true,
+        newer: Some("99.0.0".into()),
         changed_files: 7,
         waits: Some(Box::new(cellix_wire::state::Waits(
             "rust-analyzer: indexing".into(),
@@ -5283,6 +5285,7 @@ fn a_shell_reads_across_1_13_and_1_16_both_ways() {
             steady_caret: false,
             pane_left: false,
             change_waits: false,
+            newer: None,
             changed_files: 0,
             waits: None,
             vim: false,

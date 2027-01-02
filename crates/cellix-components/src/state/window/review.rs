@@ -310,6 +310,16 @@ impl ReviewPart {
         self.view.scroll_to(top);
     }
 
+    /// The scroll stays where it was put, and not on a row it followed.
+    pub(super) fn let_go_of_anchor(&mut self) {
+        self.anchor = None;
+    }
+
+    /// The cards alone, as they stand scrolled.
+    pub(super) fn draw_cards(&self, grid: &mut Grid, area: Rect, theme: &crate::theme::Theme) {
+        self.view.draw(grid, area, None, theme, &self.notes);
+    }
+
     /// Anchors the scroll to the row at the cards' top, as it stands now.
     fn anchor_here(&mut self, replica: &mut Replica) {
         let Some(id) = self.id else {
@@ -467,6 +477,12 @@ impl Window {
         }
     }
 
+    pub(super) fn reflow_review(&mut self, replica: &Replica) {
+        if let Some(area) = Self::compass_area(&self.layout()) {
+            self.review.reflow(area, replica, self.size.0);
+        }
+    }
+
     /// Asks for the page's rows around what the cards show, a screen either side, once what's
     /// shown is past what was asked for or rows in it are missing and not on their way.
     pub(super) fn watch_review(&mut self, replica: &mut Replica) -> Vec<Out> {
@@ -487,6 +503,12 @@ impl Window {
         let want = match (shown.clone().min(), shown.max()) {
             (Some(first), Some(last)) => Lines::new(*first as u32, *last as u32 + 1),
             _ => Lines::new(0, len.min(screen)),
+        };
+        // Find looks through all the page holds, as far as it reads.
+        let want = if self.looked() == Some(crate::find::Looked::Review) {
+            Lines::new(0, len.min(crate::find_screen::ROWS.into()))
+        } else {
+            want
         };
         let within = (self.review.asked.iter()).any(|a| a.start <= want.start && want.end <= a.end);
         let lacking = (diff.rows.missing(&[want]).iter())

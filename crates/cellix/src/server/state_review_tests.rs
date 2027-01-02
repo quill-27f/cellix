@@ -2373,3 +2373,44 @@ fn a_change_put_aside_is_said_to_wait_in_a_state_window() {
         assert!(shown(&a), "{width}: its key shows it");
     }
 }
+
+/// Ctrl+F in Review looks through all its page holds, as on frames, past the rows in view: it
+/// counts, scrolls to each match and marks it, and Esc closes the bar and not Review.
+#[test]
+fn find_in_a_state_window_looks_through_review() {
+    for size in [(130, 30), (74, 24)] {
+        let (_dir, mut core, _new) = repo(200, 40);
+        let mut a = StateClient::attach(&mut core, size);
+        settle(&mut core, &mut [&mut a]);
+        open_review(&mut core, &mut a);
+        settle(&mut core, &mut [&mut a]);
+        a.key(Key::Char('f'), true);
+        a.typed("changed");
+        settle(&mut core, &mut [&mut a]);
+        assert!(a.grid.text().contains("1 of 5"), "{}", a.grid.text());
+        let marked = |a: &StateClient| {
+            let blue = a.state.window.theme.current_match();
+            (0..a.grid.height())
+                .find(|&y| (0..a.grid.width()).any(|x| a.grid.cell(x, y).style.bg == blue))
+        };
+        let mut seen = Vec::new();
+        for n in 1..=5 {
+            let text = a.grid.text();
+            assert!(text.contains(&format!("{n} of 5")), "{text}");
+            let row = marked(&a).unwrap_or_else(|| panic!("{n} isn't marked: {text}"));
+            let row = a.grid.row_text(row);
+            assert!(row.contains("changed"), "{row}");
+            seen.push(row);
+            a.key(Key::Enter, false);
+            settle(&mut core, &mut [&mut a]);
+        }
+        seen.dedup();
+        assert_eq!(seen.len(), 5, "each its own: {seen:?}");
+        assert!(a.grid.text().contains("1 of 5"), "round to the first");
+        a.key(Key::Esc, false);
+        settle(&mut core, &mut [&mut a]);
+        assert!(!a.grid.text().contains("1 of 5"));
+        assert!(a.state.window.review.id.is_some(), "Review stays");
+        assert!(marked(&a).is_none());
+    }
+}

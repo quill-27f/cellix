@@ -109,6 +109,10 @@ fn panel(area: SideArea) -> Rect {
 }
 
 impl Part {
+    pub(super) fn scroll_to(&mut self, top: usize) {
+        self.top = top;
+    }
+
     fn picture(&self, shown: &Shown, file: Option<String>, pane: Rect) -> Picture {
         Picture {
             revision: shown.revision,
@@ -423,6 +427,37 @@ impl Window {
     pub(super) fn order_comments(&mut self, sort: Sort) {
         self.comments.sort = Some(sort);
         self.comments.top = 0;
+    }
+
+    /// The list as Find reads it: its place, its scroll and how far it goes.
+    pub(super) fn look_comments(
+        &self,
+        replica: &Replica,
+        area: SideArea,
+        measure: &dyn Measure,
+        grid: Option<&mut Grid>,
+    ) -> Option<(Rect, usize, usize)> {
+        let shown = replica.comments.as_ref()?;
+        let (pane, top) = (panel(area), self.comments.top);
+        let file = path(self, replica);
+        let sized = (area, measure);
+        let last =
+            self.comments
+                .with_list(shown, file.as_deref(), self.short_cards(), sized, |list| {
+                    let last = threads::last_top(pane, list, measure);
+                    if let Some(grid) = grid {
+                        threads::draw(
+                            grid,
+                            pane,
+                            list,
+                            top.min(last),
+                            None,
+                            (measure, &self.theme),
+                        );
+                    }
+                    last
+                });
+        Some((pane, top, last))
     }
 
     pub(super) fn draw_comments(

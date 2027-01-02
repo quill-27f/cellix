@@ -28,6 +28,7 @@ mod language;
 mod launch;
 mod line_note;
 mod link_menu;
+mod looking;
 mod maps;
 mod moves;
 mod names;
@@ -372,6 +373,8 @@ pub struct Window {
     pub compass: CompassPart,
     /// Find in the file in front, while its bar shows (1.33).
     pub finding: Option<Finding>,
+    /// The last press was on the side pane: Ctrl+F looks through the list there.
+    pressed_side: bool,
     standing: standing::Standing,
     /// The pane whose scrollbar a press started a drag on, until the button comes up.
     scrolling: Option<usize>,
@@ -555,6 +558,7 @@ impl Window {
             todos: todos::Panel::default(),
             compass: CompassPart::default(),
             finding: None,
+            pressed_side: false,
             standing: Default::default(),
             scrolling: None,
             wheel: Default::default(),
@@ -1650,6 +1654,7 @@ impl Window {
             self.views_above = !measure.in_cells();
             self.lay_out();
         }
+        self.look(replica, measure);
         let layout = self.layout();
         let agents = self.agents_layout();
         let active = self.active();
@@ -2197,6 +2202,7 @@ impl Window {
         }
         // Over the file, as the frame route's, and pressed before what's under it.
         if let Some(area) = self.find_area() {
+            self.mark_looked(replica, grid, measure);
             self.draw_find(look, grid);
             self.hits.insert(0, (area, Hit::Find));
         }
@@ -2746,6 +2752,20 @@ impl Window {
         now: std::time::Instant,
     ) -> Vec<Out> {
         self.input_at = now;
+        if let Input::Mouse {
+            kind: MouseKind::Left,
+            x,
+            y,
+            ..
+        } = input
+        {
+            let at = (x.max(0.0) as u16, y.max(0.0) as u16);
+            // One on Find's own bar is neither's.
+            if !self.find_area().is_some_and(|bar| bar.contains(at.0, at.1)) {
+                self.pressed_side =
+                    (self.layout().side).is_some_and(|side| side.panel().contains(at.0, at.1));
+            }
+        }
         if let Some(out) = self.stop_turns(replica, input) {
             return out;
         }
@@ -3099,6 +3119,13 @@ impl Window {
         }
         // Compass's page's, while it's open: its keys never edit the file under it.
         if let Some(mut out) = self.compass_input(replica, input, measure) {
+            out.extend(self.watch(replica));
+            return out;
+        }
+        // Find's bar over Review, a task or a list, before their own input.
+        if self.looked().is_some()
+            && let Some(mut out) = self.find_input(replica, input, measure)
+        {
             out.extend(self.watch(replica));
             return out;
         }
@@ -3901,6 +3928,9 @@ impl Window {
                 | Command::PreviousProblem
                 | Command::Move(..)
         );
+        if command == Command::FindInFile && self.looks_at().is_some() {
+            return Some(self.open_find(replica));
+        }
         if on_file && let Some(out) = self.kept_from_file(replica, command) {
             return Some(out);
         }

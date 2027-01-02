@@ -402,6 +402,7 @@ impl App {
             steady_caret: self.settings.cursor_blink == Some(false),
             pane_left: self.pane_side_left(),
             change_waits: self.state_change_waiting().is_some(),
+            newer: self.installed.newer.as_deref().map(Into::into),
             start: (self.editors.is_empty()).then(|| Box::new(self.start_facts())),
             consent: self.consent().map(|ask| Box::new(ask.trimmed())),
             changed_files: self.changed_count() as u16,

@@ -21,6 +21,19 @@ pub(super) const SEARCH_MINOR: u16 = 33;
 /// The first minor whose server replaces what it found.
 pub(super) const REPLACE_MINOR: u16 = 39;
 
+/// What a bar over a screen that isn't a file has to look for before it's next drawn.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum Stale {
+    #[default]
+    No,
+    /// The words changed: look, and go to the first.
+    Search,
+    /// Another match is asked for.
+    Show,
+    /// The screen changed: look, and stay.
+    Again,
+}
+
 /// The bar while it shows, and what the server found.
 #[derive(Debug, Default)]
 pub struct Finding {
@@ -47,9 +60,25 @@ pub struct Finding {
     replaced: Option<(u64, (u32, usize))>,
     /// How many were found, where it looks through a program of the side pane, `id`.
     pub(super) output: Option<usize>,
+    /// Over Review, a task or a list (`looking`): what's to be looked for again, and the sizes
+    /// it was last looked for at.
+    pub(super) stale: Stale,
+    pub(super) at: Option<((u16, u16), bool)>,
 }
 
 impl Finding {
+    /// Over Review, a task or a list, with no words yet.
+    pub(super) fn on_screen(looked: find::Looked) -> Self {
+        Self {
+            find: Find {
+                listed: true,
+                looked,
+                ..Find::default()
+            },
+            ..Self::default()
+        }
+    }
+
     /// As if its words had just changed: the next matches to come take the bar to one.
     #[cfg(test)]
     pub(super) fn fresh(&mut self) {
@@ -58,6 +87,10 @@ impl Finding {
 
     /// What the bar's count says.
     pub fn count(&self) -> String {
+        if self.find.listed {
+            let (at, count) = (self.find.current, self.find.matches.len());
+            return find::count_of(at, count, self.find.invalid.is_some());
+        }
         let count = self.output.unwrap_or(self.matches.len());
         find::count_of(self.current, count, self.invalid.is_some())
     }
@@ -68,6 +101,12 @@ impl Window {
     /// words where they're on one line, as the frame route's opens. Pressed again while it
     /// shows, its words are selected, so typing replaces them.
     pub(super) fn open_find(&mut self, replica: &Replica) -> Vec<Out> {
+        if let Some(looked) = self.looks_at() {
+            return self.find_on_screen(replica, looked);
+        }
+        if self.looked().is_some() {
+            self.finding = None;
+        }
         if self.side.focused && self.side.active.is_some() {
             return self.find_in_output(replica);
         }
@@ -115,6 +154,10 @@ impl Window {
     /// there are words to find, as the frame route's opens. A server before 1.39 finds only.
     pub(super) fn open_replace(&mut self, replica: &Replica) -> Vec<Out> {
         let out = self.open_find(replica);
+        // Nothing there is replaced, as in a program's output.
+        if self.looked().is_some() {
+            return out;
+        }
         if replica.minor < SEARCH_MINOR {
             return out;
         }
@@ -191,6 +234,10 @@ impl Window {
     /// Sends the bar's search where it isn't what the server has: the words, the switches or
     /// the document changed. An empty one stops it.
     fn search(&mut self, replica: &Replica) -> Vec<Out> {
+        if let Some(finding) = self.finding.as_mut().filter(|f| f.find.listed) {
+            finding.stale = Stale::Search;
+            return Vec::new();
+        }
         let Some(finding) = &self.finding else {
             return Vec::new();
         };
@@ -243,7 +290,7 @@ impl Window {
     /// Closes the bar, and the server stops looking.
     pub(super) fn close_find(&mut self, replica: &Replica) -> Vec<Out> {
         let program = self.over_output();
-        let Some(finding) = self.finding.take() else {
+        let Some(finding) = self.finding.take().filter(|f| !f.find.listed) else {
             return Vec::new();
         };
         if let Some(id) = program {
@@ -268,6 +315,12 @@ impl Window {
 
     /// The bar looks through whichever file is in front, and closes with the last.
     pub(super) fn follow_find(&mut self, replica: &Replica) -> Vec<Out> {
+        if let Some(looked) = self.looked() {
+            if !self.still_shows(looked) {
+                self.finding = None;
+            }
+            return Vec::new();
+        }
         if let Some(id) = self.over_output() {
             // With the tab it looks through out of view, it closes.
             return if self.output_area().is_some() && replica.program(id).is_some() {
@@ -310,6 +363,12 @@ impl Window {
     /// Takes the matches a batch brought for the bar's file, once the server has taken the
     /// search they answer.
     pub(super) fn found(&mut self, replica: &Replica, applied: &Applied) {
+        if let Some(finding) = self.finding.as_mut().filter(|f| f.find.listed) {
+            if finding.stale == Stale::No {
+                finding.stale = Stale::Again;
+            }
+            return;
+        }
         if let Some(id) = self.over_output() {
             self.found_output(replica, applied, id);
             return;
@@ -372,6 +431,13 @@ impl Window {
     }
 
     fn step_find(&mut self, replica: &mut Replica, by: isize) {
+        if let Some(finding) = self.finding.as_mut().filter(|f| f.find.listed) {
+            finding.find.step(by);
+            if finding.stale == Stale::No || finding.stale == Stale::Again {
+                finding.stale = Stale::Show;
+            }
+            return;
+        }
         if let Some(id) = self.over_output() {
             let Some(body) = self.output_area() else {
                 return;
@@ -400,6 +466,9 @@ impl Window {
     /// route's stands in the file. None while a page hides the file.
     pub(super) fn find_area(&self) -> Option<Rect> {
         self.finding.as_ref()?;
+        if let Some(looked) = self.looked() {
+            return self.looked_bar(looked).filter(|_| self.still_shows(looked));
+        }
         if self.over_output().is_some() {
             // It ends where the pane's lists' words do, two columns in.
             return Some(find::bar_area(self.output_screen()?, 2, false));
@@ -416,6 +485,11 @@ impl Window {
         };
         if let Some(screen) = self.output_screen().filter(|_| finding.output.is_some()) {
             find::clear_beside(grid, screen, area, look.theme);
+        }
+        if self.looked() == Some(find::Looked::Pane)
+            && let Some(side) = self.layout().side
+        {
+            find::clear_beside(grid, side.screen(), area, look.theme);
         }
         let count = finding.count();
         let mut find = &finding.find;
@@ -444,7 +518,7 @@ impl Window {
         measure: &dyn Measure,
     ) -> Option<Vec<Out>> {
         let over_output = self.over_output().is_some();
-        if !over_output {
+        if !over_output && self.looked().is_none() {
             self.file()?;
         }
         let finding = self.finding.as_ref()?;
@@ -736,6 +810,7 @@ fn clone_of(find: &Find) -> Find {
         options: find.options,
         finds_only: find.finds_only,
         pane: find.pane,
+        listed: find.listed,
         replace: find.replace.clone(),
         in_replace: find.in_replace,
         idle: true,

@@ -40,6 +40,10 @@ pub(super) struct Hangs {
 }
 
 impl Part {
+    pub(super) fn scroll_to(&mut self, top: usize) {
+        self.top = top;
+    }
+
     pub fn points(&self, x: u16, y: u16) -> bool {
         self.places.iter().any(|(place, _)| place.contains(x, y))
     }
@@ -99,6 +103,25 @@ impl Window {
         self.side.close(Panel::Agents, &replica.shell.programs);
         self.agents = Part::default();
         self.act_on(replica, SHELL, Action::WatchAgents(false))
+    }
+
+    /// The list as Find reads it: its place, its scroll and how far it goes.
+    pub(super) fn look_agents(
+        &self,
+        replica: &Replica,
+        area: SideArea,
+        measure: &dyn Measure,
+        grid: Option<&mut Grid>,
+    ) -> Option<(Rect, usize, usize)> {
+        let Shown { rows, list } = replica.shell.agents.as_deref()?;
+        let screen = area.panel();
+        let view = View::new(list, false);
+        let (top, last) = (self.agents.top, view.last_top(screen.h, rows));
+        if let Some(grid) = grid {
+            let shown = (top.min(last), rows.as_slice(), 0.0);
+            view.draw(grid, screen, shown, None, (measure, &self.theme));
+        }
+        Some((screen, top, last))
     }
 
     pub(super) fn draw_agents(

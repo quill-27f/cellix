@@ -12659,6 +12659,17 @@ The `71-state-track-*` scenes wait for the page rather than the source's marks, 
     command, over that notebook only. Opening a transcript with no agent says to start one first.
   - A plan that waits for an answer showed as its Markdown source in a state window: it shows as its page, as on frames, and
     Approve answers only for the version its page was drawn from. Three tests of a plan's wrapped source ask for the source now.
+  - Ctrl+F in a state window looks through Review, an agent's Task page and the side pane's Comments, Agents, Ports and
+    Problems, as on frames: it did nothing there. Both windows use one algorithm (`find_screen`). In both, where lines alike
+    came at even distances, as one word in several changes does, it could mark the next match in place of its own: it goes by
+    the rows round each now.
+  - What a command came to, such as "1 conflict left in this file", is said in the state window that ran it: most commands'
+    words were dropped. That line also said "1 conflicts left", on frames too.
+    `a_document_command_runs_on_the_document_named` took any word as a refusal: it asks for "Saved a.txt" and no refusal now.
+  - A state window never offered to restart the server for a newer Cellix installed (#116): its bar does now, with today's
+    words and button (`Shell.newer`, 1.107; drawn by `foot::draw_update` in both).
+  - Nor did one say that a server ends agents at logout, which is told over SSH: the corner's card does now, with Turn On,
+    Copy Command and Not Now. Its command stands in the words rather than in a box of its own.
 - Tests changed for what the new window shows by design: a change accepted only once read to its end, a server's window that
   takes state and not frames, each window's own file in front, and Review plan before Approve.
 - Left: files copied on the person's computer and pasted over kitty's SSH aren't fetched there as on frames.

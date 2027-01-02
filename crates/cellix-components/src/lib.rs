@@ -20,6 +20,7 @@ pub mod document;
 pub mod emoji;
 pub mod field;
 pub mod find;
+pub mod find_screen;
 pub mod foot;
 pub mod give;
 mod graph;

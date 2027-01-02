@@ -2504,7 +2504,13 @@ impl Remote {
                     compass: spots.compass,
                     bell: spots.bell,
                     tail: spots.tail(),
-                    full: App::status_room_for(measure, quit, !self.desktop, compass, 0),
+                    full: App::status_room_for(
+                        measure,
+                        quit,
+                        !self.desktop,
+                        compass,
+                        spots.update.map_or(0, |(at, end)| end - at + 1),
+                    ),
                 })
             }
             None => Some(self.facts.status_items.clone()),

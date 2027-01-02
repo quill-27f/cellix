@@ -201,7 +201,7 @@ impl Part {
 }
 
 impl Window {
-    fn task_area(&self) -> Option<Rect> {
+    pub(super) fn task_area(&self) -> Option<Rect> {
         let sheet = Self::compass_area(&self.layout())?;
         let air = u16::from(sheet.h > AIR_FROM);
         Some(Rect::new(sheet.x, sheet.y + air, sheet.w, sheet.h - air))
@@ -286,6 +286,32 @@ impl Window {
                 ..look.theme.text
             };
             grid.label(area.x + 2, area.y, "Reading the task…", style, area.right());
+        }
+    }
+
+    /// The page's columns as Find reads them, and each one's scroll.
+    pub(super) fn look_task(
+        &self,
+        area: Rect,
+        rows: usize,
+        measure: &dyn Measure,
+    ) -> Vec<(Rect, usize, usize)> {
+        self.task.as_ref().map_or_else(Vec::new, |part| {
+            let context = part.context(measure);
+            part.view.scrolling(area, rows, &context, &self.theme)
+        })
+    }
+
+    pub(super) fn scroll_task(&mut self, area: Rect, part: usize, top: usize) {
+        if let Some(task) = &mut self.task {
+            task.view.scroll_to(area, part, top);
+        }
+    }
+
+    pub(super) fn draw_task_in(&self, grid: &mut Grid, area: Rect, measure: &dyn Measure) {
+        if let Some(part) = self.task.as_ref().filter(|part| part.read) {
+            let context = part.context(measure);
+            part.view.draw(grid, area, None, &context, &self.theme);
         }
     }
 

@@ -791,6 +791,10 @@ pub struct Shell {
     /// An agent waits for an answer to a change it proposed (1.107).
     #[serde(default, skip_serializing_if = "is_false")]
     pub change_waits: bool,
+    /// A newer Cellix installed than this server runs, which the foot offers to restart it
+    /// for (1.107).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub newer: Option<Box<str>>,
     /// What Cellix itself waits on, for the foot: a language server, a build, a task (1.107).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub waits: Option<Box<Waits>>,

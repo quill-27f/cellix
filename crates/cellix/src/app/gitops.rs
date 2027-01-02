@@ -572,11 +572,10 @@ impl App {
             return;
         };
         self.settle(&text, &found, how);
-        let left = count - 1;
-        if left == 0 {
-            self.say("No conflicts left. Save, then Mark Resolved in Source Control");
-        } else {
-            self.say(format!("{left} conflicts left in this file"));
+        match count - 1 {
+            0 => self.say("No conflicts left. Save, then Mark Resolved in Source Control"),
+            1 => self.say("1 conflict left in this file"),
+            left => self.say(format!("{left} conflicts left in this file")),
         }
     }
 

@@ -732,7 +732,12 @@ fn a_document_command_runs_on_the_document_named() {
         Action::Command("save".into()),
     );
     settle(&mut core, &mut [&mut a]);
-    assert!(a.replies.is_empty(), "{:?}", a.replies);
+    // Not refused: all it hears is what the save came to, which answers no act of its own.
+    let said = (a.replies.drain(..)).map(|reply| (reply.serial, reply.correction));
+    assert_eq!(
+        said.collect::<Vec<_>>(),
+        [(0, Some("Saved a.txt".to_string()))]
+    );
     assert_eq!(on_disk("a.txt"), "xone\n", "the file named was saved");
     assert_eq!(
         on_disk("b.txt"),

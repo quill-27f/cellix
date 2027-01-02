@@ -1335,6 +1335,9 @@ impl Window {
         {
             return Some(out);
         }
+        if command == Command::FindInFile && self.looks_at().is_some() {
+            return Some(self.open_find(replica));
+        }
         if let Some(out) = self.notebook_command(replica, command, false) {
             return Some(out);
         }

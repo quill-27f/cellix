@@ -674,6 +674,71 @@ pub fn draw_action(
     Some((chip, (left, right)))
 }
 
+/// The offer to restart a workspace's server for a newer Cellix installed (#116), as #95's
+/// Desktop offers for its own: what's installed, and what a press restarts, since a bare Restart
+/// could be the window's or the machine's. Shorter in a narrow window.
+pub fn update_words(version: &str, compact: bool) -> (String, &'static str) {
+    let said = if compact {
+        format!("{version} · ")
+    } else {
+        format!("Cellix {version} installed · ")
+    };
+    (said, "Restart Server")
+}
+
+/// Where that offer sits, as (start, end) columns, ending at `end`: first of the items at the
+/// bar's right end, which the file's details and a message stop short of. Measured as one, as
+/// it's painted: by its parts, each rounded up, it kept up to two columns more than it needs.
+pub fn update_spot(measure: &dyn Measure, end: u16, words: &(String, &str)) -> (u16, u16) {
+    let words = format!("{}{}", words.0, words.1);
+    let wide = if measure.in_cells() {
+        words.chars().count() as u16
+    } else {
+        measure.width(&words, STATUS_FONT).ceil() as u16
+    };
+    (end.saturating_sub(wide + 2), end)
+}
+
+/// Where the bar's words end before the offer at column `at`: the gap the file's details have
+/// between them, before its first letter.
+pub fn before_update(measure: &dyn Measure, at: u16) -> f32 {
+    f32::from(at) + 1.0 - measure.width("   ", STATUS_FONT)
+}
+
+/// The offer: what's installed in the bar's words, and Restart Server in the accent, as a
+/// button. Gives its chip.
+pub fn draw_update(
+    grid: &mut Grid,
+    ((at, end), y): ((u16, u16), u16),
+    (said, press): &(String, &str),
+    (hovered, fill): (bool, Option<Rgb>),
+    (theme, measure, one_row): ItemLook,
+) -> Bounds {
+    let bar = theme.status;
+    // Fitted to its words, with as much air after Restart as before Cellix: by the
+    // columns kept for it, the chip ran on past the word.
+    let words = measure.width(said, STATUS_FONT) + measure.width(press, STATUS_FONT);
+    let (top, bottom) = crate::measures::foot_chip(measure, one_row);
+    let left = f32::from(at) + 0.4;
+    let right = (f32::from(at) + 1.0 + words + 0.7).min(f32::from(end) - 0.4);
+    let chip = Bounds::cells(left, f32::from(y) + top, right - left, bottom - top);
+    if let Some(fill) = fill {
+        grid.panel(chip, 22, Some(fill), None);
+    }
+    let style = Style {
+        fg: if hovered { theme.text.fg } else { bar.fg },
+        ..bar
+    };
+    let cell = grid.label_at(f32::from(at + 1), at + 1, y, said, style, end, 90);
+    let x = f32::from(at + 1) + measure.width(said, STATUS_FONT);
+    let accent = Style {
+        fg: theme.accent,
+        ..bar
+    };
+    grid.label_at(x, cell, y, press, accent, end, 90);
+    chip
+}
+
 /// The columns that press an action's chip, from `left` to `right`.
 pub fn action_cells(left: f32, right: f32) -> (u16, u16) {
     (left.floor().max(0.0) as u16, right.ceil() as u16)

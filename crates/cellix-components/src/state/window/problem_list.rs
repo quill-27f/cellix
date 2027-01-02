@@ -14,6 +14,12 @@ pub(super) struct Part {
     top: usize,
 }
 
+impl Part {
+    pub(super) fn scroll_to(&mut self, top: usize) {
+        self.top = top;
+    }
+}
+
 impl Window {
     /// Opens the list from its top, or closes it, as the count at the foot does.
     pub fn toggle_problems(&mut self, replica: &Replica) -> Vec<Out> {
@@ -70,6 +76,22 @@ impl Window {
             },
             hover: self.hover.filter(|_| clear),
         })
+    }
+
+    /// The list as Find reads it: its place, its scroll and how far it goes.
+    pub(super) fn look_problems(
+        &self,
+        replica: &Replica,
+        area: SideArea,
+        measure: &dyn Measure,
+        grid: Option<&mut Grid>,
+    ) -> Option<(Rect, usize, usize)> {
+        let view = self.problems_view(replica, area, (measure, false))?;
+        let last = crate::problems::last(view.list, view.screen.h);
+        if let Some(grid) = grid {
+            view.draw(grid, &self.theme, measure);
+        }
+        Some((view.screen, view.top, last))
     }
 
     pub(super) fn draw_problems(

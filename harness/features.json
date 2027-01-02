@@ -30739,6 +30739,55 @@
     "passes": true
   },
   {
+    "id": "state-conflict-left",
+    "milestone": 17,
+    "title": "A state window says what settling a conflict leaves (#134)",
+    "test": "settling_a_conflict_in_a_state_window_says_what_is_left",
+    "passes": true
+  },
+  {
+    "id": "state-task-find",
+    "milestone": 17,
+    "title": "Find looks through an agent's task in a state window (#134)",
+    "test": "find_in_a_state_window_looks_through_the_task_page",
+    "passes": true
+  },
+  {
+    "id": "state-step-comments",
+    "milestone": 17,
+    "title": "Next Comment goes through a file's comments in order in a state window (#134)",
+    "test": "a_state_window_goes_through_a_files_comments_in_their_order",
+    "passes": true
+  },
+  {
+    "id": "state-review-find",
+    "milestone": 17,
+    "title": "Find looks through Review in a state window (#134)",
+    "test": "find_in_a_state_window_looks_through_review",
+    "passes": true
+  },
+  {
+    "id": "state-list-find",
+    "milestone": 17,
+    "title": "Find looks through the side pane's lists in a state window (#134)",
+    "test": "find_in_a_state_window_looks_through_the_comments_list",
+    "passes": true
+  },
+  {
+    "id": "state-newer-installed",
+    "milestone": 17,
+    "title": "A state window's bar offers to restart the server for a newer Cellix installed (#134)",
+    "test": "a_newer_cellix_installed_is_offered_in_a_state_window",
+    "passes": true
+  },
+  {
+    "id": "state-logout-card",
+    "milestone": 17,
+    "title": "A state window says where logging out would stop its agents, and offers to keep them (#134)",
+    "test": "a_state_window_offers_to_keep_agents_running_past_logout",
+    "passes": true
+  },
+  {
     "id": "state-pane-left",
     "milestone": 17,
     "title": "Settings' Side pane on Left puts a state window's side pane first, hidden from the window's corner (#134)",

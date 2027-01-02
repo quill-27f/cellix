@@ -105,3 +105,98 @@ fn a_state_window_says_to_start_an_agent_before_its_transcript() {
         "{text}"
     );
 }
+
+/// Once a newer Cellix is installed, a state window's bar offers to restart the server, as on
+/// frames (#116): whole in a wide window, its version and the button in a narrow one, clear of
+/// the words before it, and a press restarts it.
+#[test]
+#[cfg(unix)]
+fn a_newer_cellix_installed_is_offered_in_a_state_window() {
+    for (size, words) in [
+        ((140, 30), "Cellix 99.0.0 installed · Restart Server"),
+        ((62, 30), "99.0.0 · Restart Server"),
+    ] {
+        let (dir, mut core) = core_with(&[("a.txt", "one\n")]);
+        let elsewhere = tempfile::tempdir().unwrap();
+        let program = elsewhere.path().join("cellix");
+        let ran = elsewhere.path().join("ran");
+        let install = |version: &str| {
+            let fresh = program.with_extension("new");
+            let text = format!(
+                "#!/bin/sh\nif [ \"$1\" = --version ]; then echo 'cellix {version}'; else echo \"$@\" > '{}'; fi\n",
+                ran.display()
+            );
+            crate::test_program::write_program(&fresh, text).unwrap();
+            std::fs::rename(&fresh, &program).unwrap();
+        };
+        install(env!("CARGO_PKG_VERSION"));
+        core.app_mut().watch_installed(program.clone());
+        let mut a = StateClient::attach(&mut core, size);
+        settle(&mut core, &mut [&mut a]);
+        a.state.window.foot.framed = true;
+        let foot = |a: &StateClient| a.grid.row_text(a.grid.height() - 1);
+        assert!(!foot(&a).contains("Restart"), "{}", foot(&a));
+        // Noted as the one this server came from, then another put in its place.
+        core.app_mut().look_at_installed();
+        install("99.0.0");
+        core.app_mut().look_at_installed();
+        settle_until(&mut core, &mut [&mut a], |all| {
+            all[0]
+                .grid
+                .row_text(all[0].grid.height() - 1)
+                .contains(words)
+        });
+        press_word(&mut a, "Restart Server");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while !ran.exists() {
+            settle(&mut core, &mut [&mut a]);
+            assert!(std::time::Instant::now() < deadline, "{}", a.grid.text());
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert!(foot(&a).contains("Restart") || a.grid.text().contains("Restarting"));
+        drop(dir);
+    }
+}
+
+/// Where logging out would end what runs here, a state window says so on the corner's card, as
+/// on frames: its command can be copied, and Turn On runs it.
+#[test]
+#[cfg(unix)]
+fn a_state_window_offers_to_keep_agents_running_past_logout() {
+    for size in [(120, 30), (60, 24)] {
+        let (_dir, mut core) = core_with(&[("a.txt", "one\n")]);
+        let elsewhere = tempfile::tempdir().unwrap();
+        let (program, noted) = (
+            elsewhere.path().join("loginctl"),
+            elsewhere.path().join("ran"),
+        );
+        let text = format!("#!/bin/sh\necho \"$@\" > '{}'\n", noted.display());
+        crate::test_program::write_program(&program, text).unwrap();
+        let command = vec![program.display().to_string(), "enable-linger".to_string()];
+        core.app_mut().linger_for_test(command);
+        let mut a = StateClient::attach(&mut core, size);
+        settle(&mut core, &mut [&mut a]);
+        let text = a.grid.text();
+        assert!(
+            text.contains("Agents here stop when you disconnect"),
+            "{text}"
+        );
+        assert!(text.contains("loginctl enable-linger"), "{text}");
+        press_word(&mut a, "Copy Command");
+        let copied = a.copied.last().cloned().unwrap_or_default();
+        assert!(copied.starts_with("loginctl enable-linger "), "{copied:?}");
+        settle(&mut core, &mut [&mut a]);
+        let text = a.grid.text();
+        assert!(
+            text.contains("stop when you disconnect"),
+            "the card stays: {text}"
+        );
+        press_word(&mut a, "Turn On");
+        settle(&mut core, &mut [&mut a]);
+        let ran = std::fs::read_to_string(&noted).unwrap();
+        assert!(ran.starts_with("enable-linger "), "{ran}");
+        let text = a.grid.text();
+        assert!(!text.contains("stop when you disconnect"), "{text}");
+        assert!(text.contains("Lingering is on"), "{text}");
+    }
+}

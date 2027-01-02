@@ -5920,6 +5920,7 @@ fn spot_of(f: &Fixture, item: FootItem) -> u16 {
     let spots = *f.window.foot_spots();
     let spot = match item {
         FootItem::Change => None,
+        FootItem::Update => spots.update,
         FootItem::Branch => spots.branch,
         FootItem::Problems => spots.problems,
         FootItem::Machine => spots.sign,

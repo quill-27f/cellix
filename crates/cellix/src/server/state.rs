@@ -2920,13 +2920,8 @@ impl Link {
                 }
                 Ok(())
             }
-            // Nothing else in the window shows what these came to, so what App says is passed on.
-            Action::Command(command)
-                if cellix_components::commands::by_id(&command).is_some_and(|command| {
-                    cellix_components::commands::on_machine(command)
-                        || cellix_components::commands::says(command)
-                }) =>
-            {
+            // What a command came to is said in the window that ran it, as on frames.
+            Action::Command(command) => {
                 let before = app.take_said();
                 let done = app.state_command(id, &command, act.revision);
                 let said = app.take_said();
@@ -2940,9 +2935,6 @@ impl Link {
                 }
                 done.map_err(|why| (Outcome::Rejected, why))
             }
-            Action::Command(command) => app
-                .state_command(id, &command, act.revision)
-                .map_err(|why| (Outcome::Rejected, why)),
             // Only ever the answer to a question this window was told of.
             Action::Discard => (app.state_discard_request(id, act.revision))
                 .and_then(|asked| match asked {
