@@ -2823,6 +2823,60 @@ fn a_state_windows_side_pane_hides_and_comes_back() {
     assert!(a.state.window.side.maximized);
 }
 
+/// A pane put away while it had the window has it again when it's brought back, by its button,
+/// by the command and by Ctrl+J, and not once it was restored before it went: in 0.42 a state
+/// window brought it back at its usual width every time.
+#[test]
+fn a_state_windows_full_screen_pane_comes_back_full_screen() {
+    use cellix_components::state::window::Hit;
+    use cellix_input::Command;
+    let (_dir, mut core) = two_files();
+    core.app_mut()
+        .start_stand_in("Terminal", "echo running on; cat");
+    let mut a = StateClient::attach(&mut core, (170, 44));
+    settle_until(&mut core, &mut [&mut a], |c| {
+        c[0].grid.text().contains("running on")
+    });
+    a.draw();
+    run(&mut a, Command::MaximizePane);
+    assert!(a.state.window.side.maximized);
+    let button = |core: &mut Core, a: &mut StateClient| press_at(core, a, Hit::SideToggle);
+    let command = |_: &mut Core, a: &mut StateClient| {
+        run(a, Command::TogglePanel);
+        a.draw();
+    };
+    let key = |_: &mut Core, a: &mut StateClient| {
+        a.key(Key::Char('j'), true);
+        a.draw();
+    };
+    let ways: [&dyn Fn(&mut Core, &mut StateClient); 3] = [&button, &command, &key];
+    for (i, way) in ways.iter().enumerate() {
+        way(&mut core, &mut a);
+        let side = &a.state.window.side;
+        assert!(!side.open && !side.maximized, "{i}: put away");
+        assert!(
+            a.grid.text().contains("three"),
+            "{i}: {}",
+            a.grid.text()
+        );
+        way(&mut core, &mut a);
+        let side = &a.state.window.side;
+        assert!(side.open && side.maximized, "{i}: with the window again");
+        assert!(
+            !a.grid.text().contains("three"),
+            "{i}: {}",
+            a.grid.text()
+        );
+    }
+    run(&mut a, Command::MaximizePane);
+    for way in ways {
+        way(&mut core, &mut a);
+        way(&mut core, &mut a);
+        let side = &a.state.window.side;
+        assert!(side.open && !side.maximized, "it was beside the file");
+    }
+}
+
 /// What stopped without finishing has the card that brings it back, as on frames: what starts
 /// takes the tab's place in the window that pressed, and Close forgets it.
 #[test]

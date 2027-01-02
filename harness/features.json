@@ -30946,6 +30946,7 @@
     "milestone": 17,
     "title": "A large workspace stays open on a Vitrine console, and Retry brings it back through the console",
     "test": "a_large_workspace_stays_open_on_a_console_and_retry_brings_it_back",
+    "where": "desktop",
     "passes": true
   },
   {
@@ -30953,6 +30954,7 @@
     "milestone": 17,
     "title": "Retry on a dropped Vitrine console workspace goes back through its console rather than ask for SSH",
     "test": "a_dropped_console_workspace_retries_through_the_console",
+    "where": "desktop",
     "passes": true
   },
   {
@@ -30981,6 +30983,7 @@
     "milestone": 17,
     "title": "Desktop's Homebrew update brings the command-line Cellix up with the app",
     "test": "homebrews_command_line_cellix_is_upgraded_with_the_app",
+    "where": "desktop",
     "passes": true
   },
   {
@@ -30988,6 +30991,13 @@
     "milestone": 17,
     "title": "The version Desktop installs on a remote machine brings cargo's copy and its records up too",
     "test": "cargos_copy_follows_the_version_desktop_installed",
+    "passes": true
+  },
+  {
+    "id": "state-pane-full-screen-kept",
+    "milestone": 17,
+    "title": "A side pane put away while it had the window has it again when it's brought back, in a state window",
+    "test": "a_state_windows_full_screen_pane_comes_back_full_screen",
     "passes": true
   },
   {

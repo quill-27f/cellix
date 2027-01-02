@@ -804,6 +804,7 @@ impl Window {
     fn show_panel(&mut self, panel: side::Panel) {
         self.drawer_away();
         let covers = self.side_covers();
+        self.side.come_out();
         self.side.show(panel, covers);
     }
 
@@ -3525,10 +3526,14 @@ impl Window {
                 let command = Action::Command("toggle_terminal".into());
                 return Some(self.act_on(replica, self.file().unwrap_or(SHELL), command));
             }
-            let away = self.side.open && self.side.focused;
-            self.side.maximized = false;
-            self.side.open = !away;
-            self.side.focused = !away;
+            if self.side.open && self.side.focused {
+                self.side.put_away();
+            } else if self.side.open {
+                self.side.maximized = false;
+                self.side.focused = true;
+            } else {
+                self.side.bring();
+            }
             return Some(Vec::new());
         }
         // As on frames, a focus change leaves the transcript in place. A

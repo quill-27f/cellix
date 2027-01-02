@@ -14,6 +14,7 @@ Update Desktop first: it can open a workspace whose server is still 0.42.0 or 0.
 - **Finished helpers no longer come back as stopped tabs after a restart.** A helper returns only with the agent that started it, and the stopped card has **Close All**.
 - **Updating Desktop also updates the `cellix` command from Homebrew**, so `brew upgrade` no longer upgrades it again. A pinned formula is left alone.
 - **On a Linux machine you reach with Desktop, the `cellix` from `cargo install` is brought up to the version Desktop installs there**, so cargo doesn't build it again. One pinned to an exact version, or built from a folder or git, is left alone.
+- **A side pane you hide while it's full screen comes back full screen.** Since 0.42.0 it came back at its usual width.
 
 ## [0.42.1] - 2027-01-02
 

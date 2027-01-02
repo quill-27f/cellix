@@ -867,9 +867,15 @@ esac
     /// Desktop's update left Homebrew's command-line Cellix behind, so the next `brew upgrade`
     /// offered the same version again. Updated with the app where it's installed from the same
     /// tap and not pinned, and whatever comes of it, the app's own update stands.
-    #[cfg(target_os = "macos")]
     #[test]
+    #[cfg_attr(not(target_os = "macos"), ignore = "Homebrew's app is macOS's")]
     fn homebrews_command_line_cellix_is_upgraded_with_the_app() {
+        #[cfg(target_os = "macos")]
+        homebrews_command_line_cellix_is_upgraded_with_the_app_on_macos();
+    }
+
+    #[cfg(target_os = "macos")]
+    fn homebrews_command_line_cellix_is_upgraded_with_the_app_on_macos() {
         use std::os::unix::fs::PermissionsExt;
         let installed = r#"[{"version":"0.34.0"}]"#;
         for (tap, kept, pinned, ends, asked) in [

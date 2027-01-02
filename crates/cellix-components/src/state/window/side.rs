@@ -133,6 +133,8 @@ pub struct Side {
     pub focused: bool,
     /// Full window until restored. Leave the dragged width alone.
     pub maximized: bool,
+    /// It was put away while it had the window, and takes it again as it's brought back.
+    owed: bool,
     /// The program in front.
     pub active: Option<ObjectId>,
     /// Extra tabs keep their place when the person switches between them.
@@ -225,7 +227,7 @@ impl Side {
     /// Opens it on its programs, a view it showed behind them.
     pub(super) fn show_programs(&mut self, programs: &[ProgramTab]) {
         self.listed = true;
-        self.open = true;
+        self.come_out();
         self.panel = None;
         if self.active.is_none() {
             let before = self.previous.take();
@@ -367,13 +369,23 @@ impl Side {
     /// Brings it with the keyboard, for a program on its way.
     pub fn bring(&mut self) {
         self.listed = true;
-        self.open = true;
+        self.come_out();
         self.focused = true;
+    }
+
+    /// Opens it as it was when it was put away, with the window where it had that, as on frames.
+    pub(super) fn come_out(&mut self) {
+        if !std::mem::replace(&mut self.open, true) {
+            self.maximized |= std::mem::take(&mut self.owed);
+        }
     }
 
     /// Puts it away, as the person chooses: a program listed later doesn't bring it back.
     pub fn put_away(&mut self) {
         self.listed = true;
+        if self.open {
+            self.owed = self.maximized;
+        }
         self.open = false;
         self.maximized = false;
         self.focused = false;

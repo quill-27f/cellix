@@ -12839,3 +12839,16 @@ answer, but the first questions' own wait, 250 ms, didn't follow that (`cellix_t
 now, in a debug build only.
 
 Unverified: the person's own Vitrine machine, which isn't opened without their word.
+
+## 2027-01-02 · A full-screen side pane comes back full screen
+
+Put away, a state window's pane forgot that it had the window (reported on 0.42.1). `Side` keeps
+that it's owed and gives it back as it opens again: by its button, its command, Ctrl+J, or a view
+or program brought up in it. A comment that shows itself beside its file doesn't. Not looked at:
+whether its size and full screen come back in the next run, as frames keep them; no code for that
+was found on the state route (#572).
+
+The Linux check of 0.42.2's first tree failed `every_feature_test_is_built_on_linux_and_macos`: three
+Desktop tests lacked `"where": "desktop"`, and the Homebrew one was built on macOS only. It's a wrapper
+now. One press-timing test took 1.1 s of the 1 s allowed with four release builds beside it, and the
+check reached its 30 minutes; it's run alone next.
